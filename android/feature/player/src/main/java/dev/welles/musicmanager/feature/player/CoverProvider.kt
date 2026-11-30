@@ -26,7 +26,8 @@ class CoverProvider : ContentProvider() {
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
         if (mode != "r") throw SecurityException("Covers are read-only")
         val coverId = uri.lastPathSegment?.takeIf { ID.matches(it) } ?: throw FileNotFoundException(uri.toString())
-        val size = uri.getQueryParameter("size")?.toIntOrNull()?.coerceIn(64, 1200) ?: DEFAULT_SIZE
+        // Two sizes only: any app may ask, and every size would be another download and cache file.
+        val size = if ((uri.getQueryParameter("size")?.toIntOrNull() ?: DEFAULT_SIZE) <= SMALL_SIZE) SMALL_SIZE else DEFAULT_SIZE
         val file = File(context!!.cacheDir, "covers/$coverId-$size.jpg")
         if (!file.exists()) download(coverId, size, file)
         return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
@@ -38,12 +39,17 @@ class CoverProvider : ContentProvider() {
         runCatching { runBlocking { withTimeout(SERVER_WAIT_MS) { deps.awaitServer() } } }
         val url = runCatching { deps.api.coverUrl(coverId, size) }.getOrNull() ?: throw FileNotFoundException("No server")
         try {
-            deps.httpClient.newCall(Request.Builder().url(url).build()).execute().use { response ->
+            client(deps.httpClient).newCall(Request.Builder().url(url).build()).execute().use { response ->
                 if (!response.isSuccessful) throw FileNotFoundException("Cover $coverId: ${response.code}")
                 file.parentFile!!.mkdirs()
-                val temp = File(file.path + ".tmp")
-                temp.outputStream().use { response.body.byteStream().copyTo(it) }
-                temp.renameTo(file)
+                // A file of its own per download: the car, the system and the player may ask for the same cover at once.
+                val temp = File.createTempFile(file.name, ".tmp", file.parentFile)
+                try {
+                    temp.outputStream().use { response.body.byteStream().copyTo(it) }
+                    if (!temp.renameTo(file) && !file.exists()) throw FileNotFoundException("Cover $coverId not saved")
+                } finally {
+                    temp.delete()
+                }
             }
         } catch (e: java.io.IOException) {
             Log.w("CoverProvider", "Cover $coverId not loaded", e)
@@ -59,10 +65,20 @@ class CoverProvider : ContentProvider() {
 
     companion object {
         private const val DEFAULT_SIZE = 600
-        private const val SERVER_WAIT_MS = 5_000L
+        private const val SMALL_SIZE = 200
+        private const val SERVER_WAIT_MS = 3_000L
 
-        /** Cover IDs of the server (`al-…`, `tr-…`, `ar-…`, playlists): no slashes, nothing else. */
-        private val ID = Regex("[A-Za-z0-9_.:-]{1,200}")
+        /** Cover IDs of the server (`al-…`, `tr-…`, `ar-…`, playlists): no slashes, no dots alone, nothing else. */
+        private val ID = Regex("(?=.*[A-Za-z0-9])[A-Za-z0-9_.:-]{1,200}")
+
+        /** Short timeouts: the car waits on a binder thread, and its play/pause comes through the same ones. */
+        @Volatile
+        private var coverClient: okhttp3.OkHttpClient? = null
+
+        private fun client(base: okhttp3.OkHttpClient) = coverClient ?: base.newBuilder()
+            .connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+            .build().also { coverClient = it }
 
         /** Set when the app starts (providers are created before anything else). */
         @Volatile

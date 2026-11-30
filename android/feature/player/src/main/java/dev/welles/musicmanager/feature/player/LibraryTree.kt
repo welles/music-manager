@@ -32,12 +32,24 @@ class LibraryTree(private val api: MusicManagerApi) {
             ROOT -> tabs()
             PLAYLISTS -> api.playlists().map(::playlistItem).page(page, pageSize)
             RECENT -> api.albums(AlbumSort.Recent, 0, RECENT_COUNT).map(::albumItem).page(page, pageSize)
-            ALBUMS -> api.albums(AlbumSort.Alphabetical, page * pageSize, pageSize).map(::albumItem)
+            ALBUMS -> albums(page, pageSize).map(::albumItem)
             ARTISTS -> api.artists().map(::artistItem).page(page, pageSize)
             ARTIST -> api.artist(id!!).albums.orEmpty().sortedByDescending { it.year ?: 0 }.map(::albumItem).page(page, pageSize)
             PLAYLIST, ALBUM -> songs(parentId).map { songItem(parentId, it) }.page(page, pageSize)
             else -> emptyList()
         }
+    }
+
+    /** Albums A–Z; the server gives at most [SERVER_PAGE] per call, so an unlimited page is fetched in parts. */
+    private suspend fun albums(page: Int, pageSize: Int): List<Album> {
+        if (pageSize in 1..SERVER_PAGE) return api.albums(AlbumSort.Alphabetical, page * pageSize, pageSize)
+        val all = mutableListOf<Album>()
+        while (true) {
+            val part = api.albums(AlbumSort.Alphabetical, all.size, SERVER_PAGE)
+            all += part
+            if (part.size < SERVER_PAGE) break
+        }
+        return all.page(page, pageSize)
     }
 
     /** The songs of a folder that holds songs (playlist, album, search result). */
@@ -130,7 +142,9 @@ class LibraryTree(private val api: MusicManagerApi) {
     /** A song shown in a folder: playable, with the folder in its ID. */
     private fun songItem(folder: String, song: Song): MediaItem {
         val item = SongItems.mediaItem(song)
-        return item.buildUpon().setMediaId("$folder$SEP${song.id}").build()
+        // Without the song's JSON: lists for the car are limited in size, and the queue is made from the IDs anyway.
+        val metadata = item.mediaMetadata.buildUpon().setExtras(null).build()
+        return item.buildUpon().setMediaId("$folder$SEP${song.id}").setMediaMetadata(metadata).build()
     }
 
     private fun MediaItem.withType(type: Int) =
@@ -152,6 +166,7 @@ class LibraryTree(private val api: MusicManagerApi) {
         private const val RECENT_COUNT = 60
         private const val SEARCH_COUNT = 50
         private const val ARTIST_ALBUMS = 5
+        private const val SERVER_PAGE = 500
 
         /** `kind:id` → (kind, id); a tab has no id. */
         private fun split(id: String): Pair<String, String?> =

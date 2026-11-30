@@ -1,22 +1,80 @@
 package dev.welles.musicmanager.feature.player
 
+import dev.welles.musicmanager.core.api.MusicManagerApi
+import dev.welles.musicmanager.core.api.ServerConfig
+import kotlinx.coroutines.test.runTest
+import mockwebserver3.Dispatcher
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
+import mockwebserver3.RecordedRequest
+import okhttp3.OkHttpClient
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Before
 import org.junit.Test
 
 class LibraryTreeTest {
+    private val server = MockWebServer()
+    private lateinit var tree: LibraryTree
+
+    private fun song(id: String, album: String = "al-1") =
+        """{"id":"$id","title":"$id","artist":"A","albumId":"$album","album":"B","albumArtist":"A","suffix":"m4a"}"""
+
+    private fun serve(routes: Map<String, String>) {
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.url.encodedPath.removePrefix("/api/v1/")
+                val key = routes.keys.firstOrNull { path == it || "$path?${request.url.encodedQuery}".startsWith(it) }
+                return key?.let { MockResponse(body = routes[it]!!) } ?: MockResponse(code = 404)
+            }
+        }
+    }
+
+    @Before
+    fun setUp() {
+        server.start()
+        val config = ServerConfig(server.url("/").toString(), "key", "", "")
+        tree = LibraryTree(MusicManagerApi(OkHttpClient()) { config })
+    }
+
+    @After
+    fun tearDown() = server.close()
+
     @Test
     fun aSongInAFolderKnowsItsFolder() {
         assertEquals("album:al-1" to "tr-2", LibraryTree.songInFolder("album:al-1|tr-2"))
         // A search query may contain anything; the song is after the last separator.
         assertEquals("search:a|b" to "tr-3", LibraryTree.songInFolder("search:a|b|tr-3"))
-    }
-
-    @Test
-    fun foldersAndSongsOfTheAppAreNoSongsInFolders() {
         assertNull(LibraryTree.songInFolder("album:al-1"))
         assertNull(LibraryTree.songInFolder("tr-1"))
         assertNull(LibraryTree.songInFolder("album:al-1|"))
         assertNull(LibraryTree.songInFolder("|tr-1"))
+    }
+
+    @Test
+    fun anExactArtistNameBeatsMatchingSongs() = runTest {
+        serve(
+            mapOf(
+                "search" to """{"artists":[{"id":"ar-1","name":"Gamma Solo"}],"albums":[],"songs":[${song("tr-9")}]}""",
+                "artists/ar-1" to """{"id":"ar-1","name":"Gamma Solo","albums":[{"id":"al-3","name":"C","artist":"Gamma Solo","year":2025}]}""",
+                "albums/al-3" to """{"id":"al-3","name":"C","artist":"Gamma Solo","songs":[${song("tr-1", "al-3")},${song("tr-2", "al-3")}]}""",
+            ),
+        )
+        assertEquals(listOf("tr-1", "tr-2"), tree.playFromSearch("gamma solo").map { it.id })
+    }
+
+    @Test
+    fun otherwiseTheMatchingSongsPlay() = runTest {
+        serve(mapOf("search" to """{"artists":[{"id":"ar-1","name":"Gamma Solo"}],"albums":[],"songs":[${song("tr-9")}]}"""))
+        assertEquals(listOf("tr-9"), tree.playFromSearch("lied").map { it.id })
+    }
+
+    @Test
+    fun anUnlimitedPageOfAlbumsIsFetchedInParts() = runTest {
+        val first = (1..500).joinToString(",") { """{"id":"al-$it","name":"N$it","artist":"A"}""" }
+        val second = (501..520).joinToString(",") { """{"id":"al-$it","name":"N$it","artist":"A"}""" }
+        serve(mapOf("albums?sort=alphabetical&offset=0" to "[$first]", "albums?sort=alphabetical&offset=500" to "[$second]"))
+        assertEquals(520, tree.children(LibraryTree.ALBUMS, 0, Int.MAX_VALUE).size)
     }
 }
