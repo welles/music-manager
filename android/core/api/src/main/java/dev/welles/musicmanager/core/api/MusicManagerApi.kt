@@ -122,7 +122,15 @@ class MusicManagerApi(private val client: OkHttpClient, private val config: () -
     suspend fun settingsKeys(): SettingsKeys = get("settings/keys")
 
     /** The edit form for these library songs, read from their files. */
-    suspend fun editForm(songIds: List<String>): EditForm = get("library/edit", "songIds" to songIds.joinToString(","))
+    suspend fun editForm(songIds: List<String>, entryIds: List<Int> = emptyList()): EditForm = get(
+        "library/edit",
+        "songIds" to songIds.takeIf { it.isNotEmpty() }?.joinToString(","),
+        "entryIds" to entryIds.takeIf { it.isNotEmpty() }?.joinToString(","),
+    )
+
+    /** The library's files of a [problem] (all when null) whose path or tags contain [query], with the problem counts. */
+    suspend fun libraryTracks(problem: String?, query: String?): LibraryTracks =
+        get("library/tracks", "problem" to problem, "q" to query?.takeIf { it.isNotBlank() })
 
     /**
      * Starts the preview of an edit (with the own rules); [album] etc. null: stays per file. Busy with another job:

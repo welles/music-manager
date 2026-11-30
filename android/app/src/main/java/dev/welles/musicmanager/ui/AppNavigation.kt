@@ -63,6 +63,7 @@ import dev.welles.musicmanager.feature.admin.OverviewScreen
 import dev.welles.musicmanager.feature.admin.ReportsScreen
 import dev.welles.musicmanager.feature.admin.ReviewQueueScreen
 import dev.welles.musicmanager.feature.admin.RulesScreen
+import dev.welles.musicmanager.feature.admin.LibraryCheckScreen
 import dev.welles.musicmanager.feature.admin.LibraryEditScreen
 import dev.welles.musicmanager.feature.admin.RetagScreen
 import dev.welles.musicmanager.feature.admin.ServerSettingsScreen
@@ -103,7 +104,8 @@ private object Routes {
     const val RULES = "admin/rules"
     const val SERVER_SETTINGS = "admin/settings"
     const val SPOTIFY = "admin/spotify"
-    const val LIBRARY_EDIT = "admin/library/edit/{songIds}"
+    const val LIBRARY_EDIT = "admin/library/edit?songIds={songIds}&entryIds={entryIds}"
+    const val LIBRARY_CHECK = "admin/library?problem={problem}"
     const val RETAG = "admin/library/retag"
     const val SPOTIFY_PLAYLIST = "admin/spotify/{id}?musicFab={musicFab}"
     const val ALBUM = "album/{id}"
@@ -208,15 +210,36 @@ private fun MainScreen(container: AppContainer, onOpenSetup: () -> Unit) {
                         onOpenRules = { nav.navigate(Routes.RULES) },
                         onOpenSettings = { nav.navigate(Routes.SERVER_SETTINGS) },
                         onOpenSpotify = { nav.navigate(Routes.SPOTIFY) },
+                        onOpenLibrary = { nav.navigate("admin/library") },
                         onOpenFiles = { statuses -> nav.navigate("admin/files" + statuses.takeIf { it.isNotEmpty() }?.let { "?status=${it.joinToString(",")}" }.orEmpty()) },
                     )
                 }
-                composable(Routes.LIBRARY_EDIT) { entry ->
+                composable(
+                    Routes.LIBRARY_EDIT,
+                    arguments = listOf(
+                        navArgument("songIds") { type = NavType.StringType; nullable = true; defaultValue = null },
+                        navArgument("entryIds") { type = NavType.StringType; nullable = true; defaultValue = null },
+                    ),
+                ) { entry ->
                     LibraryEditScreen(
                         container.api, snackbar, scope, songIds = entry.arguments?.getString("songIds").orEmpty().split(',').filter(String::isNotBlank),
+                        entryIds = entry.arguments?.getString("entryIds").orEmpty().split(',').mapNotNull { it.toIntOrNull() },
                         onBack = { nav.popBackStack() },
                         // The preview's page takes the place of the form: back from there goes where the edit started.
                         onPreview = { nav.navigate(Routes.RETAG) { popUpTo(entry.destination.id) { inclusive = true } } },
+                    )
+                }
+                composable(
+                    Routes.LIBRARY_CHECK,
+                    arguments = listOf(navArgument("problem") { type = NavType.StringType; nullable = true; defaultValue = null }),
+                ) {
+                    LibraryCheckScreen(
+                        container.api, snackbar, scope, initialProblem = it.arguments?.getString("problem"),
+                        onEdit = { songIds, entryIds ->
+                            nav.navigate("admin/library/edit?songIds=${songIds.joinToString(",")}&entryIds=${entryIds.joinToString(",")}")
+                        },
+                        onRetag = { nav.navigate(Routes.RETAG) },
+                        onBack = { nav.popBackStack() },
                     )
                 }
                 composable(Routes.RETAG) { RetagScreen(container.api, snackbar, scope, onBack = { nav.popBackStack() }) }
@@ -260,7 +283,7 @@ private fun MainScreen(container: AppContainer, onOpenSetup: () -> Unit) {
                         container.api, snackbar, scope, container.scope,
                         onPlay = { container.player.play(listOf(it)) },
                         onReportedChanged = container.songActions::markReported,
-                        onEdit = { nav.navigate("admin/library/edit/$it") },
+                        onEdit = { nav.navigate("admin/library/edit?songIds=$it") },
                         onRetag = { songId ->
                             scope.launch {
                                 try {

@@ -50,13 +50,16 @@ public static class AppRetagEndpoints
 {
     public static void MapAppRetag(this RouteGroupBuilder api)
     {
-        api.MapGet("/library/edit", async (string? songIds, MediaCatalog catalog, IDbContextFactory<AppDbContext> dbFactory, Storage storage,
-            CancellationToken ct) =>
+        // By song IDs, or by entry IDs for files without one (the library's problem list).
+        api.MapGet("/library/edit", async (string? songIds, string? entryIds, MediaCatalog catalog, IDbContextFactory<AppDbContext> dbFactory,
+            Storage storage, CancellationToken ct) =>
         {
-            var entryIds = EntryIds(Split(songIds), await catalog.GetAsync(ct));
-            if (entryIds.Count == 0) return AppApiEndpoints.Error(StatusCodes.Status400BadRequest, "songIds of library songs are required");
+            var byEntry = Split(entryIds).Select(id => int.TryParse(id, out var n) ? n : (int?)null).ToList();
+            if (byEntry.Any(id => id == null)) return AppApiEndpoints.Error(StatusCodes.Status400BadRequest, "entryIds must be numbers");
+            var wanted = EntryIds(Split(songIds), await catalog.GetAsync(ct)).Concat(byEntry.Select(id => id!.Value)).Distinct().ToList();
+            if (wanted.Count == 0) return AppApiEndpoints.Error(StatusCodes.Status400BadRequest, "songIds or entryIds of library songs are required");
             await using var db = await dbFactory.CreateDbContextAsync(ct);
-            var entries = await db.Library.AsNoTracking().Where(e => entryIds.Contains(e.Id)).OrderBy(e => e.RelativePath).ToListAsync(ct);
+            var entries = await db.Library.AsNoTracking().Where(e => wanted.Contains(e.Id)).OrderBy(e => e.RelativePath).ToListAsync(ct);
             var missing = entries.Where(e => !File.Exists(storage.LibraryPath(e.RelativePath))).Select(e => e.RelativePath).ToList();
             var files = entries.Where(e => !missing.Contains(e.RelativePath))
                 .Select(e => (Entry: e, Tags: TagIo.Read(storage.LibraryPath(e.RelativePath)))).ToList();

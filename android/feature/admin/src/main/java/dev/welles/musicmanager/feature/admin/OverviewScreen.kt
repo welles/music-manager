@@ -49,6 +49,7 @@ import dev.welles.musicmanager.feature.library.LoadContent
 import dev.welles.musicmanager.feature.library.rememberLoad
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Rule
 import androidx.compose.material.icons.filled.Tune
@@ -90,6 +91,7 @@ fun OverviewScreen(
     onOpenRules: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenSpotify: () -> Unit,
+    onOpenLibrary: () -> Unit,
 ) {
     val model = rememberLoad("overview") { api.overview() }
     var scanning by remember { mutableStateOf(false) }
@@ -119,7 +121,7 @@ fun OverviewScreen(
             PullToRefreshBox(refreshing, onRefresh = model::refresh, modifier = Modifier.fillMaxSize()) {
                 OverviewContent(
                     overview, scanning, ::scan, onOpenStatistics, onOpenReports, onOpenReview, onOpenFile, onOpenDuplicates, onOpenFiles,
-                    onOpenTrash, onOpenRules, onOpenSettings, onOpenSpotify,
+                    onOpenTrash, onOpenRules, onOpenSettings, onOpenSpotify, onOpenLibrary,
                 )
             }
         }
@@ -141,6 +143,7 @@ private fun OverviewContent(
     onOpenRules: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenSpotify: () -> Unit,
+    onOpenLibrary: () -> Unit,
 ) {
     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         items(overview.warnings) { warning ->
@@ -190,6 +193,9 @@ private fun OverviewContent(
         }
         item {
             NavCard("Papierkorb", "Ersetzte und verworfene Dateien", Icons.Default.DeleteOutline, onOpenTrash)
+        }
+        item {
+            NavCard("Bibliothek prüfen", "Alte Regeln, extern geändert, ohne Cover, neu taggen", Icons.Default.LibraryMusic, onOpenLibrary)
         }
         item {
             NavCard("Spotify-Playlists", "Abgleichen, hinzufügen, fehlende Titel", Icons.AutoMirrored.Filled.QueueMusic, onOpenSpotify)

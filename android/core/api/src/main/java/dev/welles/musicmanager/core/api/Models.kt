@@ -648,3 +648,28 @@ data class RetagState(
     val generation: Int = 0,
     val previews: List<RetagPreview> = emptyList(),
 )
+
+/** A library file with what is wrong with it; [songId] null when it has none (not playable). */
+@Serializable
+data class LibraryTrack(
+    val entryId: Int,
+    val songId: String? = null,
+    val relativePath: String,
+    val title: String? = null,
+    val artist: String? = null,
+    val album: String? = null,
+    val bitrateKbps: Int? = null,
+    val problems: List<String> = emptyList(),
+)
+
+@Serializable
+data class LibraryProblem(val problem: String, val label: String, val count: Int = 0)
+
+/** The files of a problem (or all); [truncated] when there are more than the server sends. */
+@Serializable
+data class LibraryTracks(
+    val problems: List<LibraryProblem> = emptyList(),
+    val total: Int = 0,
+    val tracks: List<LibraryTrack> = emptyList(),
+    val truncated: Boolean = false,
+)
