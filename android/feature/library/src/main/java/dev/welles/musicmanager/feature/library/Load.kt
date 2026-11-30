@@ -47,7 +47,11 @@ class LoadViewModel<T>(private val load: suspend () -> T) : ViewModel() {
 
     /** Loads again but keeps showing what is there until the new data arrives; an error then replaces it. */
     fun refresh() {
-        if (_state.value !is Load.Done) return reload()
+        when (_state.value) {
+            Load.Loading -> return // loading already (e.g. the first load, when the screen resumes right away)
+            is Load.Failed -> return reload()
+            is Load.Done -> Unit
+        }
         viewModelScope.launch {
             _refreshing.value = true
             try {
