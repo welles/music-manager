@@ -165,7 +165,7 @@ private fun MainScreen(container: AppContainer, onOpenSetup: () -> Unit) {
                 }
                 composable(Routes.REPORTS) {
                     ReportsScreen(
-                        container.api, snackbar,
+                        container.api, snackbar, scope,
                         onPlay = { container.player.play(listOf(it)) },
                         onReportedChanged = container.songActions::markReported,
                         onBack = { nav.popBackStack() },

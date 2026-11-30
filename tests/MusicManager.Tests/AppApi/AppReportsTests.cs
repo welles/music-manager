@@ -46,7 +46,14 @@ public class AppReportsTests
         Assert.Equal(HttpStatusCode.NoContent, (await client.PatchAsJsonAsync($"/api/v1/reports/{id}", new { resolved = false })).StatusCode);
         Assert.Null((await app.Get<SongReportService>().GetAsync()).Single().ResolvedAt);
 
+        // An empty note removes it; a note longer than the server keeps is refused.
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PatchAsJsonAsync($"/api/v1/reports/{id}", new { note = "" })).StatusCode);
+        Assert.Null((await app.Get<SongReportService>().GetAsync()).Single().Note);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PatchAsJsonAsync($"/api/v1/reports/{id}", new { note = new string('x', 2001) })).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await app.CreateClient().GetAsync("/api/v1/reports")).StatusCode);
+
         Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync($"/api/v1/reports/{id}/all")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.DeleteAsync($"/api/v1/reports/{id}/all")).StatusCode);
         Assert.Empty(await app.Get<SongReportService>().GetAsync());
         Assert.Equal(HttpStatusCode.NotFound, (await client.PatchAsJsonAsync($"/api/v1/reports/{id}", new { resolved = true })).StatusCode);
     }
@@ -65,5 +72,7 @@ public class AppReportsTests
         var result = await (await client.PostAsJsonAsync("/api/v1/library/trash", new { songIds = new[] { songId } })).Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal(1, result.GetProperty("moved").GetInt32());
         Assert.False(File.Exists(Path.Combine(app.LibraryRoot, "A/B/1.m4a")));
+        // Gone from the library: unknown now.
+        Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsJsonAsync("/api/v1/library/trash", new { songIds = new[] { songId } })).StatusCode);
     }
 }

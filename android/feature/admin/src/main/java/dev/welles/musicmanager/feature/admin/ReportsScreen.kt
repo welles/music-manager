@@ -38,11 +38,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -50,6 +50,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.welles.musicmanager.core.api.ApiException
 import dev.welles.musicmanager.core.api.MusicManagerApi
@@ -59,8 +60,47 @@ import dev.welles.musicmanager.core.ui.Cover
 import dev.welles.musicmanager.feature.library.LoadContent
 import dev.welles.musicmanager.feature.library.rememberLoad
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+/**
+ * Notes typed on the reports page and not saved yet. A card shows its edit while there is one, otherwise the note as
+ * the server has it, so a note added meanwhile (a report with a note from the player) shows and is never overwritten by
+ * an old text. Saving runs in [scope], which outlives the page: a note typed just before leaving is still saved.
+ */
+private class NoteEdits(private val api: MusicManagerApi, private val scope: CoroutineScope, private val snackbar: SnackbarHostState) {
+    val pending = mutableStateMapOf<Int, String>()
+    private val timers = mutableMapOf<Int, Job>()
+
+    fun text(report: ReportItem) = pending[report.id] ?: report.note.orEmpty()
+
+    fun edit(id: Int, text: String) {
+        pending[id] = text
+        timers.remove(id)?.cancel()
+        timers[id] = scope.launch {
+            delay(NOTE_DELAY_MS)
+            save(id)
+        }
+    }
+
+    /** Saves the edit of [id] now (before the report is settled or its song goes, or when the page is left). */
+    suspend fun save(id: Int) {
+        timers.remove(id)?.cancel()
+        val text = pending[id] ?: return
+        try {
+            api.updateReport(id, note = text)
+            // Only forget the edit if nothing was typed while it was saved.
+            if (pending[id] == text) pending.remove(id)
+        } catch (e: ApiException) {
+            snackbar.showSnackbar("Notiz nicht gespeichert: ${e.message}")
+        }
+    }
+
+    fun saveAll() {
+        pending.keys.toList().forEach { id -> scope.launch { save(id) } }
+    }
+}
 
 /**
  * The "Meldungen" page: open reports and the last done ones. Each one can be played, given a note, marked done (or
@@ -71,6 +111,8 @@ import kotlinx.coroutines.launch
 fun ReportsScreen(
     api: MusicManagerApi,
     snackbar: SnackbarHostState,
+    /** Lives with the app's main screen: changes and note saves go on when this page is left. */
+    scope: CoroutineScope,
     onPlay: (Song) -> Unit,
     /** The report of a song was settled or opened again: the flag in the player follows. */
     onReportedChanged: (songId: String, reported: Boolean) -> Unit,
@@ -79,17 +121,23 @@ fun ReportsScreen(
     val model = rememberLoad("reports") { api.reports() }
     val refreshing by model.refreshing.collectAsStateWithLifecycle()
     var tab by rememberSaveable { mutableStateOf(0) }
-    val scope = rememberCoroutineScope()
+    val notes = remember { NoteEdits(api, scope, snackbar) }
+    DisposableEffect(notes) { onDispose { notes.saveAll() } }
+    LifecycleResumeEffect(model) {
+        model.refresh()
+        onPauseOrDispose {}
+    }
 
     /** Runs a change on the server, then shows the list as it is now; an error goes to the snackbar. */
     fun change(done: String? = null, action: suspend () -> Unit) {
         scope.launch {
             try {
                 action()
-                model.refresh()
-                done?.let { snackbar.showSnackbar(it) }
+                done?.let { scope.launch { snackbar.showSnackbar(it) } }
             } catch (e: ApiException) {
-                snackbar.showSnackbar(e.message ?: "Fehler")
+                scope.launch { snackbar.showSnackbar(e.message ?: "Fehler") }
+            } finally {
+                model.refresh()
             }
         }
     }
@@ -124,11 +172,13 @@ fun ReportsScreen(
                         }
                         items(shown, key = { it.id }) { report ->
                             ReportCard(
-                                report, api, scope,
+                                report, api,
+                                note = notes.text(report),
+                                onNote = { notes.edit(report.id, it) },
                                 onPlay = onPlay,
-                                onSaveNote = { note -> api.updateReport(report.id, note = note) },
                                 onResolve = { resolved ->
                                     change(if (resolved) "Erledigt" else "Wieder geöffnet") {
+                                        notes.save(report.id)
                                         api.updateReport(report.id, resolved = resolved)
                                         onReportedChanged(report.songId, !resolved)
                                     }
@@ -140,13 +190,13 @@ fun ReportsScreen(
                                     }
                                 },
                                 onTrash = { song ->
-                                    change {
+                                    change("„${song.title}“ ist im Papierkorb") {
+                                        notes.save(report.id)
                                         val result = api.trashSongs(listOf(song.id))
                                         if (result.moved == 0) throw ApiException(result.errors.firstOrNull() ?: "Nicht in den Papierkorb verschoben")
                                         // The song is gone: that settles the report, as on the web page.
-                                        if (report.resolvedAt == null) api.updateReport(report.id, resolved = true)
                                         onReportedChanged(report.songId, false)
-                                        snackbar.showSnackbar("„${song.title}“ ist im Papierkorb")
+                                        if (report.resolvedAt == null) api.updateReport(report.id, resolved = true)
                                     }
                                 },
                             )
@@ -163,38 +213,31 @@ fun ReportsScreen(
 private fun ReportCard(
     report: ReportItem,
     api: MusicManagerApi,
-    scope: CoroutineScope,
+    note: String,
+    onNote: (String) -> Unit,
     onPlay: (Song) -> Unit,
-    onSaveNote: suspend (String) -> Unit,
     onResolve: (Boolean) -> Unit,
     onDelete: () -> Unit,
     onTrash: (Song) -> Unit,
 ) {
     val song = report.song
-    var note by rememberSaveable(report.id) { mutableStateOf(report.note.orEmpty()) }
-    var saved by remember(report.id) { mutableStateOf(report.note.orEmpty()) }
+    val name = song?.title ?: report.title ?: report.songId
     var confirm by remember { mutableStateOf<String?>(null) }
-
-    // The note is saved a moment after typing stops, like on the web page.
-    LaunchedEffect(note) {
-        if (note == saved) return@LaunchedEffect
-        delay(NOTE_DELAY_MS)
-        runCatching { onSaveNote(note) }.onSuccess { saved = note }
-    }
 
     OutlinedCard(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Cover(api.coverUrlOrNull(song?.coverId, 120), Modifier.size(48.dp))
                 Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                    Text(song?.title ?: report.title ?: report.songId, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(name, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
-                        if (song != null) listOfNotNull(song.artist, song.album).joinToString(" · ") else "${report.artist ?: ""} · nicht mehr in der Bibliothek",
+                        if (song != null) listOfNotNull(song.artist, song.album).joinToString(" · ")
+                        else listOfNotNull(report.artist, "nicht mehr in der Bibliothek").joinToString(" · "),
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                 }
-                if (song != null) IconButton(onClick = { onPlay(song) }) { Icon(Icons.Default.PlayArrow, "Abspielen") }
+                if (song != null) IconButton(onClick = { onPlay(song) }) { Icon(Icons.Default.PlayArrow, "„$name“ abspielen") }
             }
             Text(
                 buildString {
@@ -205,8 +248,12 @@ private fun ReportCard(
                 style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             OutlinedTextField(
-                note, { if (it.length <= MAX_NOTE) note = it }, Modifier.fillMaxWidth(),
-                placeholder = { Text("Notiz (z. B. falsche Version, Aussetzer bei 2:10)") }, minLines = 1,
+                note,
+                // Longer than the server keeps only by shortening (repeated reports can make a note that long).
+                { if (it.length <= MAX_NOTE || it.length < note.length) onNote(it) },
+                Modifier.fillMaxWidth(),
+                label = { Text("Notiz") },
+                placeholder = { Text("z. B. falsche Version, Aussetzer bei 2:10") }, minLines = 1,
             )
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (song != null) {
@@ -216,7 +263,7 @@ private fun ReportCard(
                     }
                 }
                 if (report.resolvedAt == null) {
-                    Button(onClick = { scope.launch { if (note != saved) runCatching { onSaveNote(note) }; onResolve(true) } }) {
+                    Button(onClick = { onResolve(true) }) {
                         Icon(Icons.Default.Check, null, Modifier.size(ButtonDefaults.IconSize))
                         Text("Erledigt", Modifier.padding(start = 6.dp))
                     }
@@ -226,12 +273,11 @@ private fun ReportCard(
                         Text("Wieder öffnen", Modifier.padding(start = 6.dp))
                     }
                 }
-                IconButton(onClick = { confirm = "delete" }) { Icon(Icons.Default.Delete, "Meldung löschen") }
+                IconButton(onClick = { confirm = "delete" }) { Icon(Icons.Default.Delete, "Meldung zu „$name“ löschen") }
             }
         }
     }
 
-    val name = song?.title ?: report.title ?: report.songId
     when (confirm) {
         "delete" -> Confirm("Meldung löschen", "Die Meldung zu „$name“ löschen?", "Löschen", { confirm = null }) { confirm = null; onDelete() }
         "trash" -> Confirm(
