@@ -51,7 +51,7 @@ public sealed record StatisticsDto
     public IReadOnlyList<StatsSongDto> TopSkipped { get; init; } = [];
     public IReadOnlyList<StatsArtistDto> TopArtists { get; init; } = [];
 
-    /// <summary>Newest first, at most <see cref="AppAdminEndpoints.MaxEntries"/>.</summary>
+    /// <summary>Newest first, at most <see cref="AppAdminEndpoints.MaxEntriesPerKind"/> of each kind.</summary>
     public IReadOnlyList<StatsEntryDto> Entries { get; init; } = [];
 
     public DateTimeOffset? FirstEvent { get; init; }

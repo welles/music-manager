@@ -3,6 +3,7 @@ using Microsoft.Extensions.Options;
 using MusicManager.Core.Catalog;
 using MusicManager.Core.Configuration;
 using MusicManager.Core.Data;
+using MusicManager.Core.Model;
 using MusicManager.Core.Pipeline;
 using MusicManager.Web.Components.Shared;
 
@@ -14,8 +15,14 @@ namespace MusicManager.Web.AppApi;
 /// </summary>
 public static class AppAdminEndpoints
 {
-    /// <summary>History entries sent with the statistics (the web page shows them all; the phone needs the latest).</summary>
-    public const int MaxEntries = 300;
+    /// <summary>
+    /// History entries sent per kind with the statistics (the web page shows them all; the phone needs the latest). Per
+    /// kind, so a filter on favorites or reports still finds them behind hundreds of plays.
+    /// </summary>
+    public const int MaxEntriesPerKind = 150;
+
+    /// <summary>The periods of the web page, in days; no value means everything.</summary>
+    private static readonly int[] Periods = [7, 30, 365];
 
     private const int RecentFiles = 20;
 
@@ -39,13 +46,16 @@ public static class AppAdminEndpoints
             await using var db = await dbFactory.CreateDbContextAsync(ct);
             var counts = await db.Files.GroupBy(f => f.Status).Select(g => new { g.Key, Count = g.Count() })
                 .ToDictionaryAsync(x => x.Key, x => x.Count, ct);
-            var recent = await db.Files.AsNoTracking().OrderByDescending(f => f.UpdatedAt).Take(RecentFiles).ToListAsync(ct);
-            var library = await indexer.GetStatusAsync();
+            // Only what the list shows: the rows also hold large JSON columns (candidates, matches).
+            var recent = await db.Files.AsNoTracking().OrderByDescending(f => f.UpdatedAt).Take(RecentFiles)
+                .Select(f => new RecentRow(f.Id, f.RelativePath, f.Status, f.StatusReason, f.UpdatedAt, f.FinalTags, f.CleanedTags, f.OriginalTags))
+                .ToListAsync(ct);
+            var library = await indexer.GetStatusAsync(ct);
             return json(new OverviewDto(
                 Tiles.Select(t => new OverviewTileDto(t.Key, t.Label, t.Statuses.Sum(s => counts.GetValueOrDefault(s)), t.Tone)).ToList(),
                 queue.Count,
                 scanner.LastScan,
-                library == null ? null : new LibraryStatusDto(library.Files, library.Fingerprinted, library.FingerprintPending, library.Scanning),
+                new LibraryStatusDto(library.Files, library.Fingerprinted, library.FingerprintPending, library.Scanning),
                 await reports.CountOpenAsync(ct),
                 Warnings(options.Value),
                 recent.Select(Recent).ToList()));
@@ -54,6 +64,8 @@ public static class AppAdminEndpoints
         // days: 7, 30, 365 or nothing for everything, like the web page's periods.
         api.MapGet("/statistics", async (int? days, PlayHistoryService history, CancellationToken ct) =>
         {
+            if (days is { } requested && !Periods.Contains(requested))
+                return Results.Json(new ErrorDto($"days must be one of {string.Join(", ", Periods)}"), statusCode: StatusCodes.Status400BadRequest);
             var now = DateTimeOffset.Now;
             DateTimeOffset? from = days is > 0 and var d ? new DateTimeOffset(now.LocalDateTime.Date.AddDays(1 - d)) : null;
             var r = await history.GetReportAsync(from, now, ct);
@@ -73,7 +85,9 @@ public static class AppAdminEndpoints
                 TopPlayed = r.TopPlayed.Select(Song).ToList(),
                 TopSkipped = r.TopSkipped.Select(Song).ToList(),
                 TopArtists = r.TopArtists.Select(a => new StatsArtistDto(a.Name, a.Plays, a.Skips)).ToList(),
-                Entries = r.Entries.Take(MaxEntries)
+                // Newest first, per kind at most MaxEntriesPerKind ("Läuft" goes with the plays).
+                Entries = r.Entries.GroupBy(e => e.Kind == HistoryKind.Playing ? HistoryKind.Played : e.Kind)
+                    .SelectMany(g => g.Take(MaxEntriesPerKind)).OrderByDescending(e => e.At)
                     .Select(e => new StatsEntryDto(e.At, e.SongId, Camel(e.Kind.ToString()), e.Title, e.Artist, e.Client)).ToList(),
                 FirstEvent = r.FirstEvent,
             });
@@ -84,11 +98,15 @@ public static class AppAdminEndpoints
 
     private static string Camel(string name) => char.ToLowerInvariant(name[0]) + name[1..];
 
-    private static RecentFileDto Recent(TrackFile f)
+    private sealed record RecentRow(
+        int Id, string RelativePath, FileStatus Status, string? StatusReason, DateTimeOffset UpdatedAt, TagSet? Final, TagSet? Cleaned, TagSet? Original);
+
+    private static RecentFileDto Recent(RecentRow f)
     {
-        var tags = f.FinalTags ?? f.CleanedTags ?? f.OriginalTags;
+        var tags = f.Final ?? f.Cleaned ?? f.Original;
+        var fileName = Path.GetFileName(f.RelativePath);
         return new RecentFileDto(
-            f.Id, tags?.Title ?? f.FileName, tags?.Artist, tags?.Album, f.FileName, Camel(f.Status.ToString()), StatusChip.LabelFor(f.Status),
+            f.Id, tags?.Title ?? fileName, tags?.Artist, tags?.Album, fileName, Camel(f.Status.ToString()), StatusChip.LabelFor(f.Status),
             StatusChip.IsActive(f.Status) ? f.StatusReason : null, f.UpdatedAt);
     }
 

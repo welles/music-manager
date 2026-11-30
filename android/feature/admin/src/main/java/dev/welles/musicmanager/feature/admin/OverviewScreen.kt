@@ -1,6 +1,5 @@
 package dev.welles.musicmanager.feature.admin
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -35,6 +34,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.welles.musicmanager.core.api.MusicManagerApi
 import dev.welles.musicmanager.core.api.Overview
@@ -52,6 +52,11 @@ import dev.welles.musicmanager.feature.library.rememberLoad
 fun OverviewScreen(api: MusicManagerApi, actions: @Composable RowScope.() -> Unit, onOpenStatistics: () -> Unit) {
     val model = rememberLoad("overview") { api.overview() }
     val refreshing by model.refreshing.collectAsStateWithLifecycle()
+    // Back on the tab (or in the app) after a while: the counts are loaded again, they change all the time.
+    LifecycleResumeEffect(model) {
+        model.refresh()
+        onPauseOrDispose {}
+    }
     Scaffold(topBar = { TopAppBar(title = { Text("Verwaltung") }, actions = actions) }, contentWindowInsets = WindowInsets(0)) { padding ->
         LoadContent(model, Modifier.padding(padding).fillMaxSize()) { overview ->
             PullToRefreshBox(refreshing, onRefresh = model::refresh, modifier = Modifier.fillMaxSize()) {
@@ -83,7 +88,7 @@ private fun OverviewContent(overview: Overview, onOpenStatistics: () -> Unit) {
             )
         }
         item {
-            OutlinedCard(Modifier.fillMaxWidth().padding(horizontal = 16.dp).clickable(onClick = onOpenStatistics)) {
+            OutlinedCard(onClick = onOpenStatistics, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
                 ListItem(
                     headlineContent = { Text("Statistik") },
                     supportingContent = { Text("Wiedergaben, Übersprungenes, Hörzeit") },

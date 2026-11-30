@@ -57,6 +57,7 @@ import dev.welles.musicmanager.feature.library.rememberLoad
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.math.roundToInt
 
 private data class Period(val key: String, val label: String, val days: Int?)
 
@@ -101,10 +102,15 @@ fun StatisticsScreen(api: MusicManagerApi, onPlaySong: (String) -> Unit, onBack:
 private fun StatisticsContent(s: Statistics, onPlaySong: (String) -> Unit) {
     var shownKinds by rememberSaveable { mutableStateOf(kinds.map { it.first }.toSet()) }
     if (s.firstEvent == null) {
-        Text(
-            "Noch nichts aufgezeichnet. Sobald ein Player Titel abspielt, überspringt oder als Favorit markiert, erscheint es hier.",
-            Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        // A list, so pulling down to refresh works here too.
+        LazyColumn(Modifier.fillMaxSize()) {
+            item {
+                Text(
+                    "Noch nichts aufgezeichnet. Sobald ein Player Titel abspielt, überspringt oder als Favorit markiert, erscheint es hier.",
+                    Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
         return
     }
     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -149,13 +155,18 @@ private fun StatisticsContent(s: Statistics, onPlaySong: (String) -> Unit) {
                 }
             }
         }
-        // Started songs that may still be played count with the played ones, as on the web page.
+        // Songs that are still playing are listed with the played ones.
         val entries = s.entries.filter { (if (it.kind == "playing") "played" else it.kind) in shownKinds }
         if (entries.isEmpty()) item { Muted("Keine Einträge in diesem Zeitraum.", Modifier.padding(horizontal = 16.dp)) }
+        if (s.entries.isNotEmpty()) {
+            item {
+                Muted("Jeweils die letzten Einträge jeder Art; alle zeigt die Website.", Modifier.padding(horizontal = 16.dp))
+            }
+        }
         items(entries.size) { i ->
             val e = entries[i]
             Row(
-                Modifier.fillMaxWidth().clickable { onPlaySong(e.songId) }.padding(horizontal = 16.dp, vertical = 6.dp),
+                Modifier.fillMaxWidth().clickable(onClickLabel = "Abspielen") { onPlaySong(e.songId) }.padding(horizontal = 16.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
@@ -179,7 +190,7 @@ private fun StatisticsContent(s: Statistics, onPlaySong: (String) -> Unit) {
 private fun Totals(s: Statistics) {
     val tiles = listOf(
         Triple("Wiedergaben", "%,d".format(Locale.GERMANY, s.plays), "${s.songs} verschiedene Titel"),
-        Triple("Übersprungen", "%,d".format(Locale.GERMANY, s.skips), s.skipRate?.let { "${(it * 100).toInt()} % der gestarteten" } ?: "–"),
+        Triple("Übersprungen", "%,d".format(Locale.GERMANY, s.skips), s.skipRate?.let { "${(it * 100).roundToInt()} % der gestarteten" } ?: "–"),
         Triple("Hörzeit", formatListening(s.listeningSeconds), if (s.plays > 0) "Ø ${formatListening(s.listeningSeconds / s.days.coerceAtLeast(1))} pro Tag" else "–"),
         Triple("Neue Favoriten", s.starred.toString(), null),
         Triple("Gemeldet", s.reported.toString(), null),
@@ -218,7 +229,8 @@ private fun ChartCard(s: Statistics) {
             Legend(skipped, "Übersprungen")
         }
         val max = (s.buckets.maxOfOrNull { it.plays + it.skips } ?: 0).coerceAtLeast(1)
-        val description = s.buckets.joinToString("; ") { "${bucketLabel(it, s.bucketSize)}: ${it.plays} gespielt, ${it.skips} übersprungen" }
+        val description = "$title: ${s.buckets.sumOf { it.plays }} gespielt, ${s.buckets.sumOf { it.skips }} übersprungen, " +
+            "höchstens ${s.buckets.maxOfOrNull { it.plays } ?: 0} an einem ${if (s.bucketSize == "day") "Tag" else "Abschnitt"}"
         Canvas(Modifier.fillMaxWidth().height(140.dp).padding(top = 8.dp).semantics { contentDescription = description }) {
             if (s.buckets.isEmpty()) return@Canvas
             val slot = size.width / s.buckets.size
@@ -246,7 +258,6 @@ private fun bucketLabel(b: StatsBucket, size: String): String {
     val date = runCatching { LocalDate.parse(b.start) }.getOrNull() ?: return b.start
     val pattern = when (size) {
         "month" -> "MMM yyyy"
-        "week" -> "'KW' w"
         else -> "d.M."
     }
     return date.format(DateTimeFormatter.ofPattern(pattern, Locale.GERMANY))
@@ -265,7 +276,7 @@ private fun SongRanking(title: String, songs: List<StatsSong>, count: (StatsSong
     Section(title) {
         if (songs.isEmpty()) Muted(empty)
         songs.forEachIndexed { i, song ->
-            RankRow(i + 1, song.title ?: song.songId, count(song), song.artist, Modifier.clickable { onPlaySong(song.songId) })
+            RankRow(i + 1, song.title ?: song.songId, count(song), song.artist, Modifier.clickable(onClickLabel = "Abspielen") { onPlaySong(song.songId) })
         }
     }
 }

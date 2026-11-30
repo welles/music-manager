@@ -74,5 +74,7 @@ public class AppAdminTests
         var all = await client.GetFromJsonAsync<JsonElement>("/api/v1/statistics");
         Assert.Equal(1, all.GetProperty("plays").GetInt32());
         Assert.Equal(System.Net.HttpStatusCode.Unauthorized, (await app.CreateClient().GetAsync("/api/v1/statistics")).StatusCode);
+        Assert.Equal(System.Net.HttpStatusCode.Unauthorized, (await app.CreateClient().GetAsync("/api/v1/overview")).StatusCode);
+        Assert.Equal(System.Net.HttpStatusCode.BadRequest, (await client.GetAsync("/api/v1/statistics?days=2147483647")).StatusCode);
     }
 }
