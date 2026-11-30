@@ -550,13 +550,16 @@ class PlaybackService : MediaLibraryService() {
 }
 
 /**
- * The player as the session (notification, Android Auto) sees it: when the stream does not tell its length (a
- * transcode the server streams while it encodes, on mobile data), the length of the song from the library is reported
- * instead. Without a length Android Auto shows no progress bar at all.
+ * The player as the session (notification, Android Auto) sees it. A transcode the server streams while it encodes
+ * (mobile data) has no length; ExoPlayer then treats it as a live stream, and the session reports no position for a
+ * live item, so Android Auto shows no progress bar. A song is never live: while the song's length from the library is
+ * known, it is reported, and the item is not live.
  */
 private class KnownLengthPlayer(player: Player) : ForwardingPlayer(player) {
     private fun libraryLength(): Long =
         SongItems.song(currentMediaItem)?.duration?.takeIf { it > 0 }?.let { it * 1000L } ?: C.TIME_UNSET
+
+    override fun isCurrentMediaItemLive(): Boolean = super.isCurrentMediaItemLive() && libraryLength() == C.TIME_UNSET
 
     override fun getDuration(): Long = super.getDuration().takeIf { it != C.TIME_UNSET } ?: libraryLength()
 

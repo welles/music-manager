@@ -93,19 +93,34 @@ class CarBrowseTest {
         }
     }
 
-    /** On mobile data the server streams a transcode without a length: the session still reports the song's length. */
+    /**
+     * On mobile data the server streams a transcode without a length; ExoPlayer then treats the song as live. Android
+     * Auto reads the platform session: it must still get a position, or it shows no progress bar. Switches Wi-Fi off
+     * for the test (metered network); needs a song whose transcode the server has not cached yet (a long one plays
+     * best: the player buffers only about 50 s ahead).
+     */
     @Test
-    fun aStreamWithoutLengthStillHasOne() {
-        val songs = children(children("albums").first().mediaId)
-        main {
-            browser.setMediaItem(songs.first())
-            browser.prepare()
-            browser.play()
+    fun aStreamWithoutLengthStillHasAPositionForTheCar() {
+        val shell = InstrumentationRegistry.getInstrumentation().uiAutomation
+        fun run(command: String) = shell.executeShellCommand(command).use { pfd ->
+            android.os.ParcelFileDescriptor.AutoCloseInputStream(pfd).bufferedReader().readText()
         }
-        Thread.sleep(4000)
-        main {
-            assertTrue("duration ${browser.duration}", browser.duration > 0)
-            browser.stop()
+        run("svc wifi disable")
+        try {
+            Thread.sleep(2000)
+            val songs = children(children("albums").first().mediaId)
+            main {
+                browser.setMediaItem(songs.first())
+                browser.prepare()
+                browser.play()
+            }
+            Thread.sleep(8000)
+            val state = Regex("""state=PlaybackState \{state=PLAYING\(3\), position=(-?\d+)""").find(run("dumpsys media_session"))
+            assertTrue("no playing session", state != null)
+            assertTrue("the car gets no position: ${state!!.value}", state.groupValues[1].toLong() >= 0)
+            main { browser.stop() }
+        } finally {
+            run("svc wifi enable")
         }
     }
 }
