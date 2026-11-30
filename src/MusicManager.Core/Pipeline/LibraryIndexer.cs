@@ -161,7 +161,8 @@ public sealed class LibraryIndexer(
                 {
                     _activity = $"Bibliothek: {count} Dateien eingelesen";
                     notifier.Notify();
-                    await db.SaveChangesAsync(ct);
+                    // A song may be moved to the trash from the web frontend while the scan runs.
+                    await db.SaveSkippingDeletedAsync(ct);
                 }
             }
 
@@ -175,7 +176,7 @@ public sealed class LibraryIndexer(
             await using (var tx = await db.Database.BeginTransactionAsync(ct))
             {
                 db.Library.RemoveRange(removed);
-                await db.SaveChangesAsync(ct);
+                await db.SaveSkippingDeletedAsync(ct);
                 var assigned = AssignSongIds(existing.Values.Where(e => seen.Contains(e.RelativePath)), []);
                 await db.SaveChangesAsync(ct);
                 await tx.CommitAsync(ct);

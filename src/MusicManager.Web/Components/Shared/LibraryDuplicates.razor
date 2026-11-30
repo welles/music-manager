@@ -119,7 +119,12 @@
             $"{keep.RelativePath} bleibt. In den Papierkorb: {string.Join(", ", others)}", yesText: "Behalten", cancelText: "Abbrechen");
         if (ok != true) return;
         if (_open == group.Key) _open = null;
-        await Scanner.KeepAsync(group, keep.Id, CancellationToken.None);
+        if (!await Scanner.KeepAsync(group, keep.Id, CancellationToken.None))
+        {
+            Snackbar.Add($"{keep.RelativePath} ist nicht mehr in der Bibliothek, es wurde nichts verschoben. Bitte die Bibliothek neu prüfen.", Severity.Warning);
+            return;
+        }
+
         Snackbar.Add($"{others.Count} Datei(en) in den Papierkorb verschoben.", Severity.Success);
     }
 

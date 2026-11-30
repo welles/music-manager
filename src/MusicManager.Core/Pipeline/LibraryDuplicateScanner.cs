@@ -22,6 +22,7 @@ public sealed record LibraryDuplicateScanState(bool Running, int Progress, int T
 public sealed class LibraryDuplicateScanner(
     IDbContextFactory<AppDbContext> dbFactory,
     SettingsService settingsService,
+    Storage storage,
     LibraryTrashService libraryTrash,
     PipelineNotifier notifier,
     ILogger<LibraryDuplicateScanner> logger)
@@ -142,14 +143,25 @@ public sealed class LibraryDuplicateScanner(
         }
     }
 
-    /// <summary>Keeps one file of a group; the others go to the trash.</summary>
-    public async Task KeepAsync(LibraryDuplicateGroup group, int keepEntryId, CancellationToken ct)
+    /// <summary>
+    /// Keeps one file of a group; the others go to the trash. Returns false, and drops the group, when the file to keep
+    /// is no longer in the library (e.g. moved to the trash since the check): then the others are all that is left.
+    /// </summary>
+    public async Task<bool> KeepAsync(LibraryDuplicateGroup group, int keepEntryId, CancellationToken ct)
     {
+        if (group.Entries.FirstOrDefault(e => e.Id == keepEntryId) is not { } keep || !File.Exists(storage.LibraryPath(keep.RelativePath)))
+        {
+            Groups = Groups.Where(g => g.Key != group.Key).ToList();
+            notifier.Notify();
+            return false;
+        }
+
         foreach (var e in group.Entries.Where(e => e.Id != keepEntryId))
             await libraryTrash.MoveFileAsync(e.RelativePath, "bibliothek-duplikate", ct);
 
         Groups = Groups.Where(g => g.Key != group.Key).ToList();
         notifier.Notify();
+        return true;
     }
 
     /// <summary>Marks a group as "not a duplicate"; it is not shown again.</summary>

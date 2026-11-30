@@ -7,6 +7,7 @@
 @inject NavigationManager Nav
 @inject LibraryTrashService LibraryTrash
 @inject IDialogService Dialogs
+@inject IJSRuntime Js
 
 <PageTitle>Tags bearbeiten – Music Manager</PageTitle>
 
@@ -131,9 +132,11 @@
 
     private async Task MoveToTrash()
     {
-        var what = _rows.Count == 1 ? SongTrash.Name(_rows[0].Original.Title, _rows[0].RelativePath) : $"Alle {_rows.Count} Titel";
+        var what = SongTrash.Names(_rows.Select(r => (r.Original.Title, r.RelativePath)).ToList());
         var moved = await SongTrash.ConfirmAndMoveAsync(Dialogs, Snackbar, LibraryTrash, _rows.Select(r => r.EntryId).ToList(), what);
         _rows.RemoveAll(r => moved.Contains(r.EntryId));
+        // Nothing left to edit: back to where the songs were chosen.
+        if (_rows.Count == 0 && moved.Count > 0) await Js.InvokeVoidAsync("history.back");
     }
 
     private async Task Preview()

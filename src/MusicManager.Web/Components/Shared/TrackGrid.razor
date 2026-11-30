@@ -212,7 +212,8 @@
 
     private async Task MoveToTrash()
     {
-        var what = _selected.Count == 1 ? SongTrash.Name(_selected.First().Title, _selected.First().RelativePath) : $"{_selected.Count} Titel";
+        // The selection survives search and filters, so the question names the songs.
+        var what = SongTrash.Names(_selected.Select(t => (t.Title, t.RelativePath)).ToList());
         var moved = await SongTrash.ConfirmAndMoveAsync(Dialogs, Snackbar, LibraryTrash, _selected.Select(t => t.Id).ToList(), what);
         _trashed.UnionWith(moved);
         _selected.RemoveWhere(t => _trashed.Contains(t.Id));
