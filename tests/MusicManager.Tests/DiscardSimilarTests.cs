@@ -14,7 +14,7 @@ public class DiscardSimilarTests
     {
         RelativePath = "a/b.m4a", Reason = "x", Kind = kind, AudioSimilarity = similarity, AudioWeakest = weakest ?? similarity,
         AudioLengthGap = similarity == null ? null : gap, SameAudio = same, AudioCheck = same == null ? null : "verglichen",
-        DurationSeconds = 200, Codec = codec, BitrateKbps = kbps, Album = "Al",
+        DurationSeconds = 200, Codec = codec, BitrateKbps = kbps, Album = "Al", ComparedAsFiled = similarity != null,
     };
 
     /// <summary>The new file as filed: AAC 256 like the library files.</summary>
@@ -142,9 +142,15 @@ public class DiscardSimilarTests
         Assert.True(SameAudioChecker.NeedsCheck(File(Match(null, null))));
         Assert.False(SameAudioChecker.NeedsCheck(File(Match(0.99, true))));
 
+        // Compared with the original file, before the comparison used the converted one: once more.
+        var original = Match(0.99, true);
+        original.ComparedAsFiled = false;
+        Assert.True(SameAudioChecker.NeedsCheck(File(original)));
+
         // Could not be compared (file unreadable): not again on every start.
         var failed = Match(null, null);
         failed.AudioCheck = "Audio-Vergleich nicht möglich: neue Datei nicht lesbar";
+        failed.ComparedAsFiled = true;
         Assert.False(SameAudioChecker.NeedsCheck(File(failed)));
     }
 
@@ -370,5 +376,65 @@ public class DiscardSimilarTests
         Assert.True(System.IO.File.Exists(libraryPath));
         // Nothing left behind in the work folder.
         Assert.Empty(Directory.Exists(app.Get<Storage>().WorkRoot) ? Directory.EnumerateFiles(app.Get<Storage>().WorkRoot) : []);
+    }
+
+    /// <summary>
+    /// An open duplicate from before the comparison used the converted file: a FLAC that was kept for review as the "better"
+    /// copy. The check after the start compares it once more as filed and discards it.
+    /// </summary>
+    [Fact]
+    public async Task AnOpenDuplicateComparedAsOriginalIsComparedAgainAsFiledAndDiscarded()
+    {
+        if (!await FfmpegTestTools.AvailableAsync() || !await FpcalcAvailableAsync()) return;
+        using var app = new SubsonicTestHost();
+
+        var flac = Path.Combine(app.DataRoot, "noise.flac");
+        var r = await Core.Services.ProcessRunner.RunAsync("ffmpeg",
+            ["-nostdin", "-v", "error", "-f", "lavfi", "-i", "anoisesrc=d=30:c=pink:r=44100:seed=7", "-c:a", "flac", flac],
+            CancellationToken.None);
+        Assert.Equal(0, r.ExitCode);
+
+        var target = Path.Combine("A", "A - Song.m4a");
+        var libraryPath = Path.Combine(app.LibraryRoot, target);
+        Directory.CreateDirectory(Path.GetDirectoryName(libraryPath)!);
+        var settings = await app.Get<SettingsService>().GetAsync(CancellationToken.None);
+        await app.Get<Core.Services.AudioTools>().ConvertToM4aAsync(flac, libraryPath, "flac", settings.AacBitrateKbps, 30, CancellationToken.None);
+        Core.Services.TagIo.WriteM4a(libraryPath, new TagSet { Title = "Song", Artist = "A", AlbumArtist = "A", Album = "Al" }, null, "musicbrainz");
+        await app.ScanAsync();
+
+        var inboxFolder = Path.Combine(app.Root, "inbox", "dl");
+        Directory.CreateDirectory(inboxFolder);
+        var inboxPath = Path.Combine(inboxFolder, "song.flac");
+        System.IO.File.Copy(flac, inboxPath);
+
+        // As the old comparison of the original left it: the same audio, but the FLAC counted as the better copy.
+        var old = Match(0.99, true, codec: "aac", kbps: settings.AacBitrateKbps);
+        old.RelativePath = target;
+        old.ComparedAsFiled = false;
+        int id;
+        await using (var db = await app.Get<IDbContextFactory<AppDbContext>>().CreateDbContextAsync())
+        {
+            var file = new TrackFile
+            {
+                RelativePath = Path.Combine("dl", "song.flac"), Status = FileStatus.Duplicate, Codec = "flac", BitrateKbps = 900,
+                DurationSeconds = 30, FinalTags = new TagSet { Title = "Song", Artist = "A", AlbumArtist = "A", Album = "Al" },
+                TargetPath = target, Duplicates = [old], Group = new InboxGroup { RelativeFolder = "dl", Open = false },
+            };
+            db.Files.Add(file);
+            await db.SaveChangesAsync();
+            id = file.Id;
+        }
+
+        await app.Get<SameAudioChecker>().CheckOpenAsync(CancellationToken.None);
+
+        var result = await ReloadAsync(app, id);
+        Assert.Equal(FileStatus.DuplicateDiscarded, result.Status);
+        Assert.Contains(result.Duplicates, d => d is { SameAudio: true, ComparedAsFiled: true, AudioSimilarity: >= 0.995 });
+        Assert.False(System.IO.File.Exists(inboxPath));
+        Assert.True(System.IO.File.Exists(result.TrashPath));
+        Assert.True(System.IO.File.Exists(libraryPath));
+        Assert.Empty(Directory.Exists(app.Get<Storage>().WorkRoot) ? Directory.EnumerateFiles(app.Get<Storage>().WorkRoot) : []);
+        // Compared as filed now: not again on the next start.
+        Assert.False(SameAudioChecker.NeedsCheck(result));
     }
 }

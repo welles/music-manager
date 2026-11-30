@@ -713,18 +713,9 @@ public sealed partial class MatchingPipeline(
             // Convert into the work folder first: the duplicate check compares the file as it would be filed (M4A/AAC like the
             // library files), not the original – a FLAC or MP3 of the same recording otherwise sounds slightly different
             // and looks like the better copy, so it would wait in the duplicate view instead of being discarded.
-            Directory.CreateDirectory(storage.WorkRoot);
-            tmp = Path.Combine(storage.WorkRoot, $"{file.Id}-{Guid.NewGuid():N}.m4a");
+            tmp = NewWorkPath(file);
             await StepAsync(file, "Audio wird nach M4A umgewandelt", ct);
-            var info = await audio.ProbeAsync(source, ct);
-            var remuxed = await audio.ConvertToM4aAsync(source, tmp, info.Codec, settings.AacBitrateKbps, info.DurationSeconds, ct);
-            var alreadyM4a = Path.GetExtension(source).ToLowerInvariant() is ".m4a" or ".mp4";
-            var conversion = (remuxed, alreadyM4a) switch
-            {
-                (true, true) => "Bereits M4A/AAC – Audio unverändert übernommen, nur Metadaten und Cover neu geschrieben",
-                (true, false) => $"AAC aus {Path.GetExtension(source)} ohne Neukodierung in M4A übernommen",
-                _ => $"Konvertiert {info.Codec} → AAC {settings.AacBitrateKbps} kbps",
-            };
+            var conversion = await ConvertForLibraryAsync(source, tmp, settings, ct);
 
             // Duplicate check against the library index (unless already decided in the duplicate view).
             await StepAsync(file, "Duplikatprüfung gegen die Bibliothek", ct);
@@ -816,6 +807,95 @@ public sealed partial class MatchingPipeline(
         finally
         {
             if (tmp != null && File.Exists(tmp)) File.Delete(tmp);
+            notifier.Notify();
+        }
+    }
+
+    /// <summary>A new file name in the work folder for the converted file.</summary>
+    private string NewWorkPath(TrackFile file)
+    {
+        Directory.CreateDirectory(storage.WorkRoot);
+        return Path.Combine(storage.WorkRoot, $"{file.Id}-{Guid.NewGuid():N}.m4a");
+    }
+
+    /// <summary>Converts the file to the library format (M4A/AAC) and returns what was done, in words.</summary>
+    private async Task<string> ConvertForLibraryAsync(string source, string converted, AppSettings settings, CancellationToken ct)
+    {
+        var info = await audio.ProbeAsync(source, ct);
+        var remuxed = await audio.ConvertToM4aAsync(source, converted, info.Codec, settings.AacBitrateKbps, info.DurationSeconds, ct);
+        var alreadyM4a = Path.GetExtension(source).ToLowerInvariant() is ".m4a" or ".mp4";
+        return (remuxed, alreadyM4a) switch
+        {
+            (true, true) => "Bereits M4A/AAC – Audio unverändert übernommen, nur Metadaten und Cover neu geschrieben",
+            (true, false) => $"AAC aus {Path.GetExtension(source)} ohne Neukodierung in M4A übernommen",
+            _ => $"Konvertiert {info.Codec} → AAC {settings.AacBitrateKbps} kbps",
+        };
+    }
+
+    /// <summary>
+    /// Compares an open duplicate once more, as it would be filed (converted to the library format), when it was not compared
+    /// that way yet (<see cref="SameAudioChecker.NeedsCheck"/>) – duplicates found before the comparison used the converted
+    /// file. 100 % the same audio as a library file: discarded, like a new file in <see cref="WriteAndFileAsync"/>.
+    /// </summary>
+    public async Task RecheckDuplicateAsync(int fileId, CancellationToken ct)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var file = await db.Files.FirstOrDefaultAsync(f => f.Id == fileId, ct);
+        if (file is not { Status: FileStatus.Duplicate } || !SameAudioChecker.NeedsCheck(file)) return;
+
+        var settings = await settingsService.GetAsync(ct);
+        var source = storage.InboxPath(file.RelativePath);
+        var tmp = NewWorkPath(file);
+        try
+        {
+            AudioInfo? filed = null;
+            string? conversionError = null;
+            if (File.Exists(source))
+            {
+                try
+                {
+                    await ConvertForLibraryAsync(source, tmp, settings, ct);
+                    filed = await audio.ProbeAsync(tmp, ct);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    conversionError = ex.Message;
+                }
+            }
+
+            var checkedMatches = await sameAudio.CheckAsync(filed != null ? tmp : null, file.Duplicates, ct);
+
+            // Decided while comparing? Then the result is no longer needed.
+            await db.Entry(file).ReloadAsync(ct);
+            if (file.Status != FileStatus.Duplicate) return;
+
+            file.Duplicates = checkedMatches;
+            if (conversionError != null)
+                AddEvent(file, $"Erneuter Audio-Vergleich nicht möglich, Umwandlung fehlgeschlagen: {conversionError}", EventLevel.Warning);
+            foreach (var m in file.Duplicates.Where(d => d.Kind == DuplicateKind.Duplicate))
+                AddEvent(file, $"Erneuter Audio-Vergleich mit {m.RelativePath} (nach Umwandlung ins Bibliotheksformat): {m.AudioCheck}");
+
+            if (filed != null && DiscardIfIdentical(file, source, filed))
+            {
+                // In the trash already: saved, not cancelled; a failing clean-up of the inbox folder is only logged.
+                await db.SaveChangesAsync(CancellationToken.None);
+                try
+                {
+                    await FinalizeGroupAsync(db, file.GroupId, ct);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    logger.LogWarning(ex, "Could not clean up the inbox folder of group {Group}", file.GroupId);
+                }
+
+                return;
+            }
+
+            await db.SaveChangesAsync(ct);
+        }
+        finally
+        {
+            if (File.Exists(tmp)) File.Delete(tmp);
             notifier.Notify();
         }
     }

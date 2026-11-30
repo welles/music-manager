@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using MusicManager.Core.Data;
@@ -14,13 +15,14 @@ public sealed record SameAudioState(bool Running, int Done, int Total);
 /// Is a possible duplicate the same audio as the library file, only encoded differently? Compares both whole tracks by
 /// their Chromaprint fingerprints: a re-encode matches closely everywhere, while a version with something laid over the
 /// music (a commentary track, another mix) differs at least in some 10-second sections. Runs for every new duplicate,
-/// and once after the start for open duplicates that were never compared.
+/// and once after the start for open duplicates that were not compared yet as filed (see <see cref="NeedsCheck"/>).
 /// </summary>
 public sealed class SameAudioChecker(
     IDbContextFactory<AppDbContext> dbFactory,
     AudioTools audio,
     Storage storage,
     PipelineNotifier notifier,
+    IServiceProvider services,
     ILogger<SameAudioChecker> logger) : BackgroundService
 {
     /// <summary>
@@ -52,15 +54,19 @@ public sealed class SameAudioChecker(
         return (true, $"Gleiche Aufnahme: {c.Overall:P0} gleich über die ganze Länge, schwächster Abschnitt {c.Weakest:P0}");
     }
 
-    /// <summary>Compares the new file with every <see cref="DuplicateKind.Duplicate"/> match and returns the matches with the result.</summary>
-    public async Task<List<DuplicateMatch>> CheckAsync(string newPath, List<DuplicateMatch> matches, CancellationToken ct)
+    /// <summary>
+    /// Compares the new file, converted to the library format (null: it could not be converted), with every
+    /// <see cref="DuplicateKind.Duplicate"/> match and returns the matches with the result.
+    /// </summary>
+    public async Task<List<DuplicateMatch>> CheckAsync(string? convertedPath, List<DuplicateMatch> matches, CancellationToken ct)
     {
         var duplicates = matches.Where(m => m.Kind == DuplicateKind.Duplicate).ToList();
         if (duplicates.Count == 0) return matches;
 
-        var fresh = File.Exists(newPath) ? await audio.RawFingerprintAsync(newPath, ct, wholeTrack: true) : null;
+        var fresh = convertedPath != null && File.Exists(convertedPath) ? await audio.RawFingerprintAsync(convertedPath, ct, wholeTrack: true) : null;
         foreach (var m in duplicates)
         {
+            m.ComparedAsFiled = true;
             var existingPath = storage.LibraryPath(m.RelativePath);
             var existing = File.Exists(existingPath) ? await audio.RawFingerprintAsync(existingPath, ct, wholeTrack: true) : null;
             if (fresh is not { Values.Length: > 0 } || existing is not { Values.Length: > 0 })
@@ -107,7 +113,10 @@ public sealed class SameAudioChecker(
         }
     }
 
-    /// <summary>Compares every open duplicate that was not compared yet (found before this check existed).</summary>
+    /// <summary>
+    /// Compares every open duplicate that was not compared yet as filed (found before the comparison used the converted
+    /// file, or before it existed); the ones that turn out 100 % the same are discarded (<see cref="MatchingPipeline.RecheckDuplicateAsync"/>).
+    /// </summary>
     public async Task CheckOpenAsync(CancellationToken ct)
     {
         List<int> ids;
@@ -119,6 +128,8 @@ public sealed class SameAudioChecker(
 
         if (ids.Count == 0) return;
         logger.LogInformation("Comparing the audio of {Count} open duplicates", ids.Count);
+        // Resolved here: the pipeline itself depends on this checker.
+        var pipeline = services.GetRequiredService<MatchingPipeline>();
         State = new SameAudioState(true, 0, ids.Count);
         notifier.Notify();
 
@@ -127,20 +138,7 @@ public sealed class SameAudioChecker(
             ct.ThrowIfCancellationRequested();
             try
             {
-                await using var db = await dbFactory.CreateDbContextAsync(ct);
-                var file = await db.Files.FirstOrDefaultAsync(f => f.Id == id, ct);
-                if (file != null && file.Status == FileStatus.Duplicate && NeedsCheck(file))
-                {
-                    var checkedMatches = await CheckAsync(storage.InboxPath(file.RelativePath), file.Duplicates, ct);
-
-                    // Decided while comparing? Then the result is no longer needed.
-                    await db.Entry(file).ReloadAsync(ct);
-                    if (file.Status == FileStatus.Duplicate)
-                    {
-                        file.Duplicates = checkedMatches;
-                        await db.SaveChangesAsync(ct);
-                    }
-                }
+                await pipeline.RecheckDuplicateAsync(id, ct);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -154,9 +152,13 @@ public sealed class SameAudioChecker(
         logger.LogInformation("Audio comparison of open duplicates finished");
     }
 
-    /// <summary>Not compared yet, or compared before the numbers were kept (only the verdict and its text).</summary>
+    /// <summary>
+    /// Not compared yet, compared with the original file instead of the converted one, or compared before the numbers were
+    /// kept (only the verdict and its text).
+    /// </summary>
     public static bool NeedsCheck(TrackFile f) =>
-        f.Duplicates.Any(d => d.Kind == DuplicateKind.Duplicate && (d.AudioCheck == null || d.SameAudio != null && (d.AudioSimilarity == null || d.AudioWeakest == null || d.AudioLengthGap == null)));
+        f.Duplicates.Any(d => d.Kind == DuplicateKind.Duplicate && (d.AudioCheck == null || !d.ComparedAsFiled
+                                                                     || d.SameAudio != null && (d.AudioSimilarity == null || d.AudioWeakest == null || d.AudioLengthGap == null)));
 
     /// <summary>Default of the "discard duplicates from … %" button.</summary>
     public const int DefaultDiscardPercent = 98;
