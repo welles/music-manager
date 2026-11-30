@@ -178,7 +178,7 @@ public sealed class LibraryIndexer(
                 db.Library.RemoveRange(removed);
                 await db.SaveSkippingDeletedAsync(ct);
                 var assigned = AssignSongIds(existing.Values.Where(e => seen.Contains(e.RelativePath)), []);
-                await db.SaveChangesAsync(ct);
+                await db.SaveSkippingDeletedAsync(ct);
                 await tx.CommitAsync(ct);
                 if (added + updated + removed.Count + assigned > 0) OnChanged();
             }
