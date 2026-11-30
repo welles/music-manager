@@ -960,18 +960,32 @@ public sealed partial class MatchingPipeline(
     }
 
     /// <summary>
-    /// Where a filed file is in the library now (relative path), or null when it is gone. Its target path, or – when
-    /// it was moved since (re-tagging) – the library file with the same MusicBrainz recording and release.
+    /// Where a filed file is in the library now (relative path), or null when it is gone. Its target path when the song
+    /// there is still this one, or – when it was moved since (re-tagging) – the library file with the same MusicBrainz
+    /// recording and release.
     /// </summary>
     public async Task<string?> FindInLibraryAsync(TrackFile file, CancellationToken ct)
     {
-        if (file.TargetPath != null && File.Exists(storage.LibraryPath(file.TargetPath))) return file.TargetPath;
-        if (file.FinalTags is not { MbRecordingId: { } recording, MbReleaseId: { } release }) return null;
         await using var db = await dbFactory.CreateDbContextAsync(ct);
+        if (file.TargetPath != null && File.Exists(storage.LibraryPath(file.TargetPath)))
+        {
+            // Another song may have been filed at the path since this one moved away.
+            var atTarget = await db.Library.AsNoTracking().FirstOrDefaultAsync(e => e.RelativePath == file.TargetPath, ct);
+            if (atTarget == null || IsSameSong(atTarget, file.FinalTags)) return file.TargetPath;
+        }
+
+        if (file.FinalTags is not { MbRecordingId: { } recording, MbReleaseId: { } release }) return null;
         var paths = await db.Library.AsNoTracking().Where(e => e.MbRecordingId == recording && e.MbReleaseId == release)
             .Select(e => e.RelativePath).ToListAsync(ct);
         return paths.Count == 1 && File.Exists(storage.LibraryPath(paths[0])) ? paths[0] : null;
     }
+
+    /// <summary>The index entry holds the song with these tags: same MusicBrainz recording, else same title and album.</summary>
+    private static bool IsSameSong(LibraryEntry entry, TagSet? tags) =>
+        tags?.MbRecordingId != null
+            ? string.Equals(entry.MbRecordingId, tags.MbRecordingId, StringComparison.OrdinalIgnoreCase)
+            : string.Equals(entry.Title, tags?.Title, StringComparison.OrdinalIgnoreCase)
+              && string.Equals(entry.Album, tags?.Album, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Rewrites a file that is in the library already (at <paramref name="fromRelativePath"/>) with its new
@@ -993,21 +1007,40 @@ public sealed partial class MatchingPipeline(
             throw new InvalidOperationException($"Zieldatei existiert bereits: {to}");
 
         var cover = await GetRefileCoverAsync(file, path, settings, ct);
-        TagIo.WriteM4a(path, file.FinalTags, cover.Embedded, SourceFor(file), await settingsService.GetRulesVersionAsync(ct));
-
-        if (moves)
+        // The audio stays the same: its fingerprint stays with the index entry.
+        string? fingerprint;
+        await using (var db = await dbFactory.CreateDbContextAsync(ct))
         {
-            Storage.MovePreservingTime(path, storage.LibraryPath(to));
-            // The song now belongs to another album: the old folder's cover does not go along.
-            albumCovers.TrashLeftovers(Path.GetDirectoryName(fromRelativePath) ?? "");
-            Storage.DeleteEmptyDirectories(Path.GetDirectoryName(path)!, storage.LibraryRoot);
+            fingerprint = await db.Library.AsNoTracking().Where(e => e.RelativePath == fromRelativePath)
+                .Select(e => e.Fingerprint).FirstOrDefaultAsync(ct);
         }
 
-        // Not cancelled: the file has been changed already, the index has to follow.
-        await libraryIndexer.UpsertAsync(to, null, CancellationToken.None, replaces: moves ? fromRelativePath : null);
+        TagIo.WriteM4a(path, file.FinalTags, cover.Embedded, SourceFor(file), await settingsService.GetRulesVersionAsync(ct));
+        if (moves) Storage.MovePreservingTime(path, storage.LibraryPath(to));
+        AddEvent(file, moves ? $"Umgebucht: {fromRelativePath} → {to}" : $"Umgebucht, Tags neu geschrieben: {to}");
+
+        // The file has been changed already: clean-up and index must not fail the rebook (the caller has to save the new
+        // state of the file), a later library scan catches up with the index.
+        try
+        {
+            if (moves)
+            {
+                // The song now belongs to another album: the old folder's cover does not go along.
+                albumCovers.TrashLeftovers(Path.GetDirectoryName(fromRelativePath) ?? "");
+                Storage.DeleteEmptyDirectories(Path.GetDirectoryName(path)!, storage.LibraryRoot);
+            }
+
+            await libraryIndexer.UpsertAsync(to, fingerprint != null ? FingerprintMatcher.Decode(fingerprint) : null, CancellationToken.None,
+                replaces: moves ? fromRelativePath : null);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Clean-up after rebooking {Path} failed", to);
+            AddEvent(file, $"Aufräumen nach dem Umbuchen fehlgeschlagen: {ex.Message}", EventLevel.Warning);
+        }
+
         await albumCovers.EnsureForSongAsync(to, cover.Original, cover.FromArchive ? file.FinalTags.MbReleaseId : null,
             file.FinalTags.MbReleaseGroupId, CancellationToken.None);
-        AddEvent(file, moves ? $"Umgebucht: {fromRelativePath} → {to}" : $"Umgebucht, Tags neu geschrieben: {to}");
     }
 
     /// <summary>
@@ -1033,6 +1066,8 @@ public sealed partial class MatchingPipeline(
             }
         }
 
+        AddEvent(file, "Kein Cover für den neuen Kandidaten geladen – das bisherige Cover der Datei bleibt", EventLevel.Warning);
+        file.CoverSource = "Bisheriges Cover";
         return new FileCover(TagIo.ReadEmbeddedCover(libraryFile));
     }
 
