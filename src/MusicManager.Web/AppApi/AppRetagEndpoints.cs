@@ -119,10 +119,12 @@ public static class AppRetagEndpoints
 
         api.MapGet("/library/retag", (RetagService retag) =>
         {
+            // The generation first: if a new preview starts meanwhile, the app holds an older number and writing is refused.
+            var generation = retag.Generation;
             var state = retag.State;
             // While the job runs, the list is being built or written: it is sent when it is done.
             var previews = state.Running ? [] : retag.Previews.Select(Dto).ToList();
-            return AppApiEndpoints.Json(new RetagDto(state.Running, state.Phase, state.Progress, state.Total, retag.Generation, previews));
+            return AppApiEndpoints.Json(new RetagDto(state.Running, state.Phase, state.Progress, state.Total, generation, previews));
         });
 
         // Writes the chosen previews (by file); with movePaths files whose path changes are moved.

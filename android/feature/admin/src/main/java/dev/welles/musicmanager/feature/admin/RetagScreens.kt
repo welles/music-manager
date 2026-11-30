@@ -305,31 +305,31 @@ fun RetagScreen(
                             style = MaterialTheme.typography.bodyMedium,
                         )
                         if (j.previews.isEmpty()) Text("Keine Vorschau – erst Dateien bearbeiten oder neu taggen.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        val discardable = j.previews.filter { it.canDiscardOutsideEdits && !it.applied }
+                        if (discardable.isNotEmpty()) {
+                            val discarding = discardable.any { it.discardsOutsideEdits }
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text("Externe Änderungen verwerfen (neu aus MusicBrainz, ${discardable.size} Datei(en))", Modifier.weight(1f))
+                                Switch(discarding, { on ->
+                                    if (busy) return@Switch
+                                    busy = true
+                                    scope.launch {
+                                        try {
+                                            api.previewRetagFiles(j.previews.filter { !it.applied }.map { it.entryId }, on)
+                                        } catch (e: ApiException) {
+                                            scope.launch { snackbar.showSnackbar(e.message ?: "Fehler") }
+                                        } finally {
+                                            busy = false
+                                            model.refresh()
+                                        }
+                                    }
+                                }, enabled = !busy)
+                            }
+                        }
                         if (open.isNotEmpty()) {
                             Row(Modifier.fillMaxWidth().clickable { movePaths = !movePaths }, verticalAlignment = Alignment.CenterVertically) {
                                 Text("Dateien bei geändertem Pfad verschieben", Modifier.weight(1f))
                                 Switch(movePaths, { movePaths = it })
-                            }
-                            val discardable = j.previews.filter { it.canDiscardOutsideEdits && !it.applied }
-                            if (discardable.isNotEmpty()) {
-                                val discarding = discardable.any { it.discardsOutsideEdits }
-                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                    Text("Externe Änderungen verwerfen (neu aus MusicBrainz, ${discardable.size} Datei(en))", Modifier.weight(1f))
-                                    Switch(discarding, { on ->
-                                        if (busy) return@Switch
-                                        busy = true
-                                        scope.launch {
-                                            try {
-                                                api.previewRetagFiles(j.previews.map { it.entryId }, on)
-                                            } catch (e: ApiException) {
-                                                scope.launch { snackbar.showSnackbar(e.message ?: "Fehler") }
-                                            } finally {
-                                                busy = false
-                                                model.refresh()
-                                            }
-                                        }
-                                    }, enabled = !busy)
-                                }
                             }
                             Button(onClick = ::apply, enabled = !busy && chosen.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
                                 Icon(Icons.Default.Save, null, Modifier.size(ButtonDefaults.IconSize))
