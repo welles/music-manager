@@ -208,9 +208,25 @@ class CarBrowseTest {
             assertTrue(metadata.getString("androidx.car.app.mediaextensions.KEY_SUBTITLE_LINK_MEDIA_ID")?.startsWith("artist:") == true)
             assertEquals(album, metadata.getString("androidx.car.app.mediaextensions.KEY_DESCRIPTION_LINK_MEDIA_ID"))
 
-            // The connection display is the first button beside the player; the local server answers fast.
-            val first = android.support.v4.media.session.MediaControllerCompat(context, compat.sessionToken).playbackState.customActions.first()
-            assertTrue("display: ${first.name}", first.name.startsWith("Verbindung gut"))
+            // The connection display is the last button beside the player; the local server answers fast.
+            val display = android.support.v4.media.session.MediaControllerCompat(context, compat.sessionToken).playbackState.customActions.last()
+            assertTrue("display: ${display.name}", display.name.startsWith("Verbindung gut"))
+
+            // "Zufällig abspielen" plays the whole album, starting at the first song of the random order.
+            send("dev.welles.musicmanager.action.SHUFFLE", album)
+            Thread.sleep(2000)
+            main {
+                assertTrue(browser.shuffleModeEnabled)
+                assertEquals(browser.currentTimeline.getFirstWindowIndex(true), browser.currentMediaItemIndex)
+            }
+            // A tap on a song afterwards plays in order again.
+            main { browser.setMediaItem(songs[0]) }
+            Thread.sleep(2000)
+            main { assertTrue(!browser.shuffleModeEnabled) }
+
+            // A failed button tells the car why.
+            val failed = send("dev.welles.musicmanager.action.QUEUE", "album:does-not-exist")
+            assertTrue("failure message", failed?.getString(androidx.media.utils.MediaConstants.EXTRAS_KEY_CUSTOM_BROWSER_ACTION_RESULT_MESSAGE) != null)
             main { browser.stop() }
         } finally {
             main { compat.disconnect() }

@@ -32,6 +32,9 @@ enum class Connection(val label: String) {
     }
 }
 
+/** One ping: the level and the answer time (ms, null when the server did not answer). */
+data class Reading(val connection: Connection, val pingMs: Long?)
+
 /**
  * Asks the server regularly how fast it answers, while music plays (a dead zone on the motorway shows before the
  * buffer runs dry). The answer time of a tiny request is what the car can show without knowing the network itself.
@@ -41,12 +44,10 @@ class ConnectionMonitor(
     private val ping: suspend () -> Long,
     private val intervalMs: Long = INTERVAL_MS,
 ) {
-    private val state = MutableStateFlow(Connection.Unknown)
-    val connection: StateFlow<Connection> = state.asStateFlow()
+    private val state = MutableStateFlow(Reading(Connection.Unknown, null))
 
-    /** The last answer time (ms), null after a failure or before the first ping. */
-    var lastPingMs: Long? = null
-        private set
+    /** The last reading; a new one after every ping, also when only the answer time changed. */
+    val reading: StateFlow<Reading> = state.asStateFlow()
 
     private var job: Job? = null
 
@@ -68,15 +69,18 @@ class ConnectionMonitor(
 
     /** One ping now (also on a tap on the display). */
     suspend fun check(): Connection {
+        val start = System.nanoTime()
         val ms = try {
             ping()
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
+        } catch (e: dev.welles.musicmanager.core.api.ApiException) {
+            // An HTTP answer (a refused key, Cloudflare) still means the network reaches the server.
+            if (e.status != null) (System.nanoTime() - start) / 1_000_000 else null
         } catch (e: Exception) {
             null
         }
-        lastPingMs = ms
-        return Connection.of(ms).also { state.value = it }
+        return Connection.of(ms).also { state.value = Reading(it, ms) }
     }
 
     companion object {

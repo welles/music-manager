@@ -33,7 +33,7 @@ object SongItems {
             putString(SONG, json.encodeToString(song))
             // Android Auto: the artist and album under the title in "now playing" open that artist or album.
             song.artists.firstOrNull()?.let { putString(SUBTITLE_LINK, LibraryTree.artistId(it.id)) }
-            putString(DESCRIPTION_LINK, LibraryTree.albumId(song.albumId))
+            if (song.albumId.isNotBlank()) putString(DESCRIPTION_LINK, LibraryTree.albumId(song.albumId))
         }
         val metadata = MediaMetadata.Builder()
             .setTitle(song.title)
