@@ -80,7 +80,9 @@ public static class AppRulesEndpoints
         // The separators as a whole list (order kept; spaces count, so they are not trimmed).
         api.MapPut("/rules/splitters", async (SplittersRequest body, SettingsService settings, CancellationToken ct) =>
         {
-            var splitters = (body.Splitters ?? []).Where(s => !string.IsNullOrEmpty(s)).Distinct(StringComparer.Ordinal).ToList();
+            // Missing is not "none": an empty list would change every file's rules version.
+            if (body.Splitters == null) return AppApiEndpoints.Error(StatusCodes.Status400BadRequest, "splitters is required");
+            var splitters = body.Splitters.Where(s => !string.IsNullOrEmpty(s)).Distinct(StringComparer.Ordinal).ToList();
             var copy = await settings.GetCopyAsync(ct);
             copy.ArtistSplitters = splitters;
             await settings.SaveAsync(copy, ct);

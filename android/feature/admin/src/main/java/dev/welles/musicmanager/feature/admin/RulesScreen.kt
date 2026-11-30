@@ -43,6 +43,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -64,6 +65,26 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+/** The edited rule over a rotation (a dialog that is open stays open, with its own item). */
+private val ruleSaver = androidx.compose.runtime.saveable.Saver<ArtistRule?, ArrayList<Any?>>(
+    save = { r -> r?.let { arrayListOf(it.id, it.kind, it.pattern, it.replacement, it.comment) } },
+    restore = { l -> ArtistRule(l[0] as Int?, l[1] as String, l[2] as String, l[3] as String?, l[4] as String?) },
+)
+
+private val sourceSaver = androidx.compose.runtime.saveable.Saver<SourceProfile?, ArrayList<Any?>>(
+    save = { s ->
+        s?.let {
+            arrayListOf(it.id, it.name, it.folderName, it.enabled, it.splitCommaWithoutSpace, it.trimTrackTotal, it.dropPlaylistAlbum, ArrayList(it.deleteTags))
+        }
+    },
+    restore = { l ->
+        @Suppress("UNCHECKED_CAST")
+        SourceProfile(
+            l[0] as Int?, l[1] as String, l[2] as String, l[3] as Boolean, l[4] as Boolean, l[5] as Boolean, l[6] as Boolean, l[7] as List<String>,
+        )
+    },
+)
+
 private val kinds = listOf("forceSplit" to "Aufteilen", "forceReplace" to "Ersetzen", "noSplit" to "Nie aufteilen")
 
 private fun kindLabel(kind: String) = kinds.firstOrNull { it.first == kind }?.second ?: kind
@@ -84,13 +105,18 @@ fun RulesScreen(
     val model = rememberLoad("rules") { api.rules() }
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(false) }
-    var editRule by remember { mutableStateOf<ArtistRule?>(null) }
-    var editSource by remember { mutableStateOf<SourceProfile?>(null) }
+    var editRule by rememberSaveable(stateSaver = ruleSaver) { mutableStateOf<ArtistRule?>(null) }
+    var editSource by rememberSaveable(stateSaver = sourceSaver) { mutableStateOf<SourceProfile?>(null) }
     var confirm by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
+    /** The separators as the server saved them last, until the reload shows them: the next change builds on these. */
+    var savedSplitters by remember { mutableStateOf<List<String>?>(null) }
 
     /** Runs a change, then loads the rules again; [done] is said when it worked. */
     fun change(done: String?, action: suspend () -> Unit) {
-        if (busy) return
+        if (busy) {
+            scope.launch { snackbar.showSnackbar("Die letzte Änderung wird noch gespeichert – bitte gleich noch einmal.") }
+            return
+        }
         busy = true
         scope.launch {
             try {
@@ -129,11 +155,14 @@ fun RulesScreen(
         contentWindowInsets = WindowInsets(0),
     ) { padding ->
         LoadContent(model, Modifier.padding(padding).fillMaxSize()) { rules ->
+            LaunchedEffect(rules) { savedSplitters = null }
             when (tab) {
                 0 -> ArtistRules(rules, onEdit = { editRule = it }, onDelete = { rule ->
                     confirm = "Regel für „${rule.pattern}“ löschen?" to { change("Regel gelöscht") { api.deleteArtistRule(rule.id!!) } }
                 })
-                1 -> Splitters(rules.splitters, busy) { splitters -> change(null) { api.saveSplitters(splitters) } }
+                1 -> Splitters(savedSplitters ?: rules.splitters, busy) { splitters ->
+                    change(null) { savedSplitters = api.saveSplitters(splitters) }
+                }
                 2 -> Sources(rules, onEdit = { editSource = it }, onDelete = { source ->
                     confirm = "Quelle „${source.name}“ löschen?" to { change("Quelle gelöscht") { api.deleteSource(source.id!!) } }
                 })
@@ -142,18 +171,19 @@ fun RulesScreen(
         }
     }
 
-    editRule?.let { rule ->
+    // Keyed by the item: the fields of one dialog (kept over a rotation) must not turn up in the next one.
+    editRule?.let { rule -> key(rule) {
         RuleDialog(rule, onDismiss = { editRule = null }) { changed ->
             editRule = null
             change("Regel gespeichert") { api.saveArtistRule(changed) }
         }
-    }
-    editSource?.let { source ->
+    } }
+    editSource?.let { source -> key(source) {
         SourceDialog(source, onDismiss = { editSource = null }) { changed ->
             editSource = null
             change("Quelle gespeichert") { api.saveSource(changed) }
         }
-    }
+    } }
     confirm?.let { (text, action) -> Confirm("Löschen", text, "Löschen", { confirm = null }) { confirm = null; action() } }
 }
 
@@ -258,6 +288,7 @@ private fun RuleTester(api: MusicManagerApi) {
         delay(400)
         if (artist.isBlank() && title.isBlank()) {
             result = null
+            error = null
             return@LaunchedEffect
         }
         try {
@@ -293,6 +324,7 @@ private fun ResultLine(label: String, value: String?, mono: Boolean = false) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RuleDialog(rule: ArtistRule, onDismiss: () -> Unit, onSave: (ArtistRule) -> Unit) {
     var kind by rememberSaveable { mutableStateOf(rule.kind) }
@@ -304,7 +336,7 @@ private fun RuleDialog(rule: ArtistRule, onDismiss: () -> Unit, onSave: (ArtistR
         title = { Text(if (rule.id == null) "Neue Regel" else "Regel bearbeiten") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     kinds.forEach { (key, label) -> FilterChip(kind == key, { kind = key }, label = { Text(label) }) }
                 }
                 OutlinedTextField(pattern, { pattern = it }, Modifier.fillMaxWidth(), label = { Text("Künstler") }, singleLine = true)
