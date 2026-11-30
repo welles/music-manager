@@ -406,3 +406,29 @@ internal data class DuplicateDecisionBody(val decision: String, val libraryEntry
 
 @Serializable
 internal data class DiscardSimilarBody(val fileIds: List<Int>, val percent: Int)
+
+/** One file in manual tagging. */
+@Serializable
+data class ManualRow(val id: Int, val fileName: String = "", val track: Int? = null, val artist: String? = null, val title: String? = null)
+
+/** The manual tagging form, prefilled by the server; sent back filled in. */
+@Serializable
+data class ManualForm(
+    val rows: List<ManualRow>,
+    val album: String? = null,
+    val albumArtist: String? = null,
+    val date: String? = null,
+    /** Comma separated. */
+    val genres: String? = null,
+)
+
+@Serializable
+internal data class ManualTagsBody(
+    val rows: List<ManualRow>,
+    val album: String?,
+    val albumArtist: String?,
+    val date: String?,
+    val genres: String?,
+    /** Base64. */
+    val cover: String? = null,
+)

@@ -19,6 +19,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Search
@@ -86,6 +87,8 @@ fun ReviewQueueScreen(
     scope: CoroutineScope,
     initialStatus: String?,
     onOpenFile: (Int) -> Unit,
+    /** Opens manual tagging for these files. */
+    onManualTag: (List<Int>) -> Unit,
     onBack: () -> Unit,
 ) {
     val model = rememberLoad("review") { api.reviewQueue() }
@@ -172,6 +175,9 @@ fun ReviewQueueScreen(
                             "${ids.size} Datei(en) werden erneut verarbeitet"
                         }
                     }) { Icon(Icons.Default.Replay, "Erneut verarbeiten") }
+                    IconButton(enabled = !busy, onClick = { onManualTag(selectedFiles.map { it.id }) }) {
+                        Icon(Icons.Default.Edit, "Manuell taggen")
+                    }
                     Spacer(Modifier.weight(1f))
                     IconButton(enabled = !busy, onClick = {
                         val ids = selectedFiles.map { it.id }

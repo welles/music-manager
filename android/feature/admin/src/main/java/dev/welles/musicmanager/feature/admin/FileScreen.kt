@@ -16,6 +16,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SwapHoriz
@@ -80,6 +81,8 @@ fun FileScreen(
     scope: CoroutineScope,
     fileId: Int,
     onPauseMusic: () -> Unit,
+    /** Opens manual tagging for this file. */
+    onManualTag: () -> Unit,
     onBack: () -> Unit,
     /** Leaves the page after an action, but only while it is still shown (the user may have gone on meanwhile). */
     onLeave: () -> Unit,
@@ -147,6 +150,7 @@ fun FileScreen(
                                 }
                             },
                             onSearch = { search = true },
+                            onManualTag = onManualTag,
                             onRetry = { run("Wird erneut verarbeitet") { api.retry(file.id) } },
                             onDiscard = {
                                 ask = "„${file.fileName}“ in den Papierkorb verschieben, ohne sie einzusortieren?" to {
@@ -277,7 +281,9 @@ private fun Header(file: FileDetail, api: MusicManagerApi, client: OkHttpClient,
 }
 
 @Composable
-private fun Actions(file: FileDetail, onApprove: () -> Unit, onSearch: () -> Unit, onRetry: () -> Unit, onDiscard: () -> Unit) {
+private fun Actions(
+    file: FileDetail, onApprove: () -> Unit, onSearch: () -> Unit, onManualTag: () -> Unit, onRetry: () -> Unit, onDiscard: () -> Unit,
+) {
     FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (file.canApprove) {
             Button(onClick = onApprove) {
@@ -289,6 +295,10 @@ private fun Actions(file: FileDetail, onApprove: () -> Unit, onSearch: () -> Uni
             OutlinedButton(onClick = onSearch) {
                 Icon(Icons.Default.Search, null, Modifier.size(ButtonDefaults.IconSize))
                 Text("Release suchen", Modifier.padding(start = 6.dp))
+            }
+            OutlinedButton(onClick = onManualTag) {
+                Icon(Icons.Default.Edit, null, Modifier.size(ButtonDefaults.IconSize))
+                Text("Manuell taggen", Modifier.padding(start = 6.dp))
             }
         }
         if (file.open || file.status == "error") {
