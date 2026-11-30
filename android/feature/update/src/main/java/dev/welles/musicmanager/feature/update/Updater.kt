@@ -83,7 +83,7 @@ class Updater(
         Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
-    private val busy get() = _state.value.let { it is UpdateState.Downloading || it is UpdateState.Installing }
+    private val busy get() = _state.value.let { it is UpdateState.Downloading || it is UpdateState.Installing || it is UpdateState.NeedsConfirmation }
 
     /** Downloads and installs [release] in the background; does nothing while an update is already under way. */
     fun downloadAndInstall(release: AppRelease) {
