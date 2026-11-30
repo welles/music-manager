@@ -52,6 +52,7 @@ import dev.welles.musicmanager.feature.admin.OverviewScreen
 import dev.welles.musicmanager.feature.admin.ReportsScreen
 import dev.welles.musicmanager.feature.admin.ReviewQueueScreen
 import dev.welles.musicmanager.feature.admin.FileScreen
+import dev.welles.musicmanager.feature.admin.FilesScreen
 import dev.welles.musicmanager.feature.admin.ManualTaggingScreen
 import dev.welles.musicmanager.feature.admin.DuplicateScreen
 import dev.welles.musicmanager.feature.admin.DuplicatesScreen
@@ -86,6 +87,7 @@ private object Routes {
     const val DUPLICATES = "admin/duplicates"
     const val DUPLICATE = "admin/duplicate/{id}"
     const val MANUAL = "admin/manual/{ids}"
+    const val FILES = "admin/files?status={status}"
     const val ALBUM = "album/{id}"
     const val ARTIST = "artist/{id}"
     const val PLAYLIST = "playlist/{id}"
@@ -170,12 +172,24 @@ private fun MainScreen(container: AppContainer, onOpenSetup: () -> Unit) {
                 composable(Routes.SEARCH) { SearchScreen(context) }
                 composable(Routes.ADMIN) {
                     OverviewScreen(
-                        container.api, settingsAction,
+                        container.api, snackbar, scope, settingsAction,
                         onOpenStatistics = { nav.navigate(Routes.STATISTICS) },
                         onOpenReports = { nav.navigate(Routes.REPORTS) },
                         onOpenReview = { status -> nav.navigate("admin/review" + (status?.let { "?status=$it" } ?: "")) },
                         onOpenFile = { nav.navigate("admin/file/$it") },
                         onOpenDuplicates = { nav.navigate(Routes.DUPLICATES) },
+                        onOpenFiles = { statuses -> nav.navigate("admin/files" + statuses.takeIf { it.isNotEmpty() }?.let { "?status=${it.joinToString(",")}" }.orEmpty()) },
+                    )
+                }
+                composable(
+                    Routes.FILES,
+                    arguments = listOf(navArgument("status") { type = NavType.StringType; nullable = true; defaultValue = null }),
+                ) {
+                    FilesScreen(
+                        container.api,
+                        initialStatuses = it.arguments?.getString("status")?.split(',')?.filter(String::isNotBlank)?.toSet().orEmpty(),
+                        onOpenFile = { id -> nav.navigate("admin/file/$id") },
+                        onBack = { nav.popBackStack() },
                     )
                 }
                 composable(Routes.REPORTS) {

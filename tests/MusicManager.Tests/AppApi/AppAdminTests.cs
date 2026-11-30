@@ -53,6 +53,48 @@ public class AppAdminTests
     }
 
     [Fact]
+    public async Task TheFileListFiltersByStatusAndSearches()
+    {
+        var (app, client) = await StartAsync();
+        using var _ = app;
+        await using (var db = await app.Get<IDbContextFactory<AppDbContext>>().CreateDbContextAsync())
+        {
+            var group = new InboxGroup { RelativeFolder = "dl", Open = false };
+            db.Files.AddRange(
+                new TrackFile { RelativePath = "dl/a.m4a", Group = group, Status = FileStatus.Waiting },
+                new TrackFile { RelativePath = "dl/b.m4a", Group = group, Status = FileStatus.Queued },
+                new TrackFile { RelativePath = "dl/c.m4a", Group = group, Status = FileStatus.Done, TargetPath = "Queen/Opera/Bohemian.m4a" });
+            await db.SaveChangesAsync();
+        }
+
+        var all = await client.GetFromJsonAsync<JsonElement>("/api/v1/files");
+        Assert.Equal(3, all.GetProperty("files").GetArrayLength());
+        Assert.False(all.GetProperty("truncated").GetBoolean());
+        var counts = all.GetProperty("statuses").EnumerateArray().ToDictionary(s => s.GetProperty("status").GetString()!, s => s.GetProperty("count").GetInt32());
+        Assert.Equal(1, counts["waiting"]);
+        Assert.Equal(1, counts["done"]);
+
+        var inbox = await client.GetFromJsonAsync<JsonElement>("/api/v1/files?status=waiting,queued");
+        Assert.Equal(["a.m4a", "b.m4a"], inbox.GetProperty("files").EnumerateArray().Select(f => f.GetProperty("fileName").GetString()).Order());
+        // The search also finds the target path.
+        var found = await client.GetFromJsonAsync<JsonElement>("/api/v1/files?q=bohemian");
+        Assert.Equal("c.m4a", Assert.Single(found.GetProperty("files").EnumerateArray()).GetProperty("fileName").GetString());
+        Assert.Equal(System.Net.HttpStatusCode.BadRequest, (await client.GetAsync("/api/v1/files?status=nope")).StatusCode);
+    }
+
+    [Fact]
+    public async Task TheInboxCanBeScannedFromTheApp()
+    {
+        var (app, client) = await StartAsync();
+        using var _ = app;
+        var scan = await client.PostAsync("/api/v1/inbox/scan?now=true", null);
+        Assert.Equal(System.Net.HttpStatusCode.OK, scan.StatusCode);
+        Assert.Contains("Warteschlange", (await scan.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("message").GetString());
+        // The scan is recorded, as the overview shows.
+        Assert.NotEqual(JsonValueKind.Undefined, (await client.GetFromJsonAsync<JsonElement>("/api/v1/overview")).GetProperty("lastScan").ValueKind);
+    }
+
+    [Fact]
     public async Task StatisticsShowWhatWasPlayed()
     {
         var (app, client) = await StartAsync();

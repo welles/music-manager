@@ -47,6 +47,20 @@ import dev.welles.musicmanager.core.api.OverviewTile
 import dev.welles.musicmanager.core.api.RecentFile
 import dev.welles.musicmanager.feature.library.LoadContent
 import dev.welles.musicmanager.feature.library.rememberLoad
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import dev.welles.musicmanager.core.api.ApiException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 
 /**
  * The management tab's start page, like the web app's "Übersicht": files per stage, queue and library, warnings, and
@@ -56,6 +70,9 @@ import dev.welles.musicmanager.feature.library.rememberLoad
 @Composable
 fun OverviewScreen(
     api: MusicManagerApi,
+    snackbar: SnackbarHostState,
+    /** Lives with the main screen: a scan finishes when the tab is left. */
+    scope: CoroutineScope,
     actions: @Composable RowScope.() -> Unit,
     onOpenStatistics: () -> Unit,
     onOpenReports: () -> Unit,
@@ -63,8 +80,26 @@ fun OverviewScreen(
     onOpenReview: (String?) -> Unit,
     onOpenFile: (Int) -> Unit,
     onOpenDuplicates: () -> Unit,
+    /** "Alle Dateien", showing files of these statuses (empty: all). */
+    onOpenFiles: (Set<String>) -> Unit,
 ) {
     val model = rememberLoad("overview") { api.overview() }
+    var scanning by remember { mutableStateOf(false) }
+    fun scan(now: Boolean) {
+        if (scanning) return
+        scanning = true
+        scope.launch {
+            try {
+                val result = api.scanInbox(now)
+                scope.launch { snackbar.showSnackbar(result.message) }
+                model.refresh()
+            } catch (e: ApiException) {
+                scope.launch { snackbar.showSnackbar(e.message ?: "Fehler") }
+            } finally {
+                scanning = false
+            }
+        }
+    }
     val refreshing by model.refreshing.collectAsStateWithLifecycle()
     // Back on the tab (or in the app) after a while: the counts are loaded again, they change all the time.
     LifecycleResumeEffect(model) {
@@ -74,7 +109,9 @@ fun OverviewScreen(
     Scaffold(topBar = { TopAppBar(title = { Text("Verwaltung") }, actions = actions) }, contentWindowInsets = WindowInsets(0)) { padding ->
         LoadContent(model, Modifier.padding(padding).fillMaxSize()) { overview ->
             PullToRefreshBox(refreshing, onRefresh = model::refresh, modifier = Modifier.fillMaxSize()) {
-                OverviewContent(overview, onOpenStatistics, onOpenReports, onOpenReview, onOpenFile, onOpenDuplicates)
+                OverviewContent(
+                    overview, scanning, ::scan, onOpenStatistics, onOpenReports, onOpenReview, onOpenFile, onOpenDuplicates, onOpenFiles,
+                )
             }
         }
     }
@@ -83,11 +120,14 @@ fun OverviewScreen(
 @Composable
 private fun OverviewContent(
     overview: Overview,
+    scanning: Boolean,
+    onScan: (now: Boolean) -> Unit,
     onOpenStatistics: () -> Unit,
     onOpenReports: () -> Unit,
     onOpenReview: (String?) -> Unit,
     onOpenFile: (Int) -> Unit,
     onOpenDuplicates: () -> Unit,
+    onOpenFiles: (Set<String>) -> Unit,
 ) {
     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         items(overview.warnings) { warning ->
@@ -101,7 +141,20 @@ private fun OverviewContent(
                 }
             }
         }
-        item { Tiles(overview.tiles, onOpenReview, onOpenDuplicates) }
+        item { Tiles(overview.tiles, onOpenReview, onOpenDuplicates, onOpenFiles) }
+        item {
+            // As on the web page: scan the inbox now, or also skip the quiet period of the waiting groups.
+            Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { onScan(false) }, enabled = !scanning) {
+                    Icon(Icons.Default.Refresh, null, Modifier.size(ButtonDefaults.IconSize))
+                    Text("Eingang scannen", Modifier.padding(start = 6.dp))
+                }
+                Button(onClick = { onScan(true) }, enabled = !scanning) {
+                    Icon(Icons.Default.PlayArrow, null, Modifier.size(ButtonDefaults.IconSize))
+                    Text("Sofort verarbeiten", Modifier.padding(start = 6.dp))
+                }
+            }
+        }
         item {
             Text(
                 statusLine(overview), Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall,
@@ -118,6 +171,9 @@ private fun OverviewContent(
         }
         item {
             NavCard("Meldungen", reportsLine(overview.openReports), Icons.Default.Flag, onOpenReports)
+        }
+        item {
+            NavCard("Alle Dateien", "Nach Status filtern und suchen", Icons.Default.FolderOpen) { onOpenFiles(emptySet()) }
         }
         item {
             NavCard("Statistik", "Wiedergaben, Übersprungenes, Hörzeit", Icons.Default.Insights, onOpenStatistics)
@@ -137,16 +193,20 @@ private fun OverviewContent(
 
 /** The stages two or three in a row; a count above zero in its tone (green done, orange to check, red errors). */
 @Composable
-private fun Tiles(tiles: List<OverviewTile>, onOpenReview: (String?) -> Unit, onOpenDuplicates: () -> Unit) {
+private fun Tiles(
+    tiles: List<OverviewTile>, onOpenReview: (String?) -> Unit, onOpenDuplicates: () -> Unit, onOpenFiles: (Set<String>) -> Unit,
+) {
     Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         tiles.chunked(TILES_PER_ROW).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 row.forEach { tile ->
                     val status = reviewTiles[tile.key]
-                    // Only the tiles with a page in the app can be tapped; the others look the same, just without a tap.
+                    val files = fileTiles[tile.key]
+                    // Each tile opens its page: the review queue, the duplicates, or the file list with its statuses.
                     val card: @Composable (@Composable () -> Unit) -> Unit = { content ->
                         if (tile.key == "duplicates") OutlinedCard(onClick = onOpenDuplicates, modifier = Modifier.weight(1f)) { content() }
                         else if (status != null) OutlinedCard(onClick = { onOpenReview(status) }, modifier = Modifier.weight(1f)) { content() }
+                        else if (files != null) OutlinedCard(onClick = { onOpenFiles(files) }, modifier = Modifier.weight(1f)) { content() }
                         else OutlinedCard(Modifier.weight(1f)) { content() }
                     }
                     card {
@@ -194,7 +254,7 @@ internal fun toneColor(tone: String): Color = when (tone) {
 }
 
 @Composable
-private fun RecentRow(file: RecentFile, onClick: () -> Unit) {
+internal fun RecentRow(file: RecentFile, onClick: () -> Unit) {
     ListItem(
         modifier = Modifier.clickable(onClick = onClick),
         headlineContent = { Text(file.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -240,3 +300,10 @@ private const val TILES_PER_ROW = 3
 
 /** Tiles that lead to the review queue, with the status it then shows. */
 private val reviewTiles = mapOf("review" to "needsReview", "notInMusicBrainz" to "notInMusicBrainz", "errors" to "error")
+
+/** The tiles that open the file list, with the statuses of the web page's links. */
+private val fileTiles = mapOf(
+    "inbox" to setOf("waiting", "queued"),
+    "processing" to setOf("processing", "analyzed", "approved"),
+    "done" to setOf("done"),
+)

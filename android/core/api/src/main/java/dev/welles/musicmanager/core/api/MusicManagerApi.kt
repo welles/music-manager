@@ -104,6 +104,14 @@ class MusicManagerApi(private val client: OkHttpClient, private val config: () -
     /** Listening statistics of the last [days] days (7, 30, 365), or of all time when null. */
     suspend fun statistics(days: Int?): Statistics = get("statistics", "days" to days)
 
+    /** All files, newest first, of these [statuses] (all when empty), whose inbox or target path contains [query]. */
+    suspend fun files(statuses: Set<String>, query: String?): FilesPage =
+        get("files", "status" to statuses.takeIf { it.isNotEmpty() }?.joinToString(","), "q" to query?.takeIf { it.isNotBlank() })
+
+    /** "Eingang scannen", or with [now] "Sofort verarbeiten" (all waiting groups without their quiet period). */
+    suspend fun scanInbox(now: Boolean): ScanResult =
+        decode(send(Request.Builder().url(url("inbox/scan", "now" to now)).post(EMPTY).build()))
+
     /** The open reports and the last done ones. */
     suspend fun reports(): List<ReportItem> = get("reports")
 
