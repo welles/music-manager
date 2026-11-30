@@ -64,6 +64,8 @@ import dev.welles.musicmanager.feature.admin.ReportsScreen
 import dev.welles.musicmanager.feature.admin.ReviewQueueScreen
 import dev.welles.musicmanager.feature.admin.RulesScreen
 import dev.welles.musicmanager.feature.admin.ServerSettingsScreen
+import dev.welles.musicmanager.feature.admin.SpotifyPlaylistScreen
+import dev.welles.musicmanager.feature.admin.SpotifyScreen
 import dev.welles.musicmanager.feature.admin.StatisticsScreen
 import dev.welles.musicmanager.feature.admin.TrashScreen
 import dev.welles.musicmanager.feature.library.AlbumScreen
@@ -98,6 +100,8 @@ private object Routes {
     const val TRASH = "admin/trash"
     const val RULES = "admin/rules"
     const val SERVER_SETTINGS = "admin/settings"
+    const val SPOTIFY = "admin/spotify"
+    const val SPOTIFY_PLAYLIST = "admin/spotify/{id}?musicFab={musicFab}"
     const val ALBUM = "album/{id}"
     const val ARTIST = "artist/{id}"
     const val PLAYLIST = "playlist/{id}"
@@ -199,7 +203,29 @@ private fun MainScreen(container: AppContainer, onOpenSetup: () -> Unit) {
                         onOpenTrash = { nav.navigate(Routes.TRASH) },
                         onOpenRules = { nav.navigate(Routes.RULES) },
                         onOpenSettings = { nav.navigate(Routes.SERVER_SETTINGS) },
+                        onOpenSpotify = { nav.navigate(Routes.SPOTIFY) },
                         onOpenFiles = { statuses -> nav.navigate("admin/files" + statuses.takeIf { it.isNotEmpty() }?.let { "?status=${it.joinToString(",")}" }.orEmpty()) },
+                    )
+                }
+                composable(Routes.SPOTIFY) {
+                    SpotifyScreen(
+                        container.api, snackbar, scope,
+                        onOpen = { id, musicFab -> nav.navigate("admin/spotify/$id?musicFab=$musicFab") },
+                        onBack = { nav.popBackStack() },
+                    )
+                }
+                composable(
+                    Routes.SPOTIFY_PLAYLIST,
+                    arguments = listOf(
+                        navArgument("id") { type = NavType.IntType },
+                        navArgument("musicFab") { type = NavType.BoolType; defaultValue = false },
+                    ),
+                ) { entry ->
+                    SpotifyPlaylistScreen(
+                        container.api, snackbar, scope, id = entry.arguments!!.getInt("id"), musicFab = entry.arguments!!.getBoolean("musicFab"),
+                        onPlay = { songs, index -> container.player.play(songs, index) },
+                        onBack = { nav.popBackStack() },
+                        onLeave = { actions.leave(entry.id) },
                     )
                 }
                 composable(Routes.SERVER_SETTINGS) { ServerSettingsScreen(container.api, snackbar, scope, onBack = { nav.popBackStack() }) }

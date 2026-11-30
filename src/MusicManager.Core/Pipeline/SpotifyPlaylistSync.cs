@@ -303,8 +303,9 @@ public sealed class SpotifyPlaylistSync(
             await using var db = await dbFactory.CreateDbContextAsync(ct);
             await db.SpotifyPlaylists.Where(p => p.Id == id).ExecuteDeleteAsync(ct);
             // The picture and the one with the badge made from it (SpotifyCovers in the web app).
-            File.Delete(CoverPath(id));
-            File.Delete($"{CoverPath(id)}.badge.jpg");
+            // File.Delete throws when the folder is missing (no cover cached yet), not only skips a missing file.
+            foreach (var cover in new[] { CoverPath(id), $"{CoverPath(id)}.badge.jpg" })
+                if (File.Exists(cover)) File.Delete(cover);
         }
         finally
         {
