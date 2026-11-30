@@ -584,7 +584,9 @@ class PlaybackService : MediaLibraryService() {
             else -> {
                 val resolved = resolve(items)
                 if (resolved.isEmpty()) throw IllegalStateException("Nichts zum Abspielen")
-                MediaSession.MediaItemsWithStartPosition(resolved, startIndex.coerceIn(0, resolved.lastIndex), startPositionMs)
+                // Unset (the app's shuffle): the first song of the player's random order, so it plays all of them.
+                if (startIndex == C.INDEX_UNSET) MediaSession.MediaItemsWithStartPosition(resolved, C.INDEX_UNSET, C.TIME_UNSET)
+                else MediaSession.MediaItemsWithStartPosition(resolved, startIndex.coerceIn(0, resolved.lastIndex), startPositionMs)
             }
         }
     }

@@ -224,6 +224,18 @@ class CarBrowseTest {
             Thread.sleep(2000)
             main { assertTrue(!browser.shuffleModeEnabled) }
 
+            // The app's shuffle (an unset start index) also starts at the first song of the random order.
+            main {
+                browser.shuffleModeEnabled = true
+                browser.setMediaItems(songs.map { MediaItem.Builder().setMediaId(it.mediaId.substringAfter('|')).build() }, true)
+            }
+            Thread.sleep(2000)
+            main {
+                assertEquals(songs.size, browser.mediaItemCount)
+                assertEquals(browser.currentTimeline.getFirstWindowIndex(true), browser.currentMediaItemIndex)
+                browser.shuffleModeEnabled = false
+            }
+
             // A failed button tells the car why.
             val failed = send("dev.welles.musicmanager.action.QUEUE", "album:does-not-exist")
             assertTrue("failure message", failed?.getString(androidx.media.utils.MediaConstants.EXTRAS_KEY_CUSTOM_BROWSER_ACTION_RESULT_MESSAGE) != null)
