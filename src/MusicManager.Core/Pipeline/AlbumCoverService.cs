@@ -163,9 +163,21 @@ public sealed class AlbumCoverService(
             }
 
             if (jpeg == null) return;
-            foreach (var file in others) TrashCover(file);
-            logger.LogInformation("Cover of {Folder} moved to the trash for the new cover of {Song}", folder, relativePath);
-            await StoreAsync(folder, jpeg, ct);
+            // On disk first, so a failing write (disk full) leaves the old cover where it is.
+            var target = Path.Combine(dir, FileName);
+            var tmp = $"{target}.{Guid.NewGuid():N}.tmp";
+            try
+            {
+                await File.WriteAllBytesAsync(tmp, jpeg, ct);
+                foreach (var file in others) TrashCover(file);
+                File.Move(tmp, target);
+            }
+            finally
+            {
+                File.Delete(tmp);
+            }
+
+            logger.LogInformation("Replaced the cover of {Folder} with the new cover of {Song}", folder, relativePath);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
