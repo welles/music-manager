@@ -102,7 +102,7 @@ public static class AppManualTaggingEndpoints
             {
                 await review.ApplyManualTagsAsync(rows.Select(r => (r.Id, Tags(body, rows.Count, r))).ToList(), cover, CancellationToken.None);
             }
-            catch (InvalidOperationException e)
+            catch (NoLongerOpenException e)
             {
                 // Decided elsewhere since the check above.
                 return AppApiEndpoints.Error(StatusCodes.Status409Conflict, e.Message);

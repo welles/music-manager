@@ -319,7 +319,7 @@ public sealed class ReviewService(
         var files = await db.Files.Where(f => ids.Contains(f.Id)).ToListAsync(ct);
         // Decided elsewhere in the meantime (filed, discarded, deleted): tagging it again would file it a second time.
         if (files.Count != ids.Distinct().Count() || files.Any(f => !OpenStatuses.Contains(f.Status)))
-            throw new InvalidOperationException("Nicht mehr alle Dateien warten auf eine Entscheidung");
+            throw new NoLongerOpenException();
 
         string? coverPath = null;
         if (cover != null)
@@ -479,6 +479,9 @@ public sealed class ReviewService(
         MatchingPipeline.AddEvent(file, message);
     }
 }
+
+/// <summary>Manual tags for files of which some no longer wait for a decision (or are gone).</summary>
+public sealed class NoLongerOpenException() : InvalidOperationException("Nicht mehr alle Dateien warten auf eine Entscheidung");
 
 /// <summary>A duplicate decision for a file that is no longer an open duplicate.</summary>
 public sealed class AlreadyDecidedException() : InvalidOperationException("Diese Datei wurde bereits entschieden");
