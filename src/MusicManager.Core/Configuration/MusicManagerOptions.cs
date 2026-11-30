@@ -55,6 +55,18 @@ public sealed class MusicManagerOptions
     /// </summary>
     public string? SubsonicApiKey { get; set; }
 
+    /// <summary>
+    /// API key of the Android app's own API (<c>/api/v1</c>, sent as <c>Authorization: Bearer …</c>). Separate from
+    /// <see cref="SubsonicApiKey"/>, so either can be replaced alone. Without a key the API is off.
+    /// </summary>
+    public string? AppApiKey { get; set; }
+
+    /// <summary>
+    /// Folder with the Android app's APK (<c>music-manager.apk</c>) and its version (<c>version.json</c>), which the
+    /// image brings along. Empty = <c>android</c> next to the app.
+    /// </summary>
+    public string? AppApkPath { get; set; }
+
     /// <summary>Last.fm API key (https://www.last.fm/api/account/create) – genre fallback when MusicBrainz has none.</summary>
     public string? LastFmApiKey { get; set; }
 

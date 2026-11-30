@@ -67,6 +67,59 @@ public sealed class SongReportService(IDbContextFactory<AppDbContext> dbFactory,
         notifier.Notify();
     }
 
+    /// <summary>
+    /// Reports one song from a client that has a button for it (the app) and returns its open report. A note is added
+    /// to the report's note on a line of its own.
+    /// </summary>
+    public async Task<SongReport> ReportAsync(string songId, string? note, DateTimeOffset now, CancellationToken ct = default)
+    {
+        await ReportAsync([songId], now, ct);
+        await _lock.WaitAsync(ct);
+        SongReport row;
+        try
+        {
+            await using var db = await dbFactory.CreateDbContextAsync(ct);
+            row = await db.SongReports.SingleAsync(r => r.SongId == songId && r.ResolvedAt == null, ct);
+            if (!string.IsNullOrWhiteSpace(note))
+            {
+                row.Note = row.Note is { Length: > 0 } old ? $"{old}\n{note.Trim()}" : note.Trim();
+                await db.SaveChangesAsync(ct);
+            }
+        }
+        finally
+        {
+            _lock.Release();
+        }
+
+        notifier.Notify();
+        return row;
+    }
+
+    /// <summary>
+    /// Takes back the last report of an open report (the app's "Rückgängig"): counts it down, or removes it when it was
+    /// the only one. False when there is no open report with that ID.
+    /// </summary>
+    public async Task<bool> WithdrawAsync(int id, CancellationToken ct = default)
+    {
+        await _lock.WaitAsync(ct);
+        try
+        {
+            await using var db = await dbFactory.CreateDbContextAsync(ct);
+            var row = await db.SongReports.FirstOrDefaultAsync(r => r.Id == id && r.ResolvedAt == null, ct);
+            if (row == null) return false;
+            if (row.Count > 1) row.Count--;
+            else db.SongReports.Remove(row);
+            await db.SaveChangesAsync(ct);
+        }
+        finally
+        {
+            _lock.Release();
+        }
+
+        notifier.Notify();
+        return true;
+    }
+
     /// <summary>Open reports (most recent first), then the last <paramref name="resolvedCount"/> done ones.</summary>
     public async Task<List<SongReport>> GetAsync(int resolvedCount = 100, CancellationToken ct = default)
     {

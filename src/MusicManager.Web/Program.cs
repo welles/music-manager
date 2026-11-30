@@ -4,6 +4,7 @@ using MudBlazor.Services;
 using MusicManager.Core;
 using MusicManager.Core.Pipeline;
 using MusicManager.Web;
+using MusicManager.Web.AppApi;
 using MusicManager.Web.Components;
 using MusicManager.Web.Subsonic;
 
@@ -15,6 +16,10 @@ builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents(o => o.DisconnectedCircuitRetentionPeriod = TimeSpan.FromMinutes(30));
 builder.Services.AddMudServices();
 builder.Services.AddScoped<PlayerService>();
+builder.Services.AddSingleton<AppRelease>();
+// The app API (/api/v1) leaves out empty fields.
+builder.Services.ConfigureHttpJsonOptions(o =>
+    o.SerializerOptions.DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull);
 builder.Services.AddMusicManager(builder.Configuration);
 
 // Keep Data Protection keys (antiforgery, circuits) on the data volume.
@@ -101,6 +106,8 @@ app.MapGet("/api/status", async (Microsoft.EntityFrameworkCore.IDbContextFactory
 });
 app.MapAudioEndpoints();
 app.MapSubsonicEndpoints();
+app.MapAppApi();
+app.MapAppDownload();
 app.MapSpotifyEndpoints();
 app.MapSpotifyCovers();
 app.MapStaticAssets();

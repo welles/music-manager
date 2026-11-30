@@ -14,14 +14,12 @@ public static class StreamMeter
 {
     public const string Category = "MusicManager.Web.Subsonic.Stream";
 
-    public static void Attach(SubsonicRequest r, CatalogSong song, string mode)
+    public static void Attach(HttpContext http, CatalogSong song, string mode, string? client)
     {
-        var http = r.Http;
         var meter = new CountingStream(http.Response.Body);
         http.Response.Body = meter;
-        var logger = r.Service<ILoggerFactory>().CreateLogger(Category);
+        var logger = http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(Category);
         var range = http.Request.Headers.Range.ToString();
-        var client = r.Get("c");
         http.Response.OnCompleted(() =>
         {
             var seconds = Stopwatch.GetElapsedTime(meter.Started).TotalSeconds;

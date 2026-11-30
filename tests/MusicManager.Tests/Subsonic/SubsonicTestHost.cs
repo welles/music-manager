@@ -21,6 +21,9 @@ public sealed class SubsonicTestHost : WebApplicationFactory<Program>
 {
     public const string Key = "test-api-key";
 
+    /// <summary>Key of the app API (<c>/api/v1</c>).</summary>
+    public const string AppKey = "test-app-key";
+
     private readonly string? _apiKey;
 
     public SubsonicTestHost() : this(Key)
@@ -39,6 +42,9 @@ public sealed class SubsonicTestHost : WebApplicationFactory<Program>
     public string LibraryRoot => Path.Combine(Root, "music");
     public string DataRoot => Path.Combine(Root, "data");
 
+    /// <summary>Folder of the app's APK and version (empty unless a test puts them there).</summary>
+    public string AppRoot => Path.Combine(Root, "app");
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Testing");
@@ -47,6 +53,8 @@ public sealed class SubsonicTestHost : WebApplicationFactory<Program>
         builder.UseSetting("MusicManager:TrashPath", Path.Combine(Root, "trash"));
         builder.UseSetting("MusicManager:DataPath", DataRoot);
         builder.UseSetting("MusicManager:SubsonicApiKey", _apiKey ?? "");
+        builder.UseSetting("MusicManager:AppApiKey", AppKey);
+        builder.UseSetting("MusicManager:AppApkPath", AppRoot);
         builder.ConfigureTestServices(services =>
         {
             var core = typeof(LibraryIndexer).Assembly;

@@ -18,7 +18,7 @@ public static partial class SubsonicEndpoints
             var now = DateTimeOffset.UtcNow;
             var playlists = await r.Service<PlaylistStore>().ListAsync(r.Aborted);
             var smart = SmartPlaylists.Every.Select(p => mapper.SmartPlaylist(p, SmartPlaylists.Songs(p, catalog, user), now, withEntries: false));
-            var spotify = (await SpotifyPlaylistsAsync(r, null)).Select(p => mapper.SpotifyPlaylist(p, SpotifyPlaylistIds.Songs(p, catalog), now, withEntries: false));
+            var spotify = (await SpotifyPlaylistsAsync(r.Services, null, r.Aborted)).Select(p => mapper.SpotifyPlaylist(p, SpotifyPlaylistIds.Songs(p, catalog), now, withEntries: false));
             return Ok("playlists", new
             {
                 playlist = smart.Concat(spotify).Concat(playlists.Select(p => mapper.Playlist(p, catalog, withEntries: false))).ToList(),
@@ -41,7 +41,7 @@ public static partial class SubsonicEndpoints
 
             if (SpotifyPlaylistIds.Parse(id) is { } spotifyId)
             {
-                var spotify = (await SpotifyPlaylistsAsync(r, spotifyId)).FirstOrDefault() ?? throw PlaylistNotFound();
+                var spotify = (await SpotifyPlaylistsAsync(r.Services, spotifyId, r.Aborted)).FirstOrDefault() ?? throw PlaylistNotFound();
                 var catalog = await Catalog(r);
                 return Ok("playlist", (await Mapper(r)).SpotifyPlaylist(spotify, SpotifyPlaylistIds.Songs(spotify, catalog), DateTimeOffset.UtcNow,
                     withEntries: true));
@@ -105,11 +105,11 @@ public static partial class SubsonicEndpoints
         : throw new SubsonicException(SubsonicErrors.NotAuthorized, "This playlist is kept by Music Manager and cannot be changed");
 
     /// <summary>The Spotify playlists with their tracks (all, or the one with <paramref name="id"/>).</summary>
-    private static async Task<List<SpotifyPlaylist>> SpotifyPlaylistsAsync(SubsonicRequest r, int? id)
+    internal static async Task<List<SpotifyPlaylist>> SpotifyPlaylistsAsync(IServiceProvider services, int? id, CancellationToken ct)
     {
-        await using var db = await r.Service<IDbContextFactory<AppDbContext>>().CreateDbContextAsync(r.Aborted);
+        await using var db = await services.GetRequiredService<IDbContextFactory<AppDbContext>>().CreateDbContextAsync(ct);
         return await db.SpotifyPlaylists.AsNoTracking().Include(p => p.Tracks).Where(p => id == null || p.Id == id).OrderBy(p => p.Name)
-            .ToListAsync(r.Aborted);
+            .ToListAsync(ct);
     }
 
     /// <summary>Song IDs of a repeated parameter. Songs that are not in the library are accepted (and hidden).</summary>

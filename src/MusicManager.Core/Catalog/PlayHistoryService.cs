@@ -137,6 +137,27 @@ public sealed class PlayHistoryService(IDbContextFactory<AppDbContext> dbFactory
     public Task RecordAsync(PlayEventKind kind, IEnumerable<string> songIds, DateTimeOffset at, string? client, CancellationToken ct = default) =>
         RecordAsync(kind, songIds.Distinct(StringComparer.Ordinal).Select(id => (id, at)).ToList(), client, ct);
 
+    /// <summary>Removes the newest event of that kind for the song (a report that was taken back).</summary>
+    public async Task RemoveLastAsync(PlayEventKind kind, string songId, CancellationToken ct = default)
+    {
+        await _lock.WaitAsync(ct);
+        try
+        {
+            await using var db = await dbFactory.CreateDbContextAsync(ct);
+            var last = await db.PlayEvents.Where(e => e.Kind == kind && e.SongId == songId).OrderByDescending(e => e.At).ThenByDescending(e => e.Id)
+                .FirstOrDefaultAsync(ct);
+            if (last == null) return;
+            db.PlayEvents.Remove(last);
+            await db.SaveChangesAsync(ct);
+        }
+        finally
+        {
+            _lock.Release();
+        }
+
+        notifier.Notify();
+    }
+
     /// <summary>Statistics and history from <paramref name="from"/> (null = everything) until now.</summary>
     public async Task<PlayHistoryReport> GetReportAsync(DateTimeOffset? from, DateTimeOffset now, CancellationToken ct = default)
     {
