@@ -108,6 +108,17 @@ class MusicManagerApi(private val client: OkHttpClient, private val config: () -
     suspend fun files(statuses: Set<String>, query: String?): FilesPage =
         get("files", "status" to statuses.takeIf { it.isNotEmpty() }?.joinToString(","), "q" to query?.takeIf { it.isNotBlank() })
 
+    /** The trash; its sizes are counted on the server, which takes a moment for a big one. */
+    suspend fun trash(): Trash = decode(send(Request.Builder().url(url("trash")).build(), longReadMs = LONG_MS))
+
+    /** Deletes everything in the trash for good. */
+    suspend fun emptyTrash(): TrashDeleted =
+        decode(send(Request.Builder().url(url("trash/empty")).post(EMPTY).build(), longReadMs = LONG_MS))
+
+    /** Deletes one day (first-level folder) of the trash for good. */
+    suspend fun deleteTrashFolder(name: String): TrashDeleted =
+        decode(send(Request.Builder().url(url("trash/folder/delete")).post(body(TrashFolderBody(name))).build(), longReadMs = LONG_MS))
+
     /** "Eingang scannen", or with [now] "Sofort verarbeiten" (all waiting groups without their quiet period). */
     suspend fun scanInbox(now: Boolean): ScanResult =
         // The server answers when the scan is done, which can wait for a scan already running.
