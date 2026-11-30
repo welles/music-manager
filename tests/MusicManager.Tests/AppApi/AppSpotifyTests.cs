@@ -53,10 +53,9 @@ public class AppSpotifyTests
         Assert.Equal("tr-1", tracks[0].GetProperty("songId").GetString());
         Assert.False(tracks[1].TryGetProperty("songId", out _));
 
-        // Without a login nothing can be added or chosen; without MusicFab nothing can be loaded.
+        // Without a login nothing can be added or chosen.
         Assert.Equal(HttpStatusCode.Conflict, (await client.GetAsync("/api/v1/spotify/available")).StatusCode);
         Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync("/api/v1/spotify/playlists", new { spotifyId = "sp2" })).StatusCode);
-        Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync("/api/v1/spotify/musicfab", new { spotifyTrackId = "t2", playlistId = id })).StatusCode);
 
         // Also without a cached cover (its folder does not exist yet).
         Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync($"/api/v1/spotify/playlists/{id}")).StatusCode);

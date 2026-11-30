@@ -107,7 +107,7 @@ private object Routes {
     const val LIBRARY_EDIT = "admin/library/edit?songIds={songIds}&entryIds={entryIds}"
     const val LIBRARY_CHECK = "admin/library?problem={problem}"
     const val RETAG = "admin/library/retag"
-    const val SPOTIFY_PLAYLIST = "admin/spotify/{id}?musicFab={musicFab}"
+    const val SPOTIFY_PLAYLIST = "admin/spotify/{id}"
     const val ALBUM = "album/{id}"
     const val ARTIST = "artist/{id}"
     const val PLAYLIST = "playlist/{id}"
@@ -246,19 +246,16 @@ private fun MainScreen(container: AppContainer, onOpenSetup: () -> Unit) {
                 composable(Routes.SPOTIFY) {
                     SpotifyScreen(
                         container.api, snackbar, scope,
-                        onOpen = { id, musicFab -> nav.navigate("admin/spotify/$id?musicFab=$musicFab") },
+                        onOpen = { id -> nav.navigate("admin/spotify/$id") },
                         onBack = { nav.popBackStack() },
                     )
                 }
                 composable(
                     Routes.SPOTIFY_PLAYLIST,
-                    arguments = listOf(
-                        navArgument("id") { type = NavType.IntType },
-                        navArgument("musicFab") { type = NavType.BoolType; defaultValue = false },
-                    ),
+                    arguments = listOf(navArgument("id") { type = NavType.IntType }),
                 ) { entry ->
                     SpotifyPlaylistScreen(
-                        container.api, snackbar, scope, id = entry.arguments!!.getInt("id"), musicFab = entry.arguments!!.getBoolean("musicFab"),
+                        container.api, snackbar, scope, id = entry.arguments!!.getInt("id"),
                         onPlay = { songs, index -> container.player.play(songs, index) },
                         onBack = { nav.popBackStack() },
                         onLeave = { actions.leave(entry.id) },

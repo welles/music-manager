@@ -26,7 +26,6 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
     public DbSet<SpotifyAccount> SpotifyAccounts => Set<SpotifyAccount>();
     public DbSet<SpotifyPlaylist> SpotifyPlaylists => Set<SpotifyPlaylist>();
     public DbSet<SpotifyPlaylistTrack> SpotifyPlaylistTracks => Set<SpotifyPlaylistTrack>();
-    public DbSet<MusicFabRequest> MusicFabRequests => Set<MusicFabRequest>();
     public DbSet<SongReport> SongReports => Set<SongReport>();
     public DbSet<PlayEvent> PlayEvents => Set<PlayEvent>();
 
@@ -99,12 +98,6 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
         {
             e.Json(x => x.Artists);
             e.HasIndex(x => new { x.PlaylistId, x.Position });
-        });
-
-        b.Entity<MusicFabRequest>(e =>
-        {
-            e.HasIndex(x => x.JobId).IsUnique();
-            e.Ignore(x => x.IsFinished);
         });
 
         b.Entity<SongReport>(e => e.HasIndex(x => new { x.SongId, x.ResolvedAt }));

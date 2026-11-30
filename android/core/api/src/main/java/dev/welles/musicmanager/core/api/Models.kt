@@ -549,7 +549,6 @@ data class SpotifyOverview(
     val missing: SpotifyMissing? = null,
     val missingPlaylistName: String = "",
     val playlists: List<SpotifyPlaylist> = emptyList(),
-    val musicFab: Boolean = false,
 )
 
 /** A playlist of the Spotify account; [readable]: Spotify gives out its tracks (own or shared). */
@@ -584,9 +583,6 @@ internal data class SpotifyAddBody(val spotifyId: String)
 
 @Serializable
 internal data class SpotifyMissingBody(val enabled: Boolean)
-
-@Serializable
-internal data class MusicFabTrackBody(val spotifyTrackId: String, val playlistId: Int?)
 
 /** One library file in the edit form. */
 @Serializable

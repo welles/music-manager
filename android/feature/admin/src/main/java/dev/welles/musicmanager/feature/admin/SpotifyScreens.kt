@@ -16,7 +16,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Sync
@@ -78,8 +77,8 @@ fun SpotifyScreen(
     api: MusicManagerApi,
     snackbar: SnackbarHostState,
     scope: CoroutineScope,
-    /** A playlist's page; the flag: whether MusicFab can load missing tracks. */
-    onOpen: (Int, Boolean) -> Unit,
+    /** A playlist's page. */
+    onOpen: (Int) -> Unit,
     onBack: () -> Unit,
 ) {
     val model = rememberLoad("spotify") { api.spotify() }
@@ -159,7 +158,7 @@ fun SpotifyScreen(
                     }
                     if (o.playlists.isEmpty() && o.account != null) item { Hint("Noch keine Spotify-Playlist hinzugefügt.") }
                     items(o.playlists, key = { it.id }) { p ->
-                        PlaylistRow(p, api) { onOpen(p.id, o.musicFab) }
+                        PlaylistRow(p, api) { onOpen(p.id) }
                         HorizontalDivider(Modifier.padding(horizontal = 16.dp))
                     }
                 }
@@ -287,7 +286,7 @@ private fun AddDialog(api: MusicManagerApi, onDismiss: () -> Unit, onAdd: (Spoti
 }
 
 /**
- * One Spotify playlist: its tracks, those in the library playable, the missing ones to hand to MusicFab; sync, open in
+ * One Spotify playlist: its tracks, those in the library playable, the missing ones marked; sync, open in
  * Spotify, remove.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -297,7 +296,6 @@ fun SpotifyPlaylistScreen(
     snackbar: SnackbarHostState,
     scope: CoroutineScope,
     id: Int,
-    musicFab: Boolean,
     onPlay: (List<Song>, Int) -> Unit,
     onBack: () -> Unit,
     onLeave: () -> Unit,
@@ -311,7 +309,6 @@ fun SpotifyPlaylistScreen(
         onPauseOrDispose {}
     }
     var show by rememberSaveable { mutableStateOf(0) }
-    var requested by rememberSaveable { mutableStateOf(emptyList<String>()) }
     /** The name of the playlist to remove, taken when the question opens (a reload must not empty it). */
     var confirm by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -408,23 +405,10 @@ fun SpotifyPlaylistScreen(
                         },
                         trailingContent = {
                             val songId = t.songId
-                            val spotifyId = t.spotifyTrackId
                             when {
                                 songId != null -> IconButton(onClick = {
                                     play(p.playlistId, songId, detail.tracks.count { it.songId != null && it.position < t.position })
                                 }) { Icon(Icons.Default.PlayArrow, "Abspielen") }
-                                musicFab && spotifyId != null -> IconButton(enabled = spotifyId !in requested, onClick = {
-                                    requested = requested + spotifyId
-                                    scope.launch {
-                                        try {
-                                            api.requestFromMusicFab(spotifyId, p.id)
-                                            snackbar.showSnackbar("An MusicFab übergeben.")
-                                        } catch (e: ApiException) {
-                                            requested = requested - spotifyId
-                                            snackbar.showSnackbar(e.message ?: "Fehler")
-                                        }
-                                    }
-                                }) { Icon(Icons.Default.Download, "Mit MusicFab laden") }
                                 else -> Text("fehlt", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         },
