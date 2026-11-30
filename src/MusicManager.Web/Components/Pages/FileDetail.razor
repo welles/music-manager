@@ -57,6 +57,14 @@
                 „Vorschau“ zeigt die Tags eines Kandidaten im Tab „Tags“, ohne etwas zu ändern; „Wählen“ übernimmt ihn.
                 Bei Spotify, Deezer und YouTube werden Tags und Cover der Quelle mit den eigenen Regeln verwendet, die Datei gilt danach als manuell getaggt.
             </MudText>
+            @if (IsFiled)
+            {
+                <MudAlert Severity="Severity.Info" Dense="true" Class="mb-2">
+                    Die Datei ist bereits einsortiert. „Umbuchen“ schreibt die Tags und das Cover des Kandidaten in die Datei in der
+                    Bibliothek und verschiebt sie bei Bedarf an den neuen Pfad. Das Audio bleibt unverändert; Song-ID, Wiedergaben,
+                    Favoriten und Playlist-Einträge bleiben erhalten.
+                </MudAlert>
+            }
             @foreach (var row in CandidateRows)
             {
                 @if (row.MusicBrainz is { } c)
@@ -82,6 +90,10 @@
                             @if (IsOpen)
                             {
                                 <ActionButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" StartIcon="@Icons.Material.Filled.Check" OnClick="() => Choose(c)">Wählen</ActionButton>
+                            }
+                            else if (IsFiled && !selected)
+                            {
+                                <ActionButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" StartIcon="@Icons.Material.Filled.SwapHoriz" OnClick="() => Rebook(c)">Umbuchen</ActionButton>
                             }
                         </div>
                         @if (_expanded.Contains(c.Key))
@@ -115,6 +127,10 @@
                             @if (IsOpen)
                             {
                                 <ActionButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" StartIcon="@Icons.Material.Filled.Check" OnClick="() => ApplyExternal(m)">Wählen</ActionButton>
+                            }
+                            else if (IsFiled)
+                            {
+                                <ActionButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" StartIcon="@Icons.Material.Filled.SwapHoriz" OnClick="() => RebookExternal(m)">Umbuchen</ActionButton>
                             }
                         </div>
                     </div>
@@ -212,6 +228,7 @@
 
     private bool IsDuplicate => _file?.StatusReason?.StartsWith("Zieldatei existiert") == true;
     private bool IsOpen => _file?.Status is FileStatus.NeedsReview or FileStatus.NotInMusicBrainz or FileStatus.Error;
+    private bool IsFiled => _file?.Status == FileStatus.Done;
     private bool CanRetry => _file?.Status is FileStatus.NeedsReview or FileStatus.NotInMusicBrainz or FileStatus.Error;
 
     private static string FormatLength(double? seconds) =>
@@ -289,6 +306,32 @@
         catch (Exception ex)
         {
             Snackbar.Add($"Fehler: {ex.Message}", Severity.Error);
+        }
+    }
+
+    private async Task Rebook(ReleaseCandidate c) =>
+        await RebookAsync($"MusicBrainz: {c.Release.Title} ({c.Release.Date} · {c.Release.Country})", () => Review.RebookCandidateAsync(Id, c.Key));
+
+    private async Task RebookExternal(ExternalMatch m) =>
+        await RebookAsync($"{MatchingPipeline.SourceName(m.Source)}: {m.Album} ({m.ReleaseDate})", () => Review.RebookExternalAsync(Id, m.Key));
+
+    /// <summary>After a confirmation: rewrites the library file with the chosen candidate and moves it if its path changes.</summary>
+    private async Task RebookAsync(string label, Func<Task> rebook)
+    {
+        var ok = await Dialogs.ShowMessageBoxAsync("Umbuchen",
+            $"Die einsortierte Datei auf „{label}“ umbuchen? Tags und Cover werden neu geschrieben und die Datei wird bei Bedarf verschoben. " +
+            "Song-ID, Wiedergaben, Favoriten und Playlists bleiben erhalten.",
+            yesText: "Umbuchen", cancelText: "Abbrechen");
+        if (ok != true) return;
+        try
+        {
+            await rebook();
+            Snackbar.Add("Umgebucht.", Severity.Success);
+            _preview = null;
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Umbuchen fehlgeschlagen: {ex.Message}", Severity.Error);
         }
     }
 

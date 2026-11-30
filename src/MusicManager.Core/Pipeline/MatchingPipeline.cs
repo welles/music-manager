@@ -959,6 +959,83 @@ public sealed partial class MatchingPipeline(
         await libraryIndexer.UpsertAsync(file.TargetPath!, fingerprint, ct, replaces: replaces);
     }
 
+    /// <summary>
+    /// Where a filed file is in the library now (relative path), or null when it is gone. Its target path, or – when
+    /// it was moved since (re-tagging) – the library file with the same MusicBrainz recording and release.
+    /// </summary>
+    public async Task<string?> FindInLibraryAsync(TrackFile file, CancellationToken ct)
+    {
+        if (file.TargetPath != null && File.Exists(storage.LibraryPath(file.TargetPath))) return file.TargetPath;
+        if (file.FinalTags is not { MbRecordingId: { } recording, MbReleaseId: { } release }) return null;
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var paths = await db.Library.AsNoTracking().Where(e => e.MbRecordingId == recording && e.MbReleaseId == release)
+            .Select(e => e.RelativePath).ToListAsync(ct);
+        return paths.Count == 1 && File.Exists(storage.LibraryPath(paths[0])) ? paths[0] : null;
+    }
+
+    /// <summary>
+    /// Rewrites a file that is in the library already (at <paramref name="fromRelativePath"/>) with its new
+    /// <see cref="TrackFile.FinalTags"/> – another candidate was chosen for it – and moves it to its new
+    /// <see cref="TrackFile.TargetPath"/>. Only tags and cover change, the audio stays; song ID, added date, rating,
+    /// favorite and loudness stay with the file, so plays, favorites and playlists stay with the song.
+    /// </summary>
+    public async Task RefileAsync(TrackFile file, string fromRelativePath, CancellationToken ct)
+    {
+        if (file.FinalTags == null || file.TargetPath == null) throw new InvalidOperationException("Keine Tags zum Schreiben vorhanden");
+        var settings = await settingsService.GetAsync(ct);
+        var path = storage.LibraryPath(fromRelativePath);
+        if (!Path.GetExtension(path).Equals(".m4a", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Nur M4A-Dateien können neu getaggt werden");
+
+        var to = file.TargetPath;
+        var moves = to != fromRelativePath;
+        if (moves && File.Exists(storage.LibraryPath(to)))
+            throw new InvalidOperationException($"Zieldatei existiert bereits: {to}");
+
+        var cover = await GetRefileCoverAsync(file, path, settings, ct);
+        TagIo.WriteM4a(path, file.FinalTags, cover.Embedded, SourceFor(file), await settingsService.GetRulesVersionAsync(ct));
+
+        if (moves)
+        {
+            Storage.MovePreservingTime(path, storage.LibraryPath(to));
+            // The song now belongs to another album: the old folder's cover does not go along.
+            albumCovers.TrashLeftovers(Path.GetDirectoryName(fromRelativePath) ?? "");
+            Storage.DeleteEmptyDirectories(Path.GetDirectoryName(path)!, storage.LibraryRoot);
+        }
+
+        // Not cancelled: the file has been changed already, the index has to follow.
+        await libraryIndexer.UpsertAsync(to, null, CancellationToken.None, replaces: moves ? fromRelativePath : null);
+        await albumCovers.EnsureForSongAsync(to, cover.Original, cover.FromArchive ? file.FinalTags.MbReleaseId : null,
+            file.FinalTags.MbReleaseGroupId, CancellationToken.None);
+        AddEvent(file, moves ? $"Umgebucht: {fromRelativePath} → {to}" : $"Umgebucht, Tags neu geschrieben: {to}");
+    }
+
+    /// <summary>
+    /// Cover for <see cref="RefileAsync"/>: the downloaded/uploaded one of manually or externally tagged files, else the
+    /// one of the MusicBrainz release; without either the cover in the library file stays.
+    /// </summary>
+    private async Task<FileCover> GetRefileCoverAsync(TrackFile file, string libraryFile, AppSettings settings, CancellationToken ct)
+    {
+        if (file.ManuallyTagged && file.ManualCoverFile != null && File.Exists(file.ManualCoverFile))
+        {
+            file.CoverSource = "Upload";
+            var upload = await File.ReadAllBytesAsync(file.ManualCoverFile, ct);
+            return new FileCover(await audio.ResizeImageAsync(upload, settings.CoverSize, ct), upload);
+        }
+
+        if (!file.ManuallyTagged && file.FinalTags?.MbReleaseId != null)
+        {
+            var caa = await coverArt.GetFrontAsync(file.FinalTags.MbReleaseId, file.FinalTags.MbReleaseGroupId, settings.CoverSize, ct);
+            if (caa != null)
+            {
+                file.CoverSource = caa.Source;
+                return new FileCover(await audio.SquareImageAsync(caa.Data, settings.CoverSize, ct) ?? caa.Data, FromArchive: true);
+            }
+        }
+
+        return new FileCover(TagIo.ReadEmbeddedCover(libraryFile));
+    }
+
     private async Task<FileCover> GetCoverAsync(TrackFile file, string source, AppSettings settings, CancellationToken ct)
     {
         if (file.ManualCoverFile != null && File.Exists(file.ManualCoverFile))

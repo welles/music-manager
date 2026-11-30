@@ -27,7 +27,10 @@ streams straight from Music Manager.
    single. The suggestion is taken over in the review like the Spotify/Deezer ones.
 4. **Release selection**: every release of the matching recordings is scored (old
    tags incl. their date, exact album name, release type, group context, date, country, format, length). Close calls
-   go to Claude, then to the review queue.
+   go to Claude, then to the review queue. A file that is filed already can still be
+   moved to another of its candidates ("Umbuchen" in the file's candidate list): the
+   library file gets the candidate's tags and cover and moves to its new path; the
+   audio, song ID, plays, favorites and playlist entries stay.
 5. **Tagging**: tags are built from the MusicBrainz data with the own rules (see
    [docs/tagging-rules.md](docs/tagging-rules.md)). `ARTIST` and `ALBUMARTIST` hold the
    individual artists as multi-value tags (no joined "A feat. B" string).
