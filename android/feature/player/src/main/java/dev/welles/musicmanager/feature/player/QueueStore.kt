@@ -23,8 +23,11 @@ data class SavedQueue(
     val tracker: TrackerState? = null,
 )
 
-/** Keeps the queue across restarts of the app (and for the system's "resume playback"). */
-class QueueStore(context: Context) {
+/**
+ * Keeps the queue across restarts of the app (and for the system's "resume playback"). One per process ([get]), so a
+ * service created right after the last one shares its write lock.
+ */
+class QueueStore private constructor(context: Context) {
     private val file = File(context.filesDir, "queue.json")
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -36,6 +39,14 @@ class QueueStore(context: Context) {
             .onFailure { Log.w("QueueStore", "Cannot read the saved queue", it) }
             .getOrNull()
             ?.takeIf { it.songs.isNotEmpty() }
+    }
+
+    companion object {
+        @Volatile
+        private var instance: QueueStore? = null
+
+        fun get(context: Context): QueueStore =
+            instance ?: synchronized(this) { instance ?: QueueStore(context.applicationContext).also { instance = it } }
     }
 
     /** Saves [queue]; null (an emptied queue) removes the saved one. */

@@ -63,6 +63,9 @@ class PlaybackService : MediaLibraryService() {
     /** What the tracker had saved for the song that becomes current when a saved queue comes back. */
     private var restoredTracker: TrackerState? = null
 
+    /** Whether the saved queue was looked at: before that, an empty player is no reason to delete it. */
+    private var restored = false
+
     private val ticker = object : Runnable {
         private var count = 0
 
@@ -79,8 +82,12 @@ class PlaybackService : MediaLibraryService() {
     override fun onCreate() {
         super.onCreate()
         deps = (application as PlayerHost).playerDependencies
-        queueStore = QueueStore(this)
-        tracker = PlayTracker(SystemClock::elapsedRealtime, System::currentTimeMillis, deps.playReporter::report)
+        queueStore = QueueStore.get(this)
+        tracker = PlayTracker(SystemClock::elapsedRealtime, System::currentTimeMillis) { songId, event, at ->
+            deps.playReporter.report(songId, event, at)
+            // The tracker's state on disk must know about it, or a hard kill would report the play again.
+            saveQueue()
+        }
 
         val http = OkHttpDataSource.Factory(deps.httpClient)
         val resolving = ResolvingDataSource.Factory(http) { spec ->
@@ -147,6 +154,14 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private suspend fun restoreQueue() {
+        try {
+            restoreSavedQueue()
+        } finally {
+            restored = true
+        }
+    }
+
+    private suspend fun restoreSavedQueue() {
         if (player.mediaItemCount > 0) return
         val saved = queueStore.load() ?: return
         deps.awaitServer()
@@ -162,10 +177,10 @@ class PlaybackService : MediaLibraryService() {
      * Where to go on in the saved song: at its end (the queue had finished), from the start again, as "play" would
      * otherwise end at once. The listening of that song is then over, too.
      */
-    private fun resumePosition(saved: SavedQueue, index: Int): Long {
+    private fun resumePosition(saved: SavedQueue, index: Int, forPlayback: Boolean = true): Long {
         val durationMs = saved.songs[index].duration * 1000L
         if (durationMs <= 0 || saved.positionMs < durationMs - END_MS) return saved.positionMs
-        restoredTracker = null
+        if (forPlayback) restoredTracker = null
         return 0
     }
 
@@ -177,7 +192,7 @@ class PlaybackService : MediaLibraryService() {
     private fun saveQueueNow() {
         handler.removeCallbacks(saver)
         if (player.mediaItemCount == 0) {
-            scope.launch { queueStore.save(null) }
+            if (restored) scope.launch { queueStore.save(null) }
             return
         }
         val songs = (0 until player.mediaItemCount).mapNotNull { SongItems.song(player.getMediaItemAt(it)) }
@@ -235,14 +250,20 @@ class PlaybackService : MediaLibraryService() {
         override fun onPlaybackResumption(
             mediaSession: MediaSession,
             controller: MediaSession.ControllerInfo,
+            isForPlayback: Boolean,
         ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> = scope.future {
             val saved = queueStore.load() ?: throw UnsupportedOperationException("Nothing to resume")
             deps.awaitServer()
-            restoredTracker = saved.tracker
-            player.shuffleModeEnabled = saved.shuffle
-            player.repeatMode = saved.repeatMode
+            // Only asked what would be resumed (the system's resume control): the player stays as it is.
+            if (isForPlayback) {
+                restoredTracker = saved.tracker
+                player.shuffleModeEnabled = saved.shuffle
+                player.repeatMode = saved.repeatMode
+            }
             val index = saved.index.coerceIn(0, saved.songs.lastIndex)
-            MediaSession.MediaItemsWithStartPosition(saved.songs.map { SongItems.mediaItem(it, deps.api) }, index, resumePosition(saved, index))
+            MediaSession.MediaItemsWithStartPosition(
+                saved.songs.map { SongItems.mediaItem(it, deps.api) }, index, resumePosition(saved, index, isForPlayback),
+            )
         }
 
         // The browse tree for Android Auto follows; for now only an empty root.

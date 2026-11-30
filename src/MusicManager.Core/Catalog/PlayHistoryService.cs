@@ -250,15 +250,19 @@ public sealed class PlayHistoryService(IDbContextFactory<AppDbContext> dbFactory
 
     /// <summary>
     /// Played (null: the start is shown by its play), skipped, or still playing. Skipped once the same client started
-    /// another song or the song's length plus <see cref="Grace"/> is over, without a play of it in that time.
+    /// another song or the song's length plus <see cref="Grace"/> is over, without a play of it in that time. A play by
+    /// the same client before its next start also counts however late it comes: the song was paused for a long time
+    /// and then heard to the end.
     /// </summary>
     private static HistoryKind? Classify(PlayEvent start, CatalogSong? song, IEnumerable<PlayEvent> plays, List<PlayEvent> clientStarts,
         DateTimeOffset now)
     {
         var end = start.At + Length(song) + Grace;
-        if (plays.Any(p => p.At >= start.At - Before && p.At <= end)) return null;
         var index = clientStarts.IndexOf(start);
         var next = index >= 0 && index + 1 < clientStarts.Count ? clientStarts[index + 1] : null;
+        if (plays.Any(p => p.At >= start.At - Before
+                           && (p.At <= end || (p.Client == start.Client && (next == null || p.At <= next.At)))))
+            return null;
         return next != null || now > end ? HistoryKind.Skipped : HistoryKind.Playing;
     }
 
