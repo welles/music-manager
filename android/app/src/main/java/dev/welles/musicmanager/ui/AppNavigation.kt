@@ -52,6 +52,8 @@ import dev.welles.musicmanager.feature.admin.OverviewScreen
 import dev.welles.musicmanager.feature.admin.ReportsScreen
 import dev.welles.musicmanager.feature.admin.ReviewQueueScreen
 import dev.welles.musicmanager.feature.admin.FileScreen
+import dev.welles.musicmanager.feature.admin.DuplicateScreen
+import dev.welles.musicmanager.feature.admin.DuplicatesScreen
 import androidx.navigation.NavType
 import androidx.navigation.navArgument
 import dev.welles.musicmanager.feature.admin.StatisticsScreen
@@ -80,6 +82,8 @@ private object Routes {
     const val REPORTS = "admin/reports"
     const val REVIEW = "admin/review?status={status}"
     const val FILE = "admin/file/{id}"
+    const val DUPLICATES = "admin/duplicates"
+    const val DUPLICATE = "admin/duplicate/{id}"
     const val ALBUM = "album/{id}"
     const val ARTIST = "artist/{id}"
     const val PLAYLIST = "playlist/{id}"
@@ -169,6 +173,7 @@ private fun MainScreen(container: AppContainer, onOpenSetup: () -> Unit) {
                         onOpenReports = { nav.navigate(Routes.REPORTS) },
                         onOpenReview = { status -> nav.navigate("admin/review" + (status?.let { "?status=$it" } ?: "")) },
                         onOpenFile = { nav.navigate("admin/file/$it") },
+                        onOpenDuplicates = { nav.navigate(Routes.DUPLICATES) },
                     )
                 }
                 composable(Routes.REPORTS) {
@@ -191,6 +196,21 @@ private fun MainScreen(container: AppContainer, onOpenSetup: () -> Unit) {
                 }
                 composable(Routes.FILE, arguments = listOf(navArgument("id") { type = NavType.IntType })) { entry ->
                     FileScreen(
+                        container.api, container.httpClient, snackbar, scope, fileId = entry.arguments!!.getInt("id"),
+                        onPauseMusic = container.player::pause,
+                        onBack = { nav.popBackStack() },
+                        onLeave = { if (nav.currentBackStackEntry === entry) nav.popBackStack() },
+                    )
+                }
+                composable(Routes.DUPLICATES) {
+                    DuplicatesScreen(
+                        container.api, snackbar, scope,
+                        onOpen = { id -> nav.navigate("admin/duplicate/$id") },
+                        onBack = { nav.popBackStack() },
+                    )
+                }
+                composable(Routes.DUPLICATE, arguments = listOf(navArgument("id") { type = NavType.IntType })) { entry ->
+                    DuplicateScreen(
                         container.api, container.httpClient, snackbar, scope, fileId = entry.arguments!!.getInt("id"),
                         onPauseMusic = container.player::pause,
                         onBack = { nav.popBackStack() },

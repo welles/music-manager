@@ -157,6 +157,29 @@ class MusicManagerApi(private val client: OkHttpClient, private val config: () -
     fun fileAudioUrl(fileId: Int): String? =
         runCatching { base().newBuilder().addPathSegments("api/audio/file/$fileId").build().toString() }.getOrNull()
 
+    suspend fun duplicates(): Duplicates = get("duplicates")
+
+    /** [decision]: keepNew (replacing the library file [libraryEntryId]), keepExisting or keepBoth. */
+    suspend fun resolveDuplicate(fileId: Int, decision: String, libraryEntryId: Int? = null) {
+        send(Request.Builder().url(url("duplicates/$fileId/resolve")).post(body(DuplicateDecisionBody(decision, libraryEntryId))).build())
+    }
+
+    /** Discards the new files whose audio is the same as in the library, only encoded differently. */
+    suspend fun discardSameAudio(fileIds: List<Int>): BatchResult =
+        decode(send(Request.Builder().url(url("duplicates/discard-same")).post(body(FileIdsBody(fileIds))).build()))
+
+    /** Discards the new files whose audio is at least [percent] % the same as a library file. */
+    suspend fun discardSimilar(fileIds: List<Int>, percent: Int): BatchResult =
+        decode(send(Request.Builder().url(url("duplicates/discard-similar")).post(body(DiscardSimilarBody(fileIds, percent))).build()))
+
+    /** The audio of a library file (by its entry), through the web app. */
+    fun libraryAudioUrl(entryId: Int): String? =
+        runCatching { base().newBuilder().addPathSegments("api/audio/library/$entryId").build().toString() }.getOrNull()
+
+    /** The cover of a library file (by its entry), through the web app. */
+    fun libraryCoverUrl(entryId: Int): String? =
+        runCatching { base().newBuilder().addPathSegments("api/library/$entryId/cover").addQueryParameter("size", "300").build().toString() }.getOrNull()
+
     private suspend fun postNoContent(path: String, value: ChoiceBody?) {
         val request = Request.Builder().url(url(path)).post(value?.let { body(it) } ?: EMPTY).build()
         send(request)

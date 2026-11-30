@@ -13,6 +13,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.RuleFolder
@@ -61,6 +62,7 @@ fun OverviewScreen(
     /** The review queue, showing files of this status (null: all open ones). */
     onOpenReview: (String?) -> Unit,
     onOpenFile: (Int) -> Unit,
+    onOpenDuplicates: () -> Unit,
 ) {
     val model = rememberLoad("overview") { api.overview() }
     val refreshing by model.refreshing.collectAsStateWithLifecycle()
@@ -72,7 +74,7 @@ fun OverviewScreen(
     Scaffold(topBar = { TopAppBar(title = { Text("Verwaltung") }, actions = actions) }, contentWindowInsets = WindowInsets(0)) { padding ->
         LoadContent(model, Modifier.padding(padding).fillMaxSize()) { overview ->
             PullToRefreshBox(refreshing, onRefresh = model::refresh, modifier = Modifier.fillMaxSize()) {
-                OverviewContent(overview, onOpenStatistics, onOpenReports, onOpenReview, onOpenFile)
+                OverviewContent(overview, onOpenStatistics, onOpenReports, onOpenReview, onOpenFile, onOpenDuplicates)
             }
         }
     }
@@ -85,6 +87,7 @@ private fun OverviewContent(
     onOpenReports: () -> Unit,
     onOpenReview: (String?) -> Unit,
     onOpenFile: (Int) -> Unit,
+    onOpenDuplicates: () -> Unit,
 ) {
     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         items(overview.warnings) { warning ->
@@ -98,7 +101,7 @@ private fun OverviewContent(
                 }
             }
         }
-        item { Tiles(overview.tiles, onOpenReview) }
+        item { Tiles(overview.tiles, onOpenReview, onOpenDuplicates) }
         item {
             Text(
                 statusLine(overview), Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall,
@@ -108,6 +111,10 @@ private fun OverviewContent(
         item {
             val open = overview.tiles.filter { it.key in reviewTiles }.sumOf { it.count }
             NavCard("Prüfwarteschlange", if (open == 1) "1 Datei wartet" else "$open Dateien warten", Icons.Default.RuleFolder) { onOpenReview(null) }
+        }
+        item {
+            val count = overview.tiles.firstOrNull { it.key == "duplicates" }?.count ?: 0
+            NavCard("Duplikate", if (count == 1) "1 neue Datei doppelt" else "$count neue Dateien doppelt", Icons.Default.ContentCopy, onOpenDuplicates)
         }
         item {
             NavCard("Meldungen", reportsLine(overview.openReports), Icons.Default.Flag, onOpenReports)
@@ -130,7 +137,7 @@ private fun OverviewContent(
 
 /** The stages two or three in a row; a count above zero in its tone (green done, orange to check, red errors). */
 @Composable
-private fun Tiles(tiles: List<OverviewTile>, onOpenReview: (String?) -> Unit) {
+private fun Tiles(tiles: List<OverviewTile>, onOpenReview: (String?) -> Unit, onOpenDuplicates: () -> Unit) {
     Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         tiles.chunked(TILES_PER_ROW).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -138,7 +145,8 @@ private fun Tiles(tiles: List<OverviewTile>, onOpenReview: (String?) -> Unit) {
                     val status = reviewTiles[tile.key]
                     // Only the tiles with a page in the app can be tapped; the others look the same, just without a tap.
                     val card: @Composable (@Composable () -> Unit) -> Unit = { content ->
-                        if (status != null) OutlinedCard(onClick = { onOpenReview(status) }, modifier = Modifier.weight(1f)) { content() }
+                        if (tile.key == "duplicates") OutlinedCard(onClick = onOpenDuplicates, modifier = Modifier.weight(1f)) { content() }
+                        else if (status != null) OutlinedCard(onClick = { onOpenReview(status) }, modifier = Modifier.weight(1f)) { content() }
                         else OutlinedCard(Modifier.weight(1f)) { content() }
                     }
                     card {
