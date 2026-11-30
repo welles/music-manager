@@ -37,28 +37,38 @@ public static class AppLibraryEndpoints
         // problem: a problem's name (camelCase) or nothing for all; q: in path, title, artist or album.
         api.MapGet("/library/tracks", async (string? problem, string? q, LibraryCatalog catalog, SettingsService settings, CancellationToken ct) =>
         {
-            LibraryProblem? wanted = null;
-            if (!string.IsNullOrWhiteSpace(problem))
-            {
-                if (problem.Any(char.IsDigit) || !Enum.TryParse<LibraryProblem>(problem, true, out var parsed))
-                    return AppApiEndpoints.Error(StatusCodes.Status400BadRequest, $"Unknown problem: {problem}");
-                wanted = parsed;
-            }
-
+            if (!TryParse(problem, out var wanted)) return AppApiEndpoints.Error(StatusCodes.Status400BadRequest, $"Unknown problem: {problem}");
             var rulesVersion = await settings.GetRulesVersionAsync(ct);
             var tracks = (await catalog.GetTracksAsync(ct)).Select(t => (Track: t, Problems: t.Problems(rulesVersion))).ToList();
             var counts = Labels.Select(l => new LibraryProblemDto(Camel(l.Problem), l.Label, tracks.Count(t => t.Problems.Contains(l.Problem)))).ToList();
-            var term = q?.Trim();
-            var shown = tracks
-                .Where(t => wanted == null || t.Problems.Contains(wanted.Value))
-                .Where(t => string.IsNullOrEmpty(term) || Matches(t.Track, term))
-                .OrderBy(t => t.Track.RelativePath, StringComparer.OrdinalIgnoreCase)
-                .ToList();
+            var shown = Filter(tracks, wanted, q);
             return AppApiEndpoints.Json(new LibraryTracksDto(counts, tracks.Count,
                 shown.Take(MaxTracks).Select(t => new LibraryTrackDto(t.Track.Id, t.Track.SongId, t.Track.RelativePath, t.Track.Title, t.Track.Artist,
                     t.Track.Album, t.Track.BitrateKbps, t.Problems.Select(Camel).ToList())).ToList(),
                 shown.Count > MaxTracks));
         });
+    }
+
+    /// <summary>A problem's name, or nothing for all; one name only (a comma list would be read as their flags OR-ed).</summary>
+    public static bool TryParse(string? problem, out LibraryProblem? wanted)
+    {
+        wanted = null;
+        if (string.IsNullOrWhiteSpace(problem)) return true;
+        if (problem.Any(c => char.IsDigit(c) || c == ',') || !Enum.TryParse<LibraryProblem>(problem, true, out var parsed)) return false;
+        wanted = parsed;
+        return true;
+    }
+
+    /// <summary>The tracks of a problem (all when null) that match the search, sorted by path.</summary>
+    public static List<(LibraryTrack Track, List<LibraryProblem> Problems)> Filter(
+        IEnumerable<(LibraryTrack Track, List<LibraryProblem> Problems)> tracks, LibraryProblem? wanted, string? q)
+    {
+        var term = q?.Trim();
+        return tracks
+            .Where(t => wanted == null || t.Problems.Contains(wanted.Value))
+            .Where(t => string.IsNullOrEmpty(term) || Matches(t.Track, term))
+            .OrderBy(t => t.Track.RelativePath, StringComparer.OrdinalIgnoreCase)
+            .ToList();
     }
 
     private static bool Matches(LibraryTrack t, string term) =>

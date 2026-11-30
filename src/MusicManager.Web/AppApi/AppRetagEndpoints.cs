@@ -26,7 +26,8 @@ public sealed record EditRowRequest(int EntryId, int? Track, string? Title, stri
 public sealed record EditRequest(List<EditRowRequest>? Rows, string? Album, string? AlbumArtists, string? Date, string? Genres);
 
 /// <summary>The files by their song IDs or, to build the shown preview again (e.g. discarding outside edits), by entry IDs.</summary>
-public sealed record RetagRequest(List<string>? SongIds, List<int>? EntryIds, bool DiscardOutsideEdits);
+/// <remarks>Or all files of a library <c>Problem</c> (matching the search <c>Q</c>), as the library page lists them, without its cap.</remarks>
+public sealed record RetagRequest(List<string>? SongIds, List<int>? EntryIds, bool DiscardOutsideEdits, string? Problem = null, string? Q = null);
 
 /// <summary>The chosen files of the preview <c>Generation</c> (the one the app shows).</summary>
 public sealed record RetagApplyRequest(List<int>? EntryIds, bool MovePaths, int Generation);
@@ -111,9 +112,20 @@ public static class AppRetagEndpoints
         });
 
         // Retag with the current rules (files from MusicBrainz get fresh tags from their release).
-        api.MapPost("/library/retag", async (RetagRequest body, MediaCatalog catalog, RetagService retag, CancellationToken ct) =>
+        api.MapPost("/library/retag", async (RetagRequest body, MediaCatalog catalog, LibraryCatalog library, SettingsService settings, RetagService retag,
+            CancellationToken ct) =>
         {
-            var entryIds = EntryIds(body.SongIds ?? [], await catalog.GetAsync(ct)).Concat(body.EntryIds ?? []).Distinct().ToList();
+            var entryIds = EntryIds(body.SongIds ?? [], await catalog.GetAsync(ct)).Concat(body.EntryIds ?? []).ToList();
+            if (!string.IsNullOrWhiteSpace(body.Problem))
+            {
+                if (!AppLibraryEndpoints.TryParse(body.Problem, out var problem))
+                    return AppApiEndpoints.Error(StatusCodes.Status400BadRequest, $"Unknown problem: {body.Problem}");
+                var rulesVersion = await settings.GetRulesVersionAsync(ct);
+                var tracks = (await library.GetTracksAsync(ct)).Select(t => (Track: t, Problems: t.Problems(rulesVersion)));
+                entryIds.AddRange(AppLibraryEndpoints.Filter(tracks, problem, body.Q).Select(t => t.Track.Id));
+            }
+
+            entryIds = entryIds.Distinct().ToList();
             if (entryIds.Count == 0) return AppApiEndpoints.Error(StatusCodes.Status400BadRequest, "songIds or entryIds of library songs are required");
             return await retag.StartPreviewAsync(entryIds, null, body.DiscardOutsideEdits)
                 ? Results.Accepted()

@@ -148,9 +148,8 @@ fun LibraryCheckScreen(
         bottomBar = {
             if (chosen.isNotEmpty()) {
                 BottomAppBar(windowInsets = WindowInsets(0)) {
-                    IconButton(enabled = !busy, onClick = {
-                        onEdit(chosen.mapNotNull { it.songId }, chosen.filter { it.songId == null }.map { it.entryId })
-                    }) { Icon(Icons.Default.Edit, "Bearbeiten") }
+                    // By entry: short IDs, so even a large selection fits into the request.
+                    IconButton(enabled = !busy, onClick = { onEdit(emptyList(), chosen.map { it.entryId }) }) { Icon(Icons.Default.Edit, "Bearbeiten") }
                     IconButton(enabled = !busy, onClick = { retag(chosen.map { it.entryId }) }) { Icon(Icons.Default.AutoFixHigh, "Neu taggen") }
                     Spacer(Modifier.weight(1f))
                     val songs = chosen.mapNotNull { it.songId }
@@ -159,7 +158,8 @@ fun LibraryCheckScreen(
                             run {
                                 val r = api.trashSongs(songs)
                                 selected = emptyList()
-                                scope.launch { snackbar.showSnackbar("${r.moved} Titel im Papierkorb") }
+                                val errors = if (r.errors.isEmpty()) "" else " – ${r.errors.size} nicht verschoben: ${r.errors.take(2).joinToString("; ")}"
+                                scope.launch { snackbar.showSnackbar("${r.moved} Titel im Papierkorb$errors") }
                                 model.refresh()
                             }
                         }
@@ -189,13 +189,21 @@ fun LibraryCheckScreen(
                 PullToRefreshBox(refreshing, onRefresh = model::refresh, modifier = Modifier.fillMaxSize()) {
                     LazyColumn(Modifier.fillMaxSize()) {
                         val current = problem
-                        if (current != null && tracks.tracks.isNotEmpty() && selected.isEmpty()) {
+                        // As on the web page: only what retagging can mend (new rules, edits made outside).
+                        if (current in retaggable && tracks.tracks.isNotEmpty() && selected.isEmpty()) {
                             item {
-                                val label = counts.firstOrNull { it.problem == current }?.label ?: current
+                                val entry = counts.firstOrNull { it.problem == current }
+                                val label = entry?.label ?: current
+                                val count = if (query.isEmpty()) entry?.count ?: tracks.tracks.size else null
                                 OutlinedButton(
                                     onClick = {
-                                        confirm = "Alle ${tracks.tracks.size} Dateien mit „$label“ neu taggen? Erst kommt eine Vorschau." to {
-                                            retag(tracks.tracks.map { it.entryId })
+                                        val what = if (count != null) "Alle $count Dateien mit „$label“" else "Alle Dateien mit „$label“, die zur Suche passen,"
+                                        confirm = "$what neu taggen? Erst kommt eine Vorschau." to {
+                                            run {
+                                                api.previewRetagProblem(current!!, query)
+                                                selected = emptyList()
+                                                onRetag()
+                                            }
                                         }
                                     },
                                     enabled = !busy, modifier = Modifier.padding(horizontal = 16.dp),
@@ -254,3 +262,6 @@ private fun TrackRow(t: LibraryTrack, labels: List<LibraryProblem>, selected: Bo
 }
 
 private const val SEARCH_DELAY_MS = 400L
+
+/** The problems retagging mends: "alte Regeln" and "extern geändert". */
+private val retaggable = setOf("oldRules", "editedOutside")
