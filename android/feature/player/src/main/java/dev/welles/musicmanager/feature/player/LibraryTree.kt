@@ -16,7 +16,7 @@ import dev.welles.musicmanager.core.api.Song
  * their folders and songs, and the search. A song in a folder has the ID `<folder>|<song>`, so a tap plays the whole
  * folder from that song.
  */
-class LibraryTree(private val api: MusicManagerApi) {
+class LibraryTree(private val api: MusicManagerApi, private val packageName: String) {
     /** The tabs of the car; Android Auto shows at most four. */
     fun tabs(): List<MediaItem> = listOf(
         folder(PLAYLISTS, "Playlists", style = MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_LIST_ITEM),
@@ -34,8 +34,8 @@ class LibraryTree(private val api: MusicManagerApi) {
             RECENT -> api.albums(AlbumSort.Recent, 0, RECENT_COUNT).map(::albumItem).page(page, pageSize)
             ALBUMS -> albums(page, pageSize).map(::albumItem)
             ARTISTS -> api.artists().map(::artistItem).page(page, pageSize)
-            ARTIST -> api.artist(id!!).albums.orEmpty().sortedByDescending { it.year ?: 0 }.map(::albumItem).page(page, pageSize)
-            PLAYLIST, ALBUM -> songs(parentId).map { songItem(parentId, it) }.page(page, pageSize)
+            ARTIST -> (playRows(parentId) + artistAlbums(id!!).map(::albumItem)).page(page, pageSize)
+            PLAYLIST, ALBUM -> (playRows(parentId) + songs(parentId).map { songItem(parentId, it) }).page(page, pageSize)
             else -> emptyList()
         }
     }
@@ -50,6 +50,41 @@ class LibraryTree(private val api: MusicManagerApi) {
             if (part.size < SERVER_PAGE) break
         }
         return all.page(page, pageSize)
+    }
+
+    private suspend fun artistAlbums(artistId: String): List<Album> =
+        api.artist(artistId).albums.orEmpty().sortedByDescending { it.year ?: 0 }
+
+    /** "Alle abspielen" and "Zufällig abspielen" at the top of a folder. */
+    private fun playRows(folder: String): List<MediaItem> = listOf(
+        playRow("$PLAY_ALL:$folder", "Alle abspielen", R.drawable.action_play),
+        playRow("$SHUFFLE_ALL:$folder", "Zufällig abspielen", R.drawable.action_shuffle),
+    )
+
+    private fun playRow(id: String, title: String, icon: Int) = MediaItem.Builder()
+        .setMediaId(id)
+        .setMediaMetadata(
+            MediaMetadata.Builder()
+                .setTitle(title)
+                .setArtworkUri(resourceUri(packageName, icon))
+                .setIsBrowsable(false)
+                .setIsPlayable(true)
+                .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
+                .build(),
+        )
+        .build()
+
+    /**
+     * The songs an ID stands for, for the buttons of an entry: a song of a folder is that song, an album, playlist or
+     * search its songs, an artist the songs of all its albums (newest first).
+     */
+    suspend fun songsOf(mediaId: String): List<Song> {
+        songInFolder(mediaId)?.let { (_, songId) -> return listOf(api.song(songId)) }
+        val (kind, id) = split(mediaId)
+        return when (kind) {
+            ARTIST -> artistAlbums(id!!).flatMap { api.album(it.id).songs.orEmpty() }
+            else -> songs(mediaId)
+        }
     }
 
     /** The songs of a folder that holds songs (playlist, album, search result). */
@@ -70,6 +105,7 @@ class LibraryTree(private val api: MusicManagerApi) {
         return when (kind) {
             ROOT -> root()
             PLAYLISTS, RECENT, ALBUMS, ARTISTS -> tabs().first { it.mediaId == kind }
+            PLAY_ALL, SHUFFLE_ALL -> playRows(id!!).first { it.mediaId == mediaId }
             PLAYLIST -> playlistItem(api.playlist(id!!))
             ALBUM -> albumItem(api.album(id!!))
             ARTIST -> artistItem(api.artist(id!!))
@@ -124,6 +160,7 @@ class LibraryTree(private val api: MusicManagerApi) {
                     .setIsPlayable(false)
                     .setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_MIXED)
                     .apply { extras?.let(::setExtras) }
+                    .apply { if (id.contains(':')) setSupportedCommands(FOLDER_ACTIONS) }
                     .build(),
             )
             .build()
@@ -143,7 +180,7 @@ class LibraryTree(private val api: MusicManagerApi) {
     private fun songItem(folder: String, song: Song): MediaItem {
         val item = SongItems.mediaItem(song)
         // Without the song's JSON: lists for the car are limited in size, and the queue is made from the IDs anyway.
-        val metadata = item.mediaMetadata.buildUpon().setExtras(null).build()
+        val metadata = item.mediaMetadata.buildUpon().setExtras(null).setSupportedCommands(SONG_ACTIONS).build()
         return item.buildUpon().setMediaId("$folder$SEP${song.id}").setMediaMetadata(metadata).build()
     }
 
@@ -160,6 +197,26 @@ class LibraryTree(private val api: MusicManagerApi) {
         private const val ALBUM = "album"
         private const val ARTIST = "artist"
         private const val SEARCH = "search"
+        const val PLAY_ALL = "playall"
+        const val SHUFFLE_ALL = "shuffleall"
+
+        /** The buttons of an entry in the car (custom browse actions), by their session command. */
+        const val ACTION_PLAY = "dev.welles.musicmanager.action.PLAY"
+        const val ACTION_SHUFFLE = "dev.welles.musicmanager.action.SHUFFLE"
+        const val ACTION_PLAY_NEXT = "dev.welles.musicmanager.action.PLAY_NEXT"
+        const val ACTION_QUEUE = "dev.welles.musicmanager.action.QUEUE"
+        private val SONG_ACTIONS = listOf(ACTION_PLAY, ACTION_PLAY_NEXT, ACTION_QUEUE)
+        private val FOLDER_ACTIONS = listOf(ACTION_PLAY, ACTION_SHUFFLE, ACTION_PLAY_NEXT, ACTION_QUEUE)
+
+        fun albumId(id: String) = "$ALBUM:$id"
+        fun artistId(id: String) = "$ARTIST:$id"
+
+        /** `android.resource://…` of one of the module's drawables: the car loads icons by URI. */
+        fun resourceUri(packageName: String, resId: Int): android.net.Uri = android.net.Uri.Builder()
+            .scheme(android.content.ContentResolver.SCHEME_ANDROID_RESOURCE)
+            .authority(packageName)
+            .appendPath(resId.toString())
+            .build()
         private const val SEP = '|'
 
         private const val COVER_SIZE = 400
