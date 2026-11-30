@@ -25,9 +25,11 @@ public sealed record EditRowRequest(int EntryId, int? Track, string? Title, stri
 /// </summary>
 public sealed record EditRequest(List<EditRowRequest>? Rows, string? Album, string? AlbumArtists, string? Date, string? Genres);
 
-public sealed record RetagRequest(List<string>? SongIds, bool DiscardOutsideEdits);
+/// <summary>The files by their song IDs or, to build the shown preview again (e.g. discarding outside edits), by entry IDs.</summary>
+public sealed record RetagRequest(List<string>? SongIds, List<int>? EntryIds, bool DiscardOutsideEdits);
 
-public sealed record RetagApplyRequest(List<int>? EntryIds, bool MovePaths);
+/// <summary>The chosen files of the preview <c>Generation</c> (the one the app shows).</summary>
+public sealed record RetagApplyRequest(List<int>? EntryIds, bool MovePaths, int Generation);
 
 public sealed record TagFieldDto(string Name, IReadOnlyList<string> Values);
 
@@ -37,7 +39,7 @@ public sealed record RetagPreviewDto(
     bool DiscardsOutsideEdits, bool CanDiscardOutsideEdits);
 
 /// <summary>The retag job (one at a time, shared with the web page) and its preview.</summary>
-public sealed record RetagDto(bool Running, string? Phase, int Progress, int Total, IReadOnlyList<RetagPreviewDto> Previews);
+public sealed record RetagDto(bool Running, string? Phase, int Progress, int Total, int Generation, IReadOnlyList<RetagPreviewDto> Previews);
 
 /// <summary>
 /// Editing and retagging library files in the app, as on the web pages "Tags bearbeiten" and "Neu taggen": the
@@ -108,8 +110,8 @@ public static class AppRetagEndpoints
         // Retag with the current rules (files from MusicBrainz get fresh tags from their release).
         api.MapPost("/library/retag", async (RetagRequest body, MediaCatalog catalog, RetagService retag, CancellationToken ct) =>
         {
-            var entryIds = EntryIds(body.SongIds ?? [], await catalog.GetAsync(ct));
-            if (entryIds.Count == 0) return AppApiEndpoints.Error(StatusCodes.Status400BadRequest, "songIds of library songs are required");
+            var entryIds = EntryIds(body.SongIds ?? [], await catalog.GetAsync(ct)).Concat(body.EntryIds ?? []).Distinct().ToList();
+            if (entryIds.Count == 0) return AppApiEndpoints.Error(StatusCodes.Status400BadRequest, "songIds or entryIds of library songs are required");
             return await retag.StartPreviewAsync(entryIds, null, body.DiscardOutsideEdits)
                 ? Results.Accepted()
                 : AppApiEndpoints.Error(StatusCodes.Status409Conflict, "Es läuft bereits ein Vorgang – bitte warten.");
@@ -120,12 +122,15 @@ public static class AppRetagEndpoints
             var state = retag.State;
             // While the job runs, the list is being built or written: it is sent when it is done.
             var previews = state.Running ? [] : retag.Previews.Select(Dto).ToList();
-            return AppApiEndpoints.Json(new RetagDto(state.Running, state.Phase, state.Progress, state.Total, previews));
+            return AppApiEndpoints.Json(new RetagDto(state.Running, state.Phase, state.Progress, state.Total, retag.Generation, previews));
         });
 
         // Writes the chosen previews (by file); with movePaths files whose path changes are moved.
         api.MapPost("/library/retag/apply", async (RetagApplyRequest body, RetagService retag) =>
         {
+            // Another preview since (from the web page, another device): the IDs would pick changes nobody saw here.
+            if (body.Generation != retag.Generation)
+                return AppApiEndpoints.Error(StatusCodes.Status409Conflict, "Die Vorschau hat sich inzwischen geändert – bitte neu laden.");
             var chosen = (body.EntryIds ?? []).ToHashSet();
             var selected = retag.Previews.Where(p => chosen.Contains(p.EntryId) && p.Changed && !p.Applied).ToList();
             if (selected.Count == 0) return AppApiEndpoints.Error(StatusCodes.Status400BadRequest, "Keine der gewählten Änderungen ist offen");
