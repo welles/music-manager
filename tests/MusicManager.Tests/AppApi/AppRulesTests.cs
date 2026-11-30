@@ -53,6 +53,7 @@ public class AppRulesTests
         var saved = await client.PutAsJsonAsync("/api/v1/rules/splitters", new { splitters = new[] { " x ", " x ", "", " vs. " } });
         Assert.Equal([" x ", " vs. "], (await saved.Content.ReadFromJsonAsync<JsonElement>()).EnumerateArray().Select(s => s.GetString()));
         Assert.Equal([" x ", " vs. "], (await client.GetFromJsonAsync<JsonElement>("/api/v1/rules")).GetProperty("splitters").EnumerateArray().Select(s => s.GetString()));
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PutAsJsonAsync("/api/v1/rules/splitters", new { })).StatusCode);
 
         var source = await (await client.PostAsJsonAsync("/api/v1/rules/sources", new
         {
