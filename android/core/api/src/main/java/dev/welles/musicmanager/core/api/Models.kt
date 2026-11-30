@@ -447,3 +447,27 @@ data class FilesPage(
 
 @Serializable
 data class ScanResult(val message: String)
+
+@Serializable
+data class TrashEntry(val name: String, val isDirectory: Boolean = false, val size: Long = 0, val files: Int = 0, val modified: String? = null)
+
+/** A first-level folder of the trash, usually a day ([date], `yyyy-MM-dd`); no [name] for files directly in the trash. */
+@Serializable
+data class TrashFolder(
+    val name: String? = null,
+    val date: String? = null,
+    val size: Long = 0,
+    val files: Int = 0,
+    val entries: List<TrashEntry> = emptyList(),
+)
+
+/** The trash; [retentionDays] after which days go by themselves (0: never). */
+@Serializable
+data class Trash(val folders: List<TrashFolder> = emptyList(), val size: Long = 0, val files: Int = 0, val retentionDays: Int = 0)
+
+/** What a deletion freed, and what could not be deleted. */
+@Serializable
+data class TrashDeleted(val size: Long = 0, val files: Int = 0, val errors: List<String> = emptyList())
+
+@Serializable
+internal data class TrashFolderBody(val name: String)

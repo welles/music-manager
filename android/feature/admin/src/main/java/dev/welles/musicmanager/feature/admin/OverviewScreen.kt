@@ -47,6 +47,7 @@ import dev.welles.musicmanager.core.api.OverviewTile
 import dev.welles.musicmanager.core.api.RecentFile
 import dev.welles.musicmanager.feature.library.LoadContent
 import dev.welles.musicmanager.feature.library.rememberLoad
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -82,6 +83,7 @@ fun OverviewScreen(
     onOpenDuplicates: () -> Unit,
     /** "Alle Dateien", showing files of these statuses (empty: all). */
     onOpenFiles: (Set<String>) -> Unit,
+    onOpenTrash: () -> Unit,
 ) {
     val model = rememberLoad("overview") { api.overview() }
     var scanning by remember { mutableStateOf(false) }
@@ -111,6 +113,7 @@ fun OverviewScreen(
             PullToRefreshBox(refreshing, onRefresh = model::refresh, modifier = Modifier.fillMaxSize()) {
                 OverviewContent(
                     overview, scanning, ::scan, onOpenStatistics, onOpenReports, onOpenReview, onOpenFile, onOpenDuplicates, onOpenFiles,
+                    onOpenTrash,
                 )
             }
         }
@@ -128,6 +131,7 @@ private fun OverviewContent(
     onOpenFile: (Int) -> Unit,
     onOpenDuplicates: () -> Unit,
     onOpenFiles: (Set<String>) -> Unit,
+    onOpenTrash: () -> Unit,
 ) {
     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         items(overview.warnings) { warning ->
@@ -174,6 +178,9 @@ private fun OverviewContent(
         }
         item {
             NavCard("Alle Dateien", "Nach Status filtern und suchen", Icons.Default.FolderOpen) { onOpenFiles(emptySet()) }
+        }
+        item {
+            NavCard("Papierkorb", "Ersetzte und verworfene Dateien", Icons.Default.DeleteOutline, onOpenTrash)
         }
         item {
             NavCard("Statistik", "Wiedergaben, Übersprungenes, Hörzeit", Icons.Default.Insights, onOpenStatistics)
