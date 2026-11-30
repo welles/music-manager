@@ -587,3 +587,62 @@ internal data class SpotifyMissingBody(val enabled: Boolean)
 
 @Serializable
 internal data class MusicFabTrackBody(val spotifyTrackId: String, val playlistId: Int?)
+
+/** One library file in the edit form. */
+@Serializable
+data class EditRow(val entryId: Int, val relativePath: String = "", val track: Int? = null, val title: String? = null, val artists: String = "")
+
+/** The edit form; a shared field is null when the files differ ("verschiedene"). Lists are joined with "; ". */
+@Serializable
+data class EditForm(
+    val rows: List<EditRow> = emptyList(),
+    val missing: List<String> = emptyList(),
+    val album: String? = null,
+    val albumArtists: String? = null,
+    val date: String? = null,
+    val genres: String? = null,
+)
+
+@Serializable
+internal data class EditRowBody(val entryId: Int, val track: Int?, val title: String?, val artists: String?)
+
+/** A shared field that is null stays per file; any other value (empty too) is set for all. */
+@Serializable
+internal data class EditBody(val rows: List<EditRowBody>, val album: String?, val albumArtists: String?, val date: String?, val genres: String?)
+
+@Serializable
+internal data class RetagBody(val songIds: List<String>, val discardOutsideEdits: Boolean)
+
+@Serializable
+internal data class RetagApplyBody(val entryIds: List<Int>, val movePaths: Boolean)
+
+@Serializable
+data class TagField(val name: String, val values: List<String> = emptyList())
+
+@Serializable
+data class RetagPreview(
+    val entryId: Int,
+    val relativePath: String,
+    val newRelativePath: String? = null,
+    val before: List<TagField> = emptyList(),
+    val after: List<TagField> = emptyList(),
+    val method: String? = null,
+    val error: String? = null,
+    val applied: Boolean = false,
+    val changed: Boolean = false,
+    val tagsChanged: Boolean = false,
+    val pathChanged: Boolean = false,
+    val editedOutside: Boolean = false,
+    val discardsOutsideEdits: Boolean = false,
+    val canDiscardOutsideEdits: Boolean = false,
+)
+
+/** The retag job (shared with the web page) and, when it is not running, its preview. */
+@Serializable
+data class RetagState(
+    val running: Boolean = false,
+    val phase: String? = null,
+    val progress: Int = 0,
+    val total: Int = 0,
+    val previews: List<RetagPreview> = emptyList(),
+)
