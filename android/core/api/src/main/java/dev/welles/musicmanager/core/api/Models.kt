@@ -432,3 +432,18 @@ internal data class ManualTagsBody(
     /** Base64. */
     val cover: String? = null,
 )
+
+/** A status of the file list's filter and how many files have it. */
+@Serializable
+data class FileStatusCount(val status: String, val label: String, val count: Int = 0)
+
+/** "Alle Dateien": the newest files first; [truncated] when there are more than the server sends. */
+@Serializable
+data class FilesPage(
+    val files: List<RecentFile> = emptyList(),
+    val statuses: List<FileStatusCount> = emptyList(),
+    val truncated: Boolean = false,
+)
+
+@Serializable
+data class ScanResult(val message: String)

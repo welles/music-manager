@@ -26,6 +26,9 @@ public static class AppAdminEndpoints
 
     private const int RecentFiles = 20;
 
+    /// <summary>Files in the list, newest first, as on the web page.</summary>
+    public const int MaxFiles = 5000;
+
     /// <summary>The overview's tiles, in the web app's order: label, statuses, tone.</summary>
     private static readonly (string Key, string Label, FileStatus[] Statuses, string Tone)[] Tiles =
     [
@@ -59,6 +62,45 @@ public static class AppAdminEndpoints
                 await reports.CountOpenAsync(ct),
                 Warnings(options.Value),
                 recent.Select(Recent).ToList()));
+        });
+
+        // "Alle Dateien": status filter (comma separated, as the app names them) and a search in the inbox and target paths.
+        api.MapGet("/files", async (string? status, string? q, IDbContextFactory<AppDbContext> dbFactory, CancellationToken ct) =>
+        {
+            var statuses = new List<FileStatus>();
+            foreach (var part in (status ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                if (!Enum.TryParse<FileStatus>(part, ignoreCase: true, out var parsed) || !Enum.IsDefined(parsed))
+                    return Results.Json(new ErrorDto($"Unknown status: {part}"), statusCode: StatusCodes.Status400BadRequest);
+                statuses.Add(parsed);
+            }
+
+            await using var db = await dbFactory.CreateDbContextAsync(ct);
+            var counts = await db.Files.GroupBy(f => f.Status).Select(g => new { g.Key, Count = g.Count() })
+                .ToDictionaryAsync(x => x.Key, x => x.Count, ct);
+            var query = db.Files.AsNoTracking();
+            if (statuses.Count > 0) query = query.Where(f => statuses.Contains(f.Status));
+            if (!string.IsNullOrWhiteSpace(q))
+            {
+                var term = q.Trim().ToLower();
+                query = query.Where(f => f.RelativePath.ToLower().Contains(term) || (f.TargetPath != null && f.TargetPath.ToLower().Contains(term)));
+            }
+
+            var rows = await query.OrderByDescending(f => f.UpdatedAt).Take(MaxFiles + 1)
+                .Select(f => new RecentRow(f.Id, f.RelativePath, f.Status, f.StatusReason, f.UpdatedAt, f.FinalTags, f.CleanedTags, f.OriginalTags))
+                .ToListAsync(ct);
+            return json(new FilesDto(
+                rows.Take(MaxFiles).Select(Recent).ToList(),
+                Enum.GetValues<FileStatus>().Select(s => new FileStatusCountDto(Camel(s.ToString()), StatusChip.LabelFor(s), counts.GetValueOrDefault(s))).ToList(),
+                rows.Count > MaxFiles));
+        });
+
+        // "Eingang scannen" (now: false) and "Sofort verarbeiten" (now: true, all waiting groups without the quiet period).
+        api.MapPost("/inbox/scan", async (bool? now, InboxScanner scanner) =>
+        {
+            // Not cancelled with the request: a scan that stops halfway would leave groups half queued.
+            await scanner.ScanNowAsync(now == true, CancellationToken.None);
+            return json(new ScanDto(now == true ? "Alle wartenden Gruppen wurden in die Warteschlange gestellt." : "Eingang gescannt."));
         });
 
         // days: 7, 30, 365 or nothing for everything, like the web page's periods.

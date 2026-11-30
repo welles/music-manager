@@ -22,6 +22,17 @@ public sealed record OverviewDto(
     IReadOnlyList<string> Warnings,
     IReadOnlyList<RecentFileDto> Recent);
 
+/// <summary>A status of the file list's filter, with how many files have it.</summary>
+public sealed record FileStatusCountDto(string Status, string Label, int Count);
+
+/// <summary>
+/// "Alle Dateien": the newest files first, at most <see cref="AppAdminEndpoints.MaxFiles"/> (more says
+/// <see cref="Truncated"/>); the counts are for all files.
+/// </summary>
+public sealed record FilesDto(IReadOnlyList<RecentFileDto> Files, IReadOnlyList<FileStatusCountDto> Statuses, bool Truncated);
+
+public sealed record ScanDto(string Message);
+
 public sealed record StatsBucketDto(DateOnly Start, int Plays, int Skips);
 
 public sealed record StatsSongDto(string SongId, string? Title, string? Artist, int Plays, int Skips);
