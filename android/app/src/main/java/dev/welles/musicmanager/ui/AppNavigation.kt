@@ -52,6 +52,7 @@ import dev.welles.musicmanager.feature.admin.OverviewScreen
 import dev.welles.musicmanager.feature.admin.ReportsScreen
 import dev.welles.musicmanager.feature.admin.ReviewQueueScreen
 import dev.welles.musicmanager.feature.admin.FileScreen
+import dev.welles.musicmanager.feature.admin.ManualTaggingScreen
 import dev.welles.musicmanager.feature.admin.DuplicateScreen
 import dev.welles.musicmanager.feature.admin.DuplicatesScreen
 import androidx.navigation.NavType
@@ -84,6 +85,7 @@ private object Routes {
     const val FILE = "admin/file/{id}"
     const val DUPLICATES = "admin/duplicates"
     const val DUPLICATE = "admin/duplicate/{id}"
+    const val MANUAL = "admin/manual/{ids}"
     const val ALBUM = "album/{id}"
     const val ARTIST = "artist/{id}"
     const val PLAYLIST = "playlist/{id}"
@@ -191,6 +193,7 @@ private fun MainScreen(container: AppContainer, onOpenSetup: () -> Unit) {
                     ReviewQueueScreen(
                         container.api, snackbar, scope, initialStatus = it.arguments?.getString("status"),
                         onOpenFile = { id -> nav.navigate("admin/file/$id") },
+                        onManualTag = { ids -> nav.navigate("admin/manual/${ids.joinToString(",")}") },
                         onBack = { nav.popBackStack() },
                     )
                 }
@@ -198,6 +201,15 @@ private fun MainScreen(container: AppContainer, onOpenSetup: () -> Unit) {
                     FileScreen(
                         container.api, container.httpClient, snackbar, scope, fileId = entry.arguments!!.getInt("id"),
                         onPauseMusic = container.player::pause,
+                        onManualTag = { nav.navigate("admin/manual/${entry.arguments!!.getInt("id")}") },
+                        onBack = { nav.popBackStack() },
+                        onLeave = { if (nav.currentBackStackEntry === entry) nav.popBackStack() },
+                    )
+                }
+                composable(Routes.MANUAL) { entry ->
+                    val ids = entry.arguments?.getString("ids").orEmpty().split(',').mapNotNull { it.toIntOrNull() }
+                    ManualTaggingScreen(
+                        container.api, snackbar, scope, ids,
                         onBack = { nav.popBackStack() },
                         onLeave = { if (nav.currentBackStackEntry === entry) nav.popBackStack() },
                     )

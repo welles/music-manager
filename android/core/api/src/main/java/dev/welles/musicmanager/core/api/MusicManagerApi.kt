@@ -182,6 +182,21 @@ class MusicManagerApi(private val client: OkHttpClient, private val config: () -
     suspend fun discardSimilar(fileIds: List<Int>, percent: Int): BatchResult =
         decode(send(Request.Builder().url(url("duplicates/discard-similar")).post(body(DiscardSimilarBody(fileIds, percent))).build()))
 
+    /** The manual tagging form for these files, prefilled; files no longer open are left out. */
+    suspend fun manualForm(fileIds: List<Int>): ManualForm = get("review/manual", "ids" to fileIds.joinToString(","))
+
+    /** Where each file of the form would be filed; nothing is saved. */
+    suspend fun manualPreview(form: ManualForm): List<String> =
+        decode(send(Request.Builder().url(url("review/manual/preview")).post(body(form.body(null))).build()))
+
+    /** Tags the files of the form by hand and files them; [cover] is an image file's bytes. */
+    suspend fun manualTag(form: ManualForm, cover: ByteArray?) {
+        val encoded = cover?.let { java.util.Base64.getEncoder().encodeToString(it) }
+        send(Request.Builder().url(url("review/manual")).post(body(form.body(encoded))).build())
+    }
+
+    private fun ManualForm.body(cover: String?) = ManualTagsBody(rows, album, albumArtist, date, genres, cover)
+
     /** The audio of a library file (by its entry), through the web app. */
     fun libraryAudioUrl(entryId: Int): String? =
         runCatching { base().newBuilder().addPathSegments("api/audio/library/$entryId").build().toString() }.getOrNull()
