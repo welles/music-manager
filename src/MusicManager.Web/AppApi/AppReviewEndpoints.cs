@@ -35,7 +35,10 @@ public sealed record ReviewFileDto(
     int Id, string Folder, string FileName, string Status, string StatusLabel, string? StatusReason, TagsDto? Original,
     CandidateDto? BestCandidate, ExternalMatchDto? BestExternal, AiSuggestionDto? Ai, int Candidates, int ExternalMatches);
 
-public sealed record ReviewQueueDto(IReadOnlyList<ReviewFileDto> Files, IReadOnlyDictionary<string, int> Perfect);
+/// <summary>The batch the app started last: running, or what it did (with its problems).</summary>
+public sealed record BatchStateDto(string What, bool Running, int Files, IReadOnlyList<string> Problems, DateTimeOffset At);
+
+public sealed record ReviewQueueDto(IReadOnlyList<ReviewFileDto> Files, IReadOnlyDictionary<string, int> Perfect, BatchStateDto? Batch);
 
 public sealed record FileEventDto(DateTimeOffset At, string Level, string Message);
 
@@ -84,7 +87,7 @@ public static class AppReviewEndpoints
                 .OrderBy(f => f.Group!.RelativeFolder).ThenBy(f => f.RelativePath)
                 .ToListAsync(ct);
             var perfect = PerfectSources.ToDictionary(s => s, s => files.Count(f => ReviewService.PerfectMatch(f, s) != null));
-            return AppApiEndpoints.Json(new ReviewQueueDto(files.Select(Row).ToList(), perfect));
+            return AppApiEndpoints.Json(new ReviewQueueDto(files.Select(Row).ToList(), perfect, Batch.State));
         });
 
         api.MapGet("/files/{id:int}", async (int id, IDbContextFactory<AppDbContext> dbFactory, CancellationToken ct) =>
@@ -154,15 +157,14 @@ public static class AppReviewEndpoints
         {
             var ids = await OpenIdsAsync(dbFactory, body.FileIds, ct, withMatches: true);
             if (ids.Count == 0) return AppApiEndpoints.Error(StatusCodes.Status409Conflict, "Keine der Dateien hat einen Vorschlag");
-            Background(logs, "Vorschläge übernehmen", () => review.ApplyExternalAsync(ids, null, CancellationToken.None));
-            return Results.Json(new BatchStartedDto(ids.Count), statusCode: StatusCodes.Status202Accepted);
+            return Background(logs, "Besten Vorschlag übernehmen", ids.Count, () => review.ApplyExternalAsync(ids, null, CancellationToken.None));
         });
 
         api.MapPost("/review/perfect", (SourceRequest body, ReviewService review, ILoggerFactory logs) =>
         {
             if (!PerfectSources.Contains(body.Source)) return AppApiEndpoints.Error(StatusCodes.Status400BadRequest, $"Unknown source: {body.Source}");
-            Background(logs, "100-%-Treffer übernehmen", async () => (await review.ApplyPerfectExternalAsync(body.Source, CancellationToken.None)).Problems);
-            return Results.Json(new BatchStartedDto(0), statusCode: StatusCodes.Status202Accepted);
+            return Background(logs, $"100-%-Treffer von {MatchingPipeline.SourceName(body.Source)} übernehmen", 0,
+                async () => (await review.ApplyPerfectExternalAsync(body.Source, CancellationToken.None)).Problems);
         });
 
         api.MapGet("/releases/search", async (string? q, ReviewService review, CancellationToken ct) =>
@@ -188,8 +190,7 @@ public static class AppReviewEndpoints
                 return AppApiEndpoints.Error(StatusCodes.Status400BadRequest, "fileIds and releaseId needed");
             var ids = await OpenIdsAsync(dbFactory, body.FileIds, ct, withMatches: false);
             if (ids.Count == 0) return AppApiEndpoints.Error(StatusCodes.Status409Conflict, "Keine der Dateien wartet noch auf eine Entscheidung");
-            Background(logs, "Release zuweisen", () => review.AssignReleaseAsync(ids, body.ReleaseId, CancellationToken.None));
-            return Results.Json(new BatchStartedDto(ids.Count), statusCode: StatusCodes.Status202Accepted);
+            return Background(logs, "Release zuweisen", ids.Count, () => review.AssignReleaseAsync(ids, body.ReleaseId, CancellationToken.None));
         });
     }
 
@@ -202,21 +203,63 @@ public static class AppReviewEndpoints
         return files.Where(f => !withMatches || f.ExternalMatches.Count > 0).Select(f => f.Id).ToList();
     }
 
-    /// <summary>Runs a batch after the request; its problems go to the log (the queue shows the files as they are then).</summary>
-    private static void Background(ILoggerFactory logs, string what, Func<Task<List<string>>> action)
+    /// <summary>
+    /// Runs a batch after the request, one at a time (two would work on the same files). Its progress shows in the
+    /// queue (and in the web app's activity), its problems too, and in the log.
+    /// </summary>
+    private static IResult Background(ILoggerFactory logs, string what, int files, Func<Task<List<string>>> action)
     {
+        if (!Batch.TryStart(what, files)) return AppApiEndpoints.Error(StatusCodes.Status409Conflict, $"Es läuft noch: {Batch.State?.What}");
         var log = logs.CreateLogger("AppReview");
         _ = Task.Run(async () =>
         {
+            var problems = new List<string>();
             try
             {
-                foreach (var problem in await action()) log.LogWarning("{What}: {Problem}", what, problem);
+                problems = await action();
+                foreach (var problem in problems) log.LogWarning("{What}: {Problem}", what, problem);
             }
             catch (Exception e)
             {
                 log.LogError(e, "{What} failed", what);
+                problems.Add(e.Message);
+            }
+            finally
+            {
+                Batch.Finish(problems);
             }
         });
+        return Results.Json(new BatchStartedDto(files), statusCode: StatusCodes.Status202Accepted);
+    }
+
+    /// <summary>The app's batch: at most one runs; the last one's result stays until the next starts.</summary>
+    private static class Batch
+    {
+        private static readonly Lock Gate = new();
+        private static BatchStateDto? _state;
+
+        public static BatchStateDto? State
+        {
+            get
+            {
+                lock (Gate) return _state;
+            }
+        }
+
+        public static bool TryStart(string what, int files)
+        {
+            lock (Gate)
+            {
+                if (_state is { Running: true }) return false;
+                _state = new BatchStateDto(what, true, files, [], DateTimeOffset.UtcNow);
+                return true;
+            }
+        }
+
+        public static void Finish(List<string> problems)
+        {
+            lock (Gate) _state = _state! with { Running = false, Problems = problems, At = DateTimeOffset.UtcNow };
+        }
     }
 
     /// <summary>The web page's condition for "Vorschau bestätigen".</summary>
