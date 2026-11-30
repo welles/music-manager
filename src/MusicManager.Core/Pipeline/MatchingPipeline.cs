@@ -710,9 +710,25 @@ public sealed partial class MatchingPipeline(
             if (!File.Exists(source))
                 throw new FileNotFoundException("Datei ist nicht mehr im Eingang vorhanden", source);
 
+            // Convert into the work folder first: the duplicate check compares the file as it would be filed (M4A/AAC like the
+            // library files), not the original – a FLAC or MP3 of the same recording otherwise sounds slightly different
+            // and looks like the better copy, so it would wait in the duplicate view instead of being discarded.
+            Directory.CreateDirectory(storage.WorkRoot);
+            tmp = Path.Combine(storage.WorkRoot, $"{file.Id}-{Guid.NewGuid():N}.m4a");
+            await StepAsync(file, "Audio wird nach M4A umgewandelt", ct);
+            var info = await audio.ProbeAsync(source, ct);
+            var remuxed = await audio.ConvertToM4aAsync(source, tmp, info.Codec, settings.AacBitrateKbps, info.DurationSeconds, ct);
+            var alreadyM4a = Path.GetExtension(source).ToLowerInvariant() is ".m4a" or ".mp4";
+            var conversion = (remuxed, alreadyM4a) switch
+            {
+                (true, true) => "Bereits M4A/AAC – Audio unverändert übernommen, nur Metadaten und Cover neu geschrieben",
+                (true, false) => $"AAC aus {Path.GetExtension(source)} ohne Neukodierung in M4A übernommen",
+                _ => $"Konvertiert {info.Codec} → AAC {settings.AacBitrateKbps} kbps",
+            };
+
             // Duplicate check against the library index (unless already decided in the duplicate view).
             await StepAsync(file, "Duplikatprüfung gegen die Bibliothek", ct);
-            var fingerprint = (await audio.RawFingerprintAsync(source, ct))?.Values;
+            var fingerprint = (await audio.RawFingerprintAsync(tmp, ct))?.Values;
             if (file.DuplicateDecision == null)
             {
                 file.Duplicates = await duplicates.FindAsync(file.FinalTags, file.DurationSeconds, fingerprint, file.TargetPath, ct);
@@ -722,12 +738,12 @@ public sealed partial class MatchingPipeline(
                     if (dup.Count > 0)
                     {
                         await StepAsync(file, "Audio wird mit der vorhandenen Datei verglichen", ct);
-                        file.Duplicates = await sameAudio.CheckAsync(source, file.Duplicates, ct);
+                        file.Duplicates = await sameAudio.CheckAsync(tmp, file.Duplicates, ct);
                         foreach (var m in file.Duplicates.Where(d => d.Kind == DuplicateKind.Duplicate))
-                            AddEvent(file, $"Audio-Vergleich mit {m.RelativePath}: {m.AudioCheck}");
+                            AddEvent(file, $"Audio-Vergleich mit {m.RelativePath} (nach Umwandlung ins Bibliotheksformat): {m.AudioCheck}");
 
                         // 100 % the same audio as a library file: nothing to decide, the library file stays.
-                        if (DiscardIfIdentical(file, source))
+                        if (DiscardIfIdentical(file, source, await audio.ProbeAsync(tmp, ct)))
                         {
                             // The file is in the trash already: the state has to be saved, not cancelled, and a failing
                             // clean-up of the inbox folder must not turn the discarded file into an error.
@@ -767,19 +783,7 @@ public sealed partial class MatchingPipeline(
             if (File.Exists(target) && !(file.DuplicateDecision == DuplicateDecision.KeepNew && file.ReplaceLibraryPath == file.TargetPath))
                 throw new InvalidOperationException($"Zieldatei existiert bereits: {file.TargetPath}");
 
-            // Convert into the work folder.
-            Directory.CreateDirectory(storage.WorkRoot);
-            tmp = Path.Combine(storage.WorkRoot, $"{file.Id}-{Guid.NewGuid():N}.m4a");
-            await StepAsync(file, "Audio wird nach M4A umgewandelt", ct);
-            var info = await audio.ProbeAsync(source, ct);
-            var remuxed = await audio.ConvertToM4aAsync(source, tmp, info.Codec, settings.AacBitrateKbps, info.DurationSeconds, ct);
-            var alreadyM4a = Path.GetExtension(source).ToLowerInvariant() is ".m4a" or ".mp4";
-            AddEvent(file, (remuxed, alreadyM4a) switch
-            {
-                (true, true) => "Bereits M4A/AAC – Audio unverändert übernommen, nur Metadaten und Cover neu geschrieben",
-                (true, false) => $"AAC aus {Path.GetExtension(source)} ohne Neukodierung in M4A übernommen",
-                _ => $"Konvertiert {info.Codec} → AAC {settings.AacBitrateKbps} kbps",
-            });
+            AddEvent(file, conversion);
 
             await StepAsync(file, "Cover wird geladen, Tags werden geschrieben", ct);
             var cover = await GetCoverAsync(file, source, settings, ct);
@@ -973,10 +977,11 @@ public sealed partial class MatchingPipeline(
     /// <summary>
     /// A new file that is 100 % the same audio as a library file (<see cref="SameAudioChecker.IdenticalMatch"/>) goes to the
     /// trash with the status <see cref="FileStatus.DuplicateDiscarded"/>; the library file stays. True if it was discarded.
+    /// <paramref name="filed"/>: the new file converted to the library format, whose quality is compared.
     /// </summary>
-    public bool DiscardIfIdentical(TrackFile file, string source)
+    public bool DiscardIfIdentical(TrackFile file, string source, AudioInfo filed)
     {
-        if (SameAudioChecker.IdenticalMatch(file) is not { } identical) return false;
+        if (SameAudioChecker.IdenticalMatch(file, filed) is not { } identical) return false;
         if (File.Exists(source))
             file.TrashPath = storage.MoveToTrash(source, file.RelativePath);
         file.DuplicateDecision = DuplicateDecision.KeepExisting;

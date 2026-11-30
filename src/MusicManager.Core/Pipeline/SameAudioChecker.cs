@@ -182,11 +182,19 @@ public sealed class SameAudioChecker(
     /// New file that is discarded without asking: 100 % the same audio as a library file, judged the same audio as well (no
     /// section that sounds different, same length), from the same release, and not of better quality – a lossless or
     /// clearly higher-bitrate copy waits in the duplicate view, where "keep new" can replace the library file with it.
+    /// <paramref name="filed"/> is the new file as it would be filed (converted to the library format): its quality counts,
+    /// not the one of the original – a FLAC or MP3 320 becomes the same AAC as the library file. A lossy original caps it:
+    /// an MP3 128 re-encoded at 256 kbps is no better than an AAC 160.
     /// </summary>
-    public static DuplicateMatch? IdenticalMatch(TrackFile f) =>
-        f.Duplicates.Where(d => d is { Kind: DuplicateKind.Duplicate, SameAudio: true, AudioSimilarity: { } s } && Percent(s) >= 100
-                                && IsSameRelease(f, d) && !IsBetterQuality(f, d))
+    public static DuplicateMatch? IdenticalMatch(TrackFile f, AudioInfo filed)
+    {
+        var codec = filed.Codec;
+        var kbps = IsLossless(f.Codec) || f.BitrateKbps is not { } source ? filed.BitrateKbps
+            : filed.BitrateKbps is { } converted ? Math.Min(source, converted) : source;
+        return f.Duplicates.Where(d => d is { Kind: DuplicateKind.Duplicate, SameAudio: true, AudioSimilarity: { } s } && Percent(s) >= 100
+                                       && IsSameRelease(f, d) && !IsBetterQuality(codec, kbps, d))
             .MaxBy(d => d.AudioSimilarity);
+    }
 
     /// <summary>
     /// The library file is the same track of the same release: same target path, or the same MusicBrainz release – the album
@@ -213,11 +221,11 @@ public sealed class SameAudioChecker(
         codec != null && (LosslessCodecs.Contains(codec) || codec.StartsWith("pcm", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>The new file is lossless while the library file is not, or both are lossy and the new one has a clearly higher bitrate.</summary>
-    public static bool IsBetterQuality(TrackFile f, DuplicateMatch d)
+    public static bool IsBetterQuality(string? codec, int? bitrateKbps, DuplicateMatch d)
     {
-        if (IsLossless(f.Codec)) return !IsLossless(d.Codec);
+        if (IsLossless(codec)) return !IsLossless(d.Codec);
         if (IsLossless(d.Codec)) return false;
-        return f.BitrateKbps is { } a && d.BitrateKbps is { } b && a > b * 1.1;
+        return bitrateKbps is { } a && d.BitrateKbps is { } b && a > b * 1.1;
     }
 
     /// <summary>All duplicate matches of a file are the same audio: the new file can go without a listen.</summary>

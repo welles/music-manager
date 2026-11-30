@@ -33,6 +33,10 @@ public sealed record SongDto
     public string? CoverId { get; init; }
     public ReplayGainDto? ReplayGain { get; init; }
     public bool Starred { get; init; }
+
+    /// <summary>The song has an open report ("Meldungen").</summary>
+    public bool Reported { get; init; }
+
     public int PlayCount { get; init; }
 }
 
@@ -99,8 +103,8 @@ public sealed record PlayRequest(string SongId, string Event, long? At);
 
 public sealed record ErrorDto(string Error);
 
-/// <summary>Maps catalog items with the user's data (favorites, plays).</summary>
-public sealed class AppMapper(UserDataSnapshot user)
+/// <summary>Maps catalog items with the user's data (favorites, plays) and the songs that have an open report.</summary>
+public sealed class AppMapper(UserDataSnapshot user, IReadOnlySet<string> reported)
 {
     private static List<ArtistRefDto> Refs(IEnumerable<ArtistRef> artists) => artists.Select(a => new ArtistRefDto(a.Id, a.Name)).ToList();
 
@@ -124,6 +128,7 @@ public sealed class AppMapper(UserDataSnapshot user)
         CoverId = s.CoverArt,
         ReplayGain = s.ReplayGain is { } rg ? new ReplayGainDto(rg.TrackGain, rg.TrackPeak) : null,
         Starred = user.Starred(s.Id) != null,
+        Reported = reported.Contains(s.Id),
         PlayCount = user.Plays(s.Id).Count,
     };
 

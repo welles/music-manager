@@ -33,6 +33,8 @@ data class Song(
     val coverId: String? = null,
     val replayGain: ReplayGain? = null,
     val starred: Boolean = false,
+    /** The song has an open report ("Meldungen"). */
+    val reported: Boolean = false,
     val playCount: Int = 0,
 )
 

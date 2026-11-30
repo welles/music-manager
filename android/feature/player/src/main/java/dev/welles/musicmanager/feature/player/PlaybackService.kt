@@ -34,6 +34,7 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.guava.future
 import kotlinx.coroutines.launch
 
@@ -126,7 +127,9 @@ class PlaybackService : MediaLibraryService() {
             }
         }
         // The heart in the notification follows favorites set in the app.
-        favoritesJob = scope.launch { deps.songActions.favorites.collect { updateButtons() } }
+        favoritesJob = scope.launch {
+            merge(deps.songActions.favorites, deps.songActions.reported).collect { updateButtons() }
+        }
         scope.launch { restoreQueue() }
         deps.playReporter.flush()
     }
@@ -162,14 +165,15 @@ class PlaybackService : MediaLibraryService() {
     private fun buttons(): List<CommandButton> {
         val song = SongItems.song(player.currentMediaItem)
         val starred = song != null && deps.songActions.isFavorite(song)
+        val reported = song != null && deps.songActions.isReported(song)
         return listOf(
             CommandButton.Builder(if (starred) CommandButton.ICON_HEART_FILLED else CommandButton.ICON_HEART_UNFILLED)
                 .setDisplayName(if (starred) "Aus Favoriten entfernen" else "Zu Favoriten")
                 .setSessionCommand(FAVORITE)
                 .setEnabled(song != null)
                 .build(),
-            CommandButton.Builder(CommandButton.ICON_FLAG_UNFILLED)
-                .setDisplayName("Melden")
+            CommandButton.Builder(if (reported) CommandButton.ICON_FLAG_FILLED else CommandButton.ICON_FLAG_UNFILLED)
+                .setDisplayName(if (reported) "Gemeldet – erneut melden" else "Melden")
                 .setSessionCommand(REPORT)
                 .setEnabled(song != null)
                 .build(),

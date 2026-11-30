@@ -39,7 +39,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
@@ -177,17 +176,28 @@ private fun MainScreen(container: AppContainer, onOpenSetup: () -> Unit) {
 
 @Composable
 private fun BottomBar(nav: NavHostController) {
+    // The open tab is the tab page on the back stack, so an album opened from the library still belongs to it. Every
+    // tab switch pops back to the library, so besides it at most one other tab page can be there.
     val entry by nav.currentBackStackEntryAsState()
+    val openTab = entry?.let {
+        tabs.drop(1).firstOrNull { tab -> runCatching { nav.getBackStackEntry(tab.route) }.isSuccess }?.route ?: Routes.LIBRARY
+    }
     NavigationBar {
         tabs.forEach { tab ->
-            val selected = entry?.destination?.hierarchy?.any { it.route == tab.route } == true
+            val selected = openTab == tab.route
             NavigationBarItem(
                 selected = selected,
                 onClick = {
-                    nav.navigate(tab.route) {
-                        popUpTo(nav.graph.findStartDestination().id) { saveState = true }
-                        launchSingleTop = true
-                        restoreState = true
+                    if (selected) {
+                        // The tab that is open: back to its start page. A double tap does this from any tab (the first
+                        // tap opens the tab where it was left).
+                        nav.popBackStack(tab.route, inclusive = false)
+                    } else {
+                        nav.navigate(tab.route) {
+                            popUpTo(nav.graph.findStartDestination().id) { saveState = true }
+                            launchSingleTop = true
+                            restoreState = true
+                        }
                     }
                 },
                 icon = { Icon(tab.icon, null) },

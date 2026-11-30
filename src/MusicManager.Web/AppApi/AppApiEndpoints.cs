@@ -34,45 +34,45 @@ public static class AppApiEndpoints
 
         api.MapGet("/info", (AppRelease release) => Json(new InfoDto(ApiVersion, SubsonicEndpoints.ServerVersion, release.Get())));
 
-        api.MapGet("/artists", async (MediaCatalog catalog, UserDataStore users, CancellationToken ct) =>
+        api.MapGet("/artists", async (MediaCatalog catalog, UserDataStore users, SongReportService reports, CancellationToken ct) =>
         {
-            var mapper = new AppMapper(await users.GetAsync(ct));
+            var mapper = new AppMapper(await users.GetAsync(ct), await reports.OpenSongIdsAsync(ct));
             return Json((await catalog.GetAsync(ct)).AlbumArtists.Select(a => mapper.Artist(a)).ToList());
         });
 
-        api.MapGet("/artists/{id}", async (string id, MediaCatalog catalog, UserDataStore users, CancellationToken ct) =>
+        api.MapGet("/artists/{id}", async (string id, MediaCatalog catalog, UserDataStore users, SongReportService reports, CancellationToken ct) =>
         {
             var artist = (await catalog.GetAsync(ct)).Artist(id);
             if (artist == null) return NotFound("Artist");
             // Artists that are only track artists show the albums they appear on.
             var albums = artist.Albums.Count > 0 ? artist.Albums : artist.AppearsOn;
-            return Json(new AppMapper(await users.GetAsync(ct)).Artist(artist, albums));
+            return Json(new AppMapper(await users.GetAsync(ct), await reports.OpenSongIdsAsync(ct)).Artist(artist, albums));
         });
 
-        api.MapGet("/albums", async (string? sort, int? offset, int? limit, MediaCatalog catalog, UserDataStore users, CancellationToken ct) =>
+        api.MapGet("/albums", async (string? sort, int? offset, int? limit, MediaCatalog catalog, UserDataStore users, SongReportService reports, CancellationToken ct) =>
         {
             var user = await users.GetAsync(ct);
             if (SortAlbums((await catalog.GetAsync(ct)).Albums, user, sort ?? "alphabetical") is not { } albums)
                 return Error(StatusCodes.Status400BadRequest, $"Unknown sort: {sort}");
-            var mapper = new AppMapper(user);
+            var mapper = new AppMapper(user, await reports.OpenSongIdsAsync(ct));
             return Json(albums.Skip(Math.Max(0, offset ?? 0)).Take(Math.Clamp(limit ?? 100, 0, 1000)).Select(a => mapper.Album(a)).ToList());
         });
 
-        api.MapGet("/albums/{id}", async (string id, MediaCatalog catalog, UserDataStore users, CancellationToken ct) =>
+        api.MapGet("/albums/{id}", async (string id, MediaCatalog catalog, UserDataStore users, SongReportService reports, CancellationToken ct) =>
             (await catalog.GetAsync(ct)).Album(id) is { } album
-                ? Json(new AppMapper(await users.GetAsync(ct)).Album(album, withSongs: true))
+                ? Json(new AppMapper(await users.GetAsync(ct), await reports.OpenSongIdsAsync(ct)).Album(album, withSongs: true))
                 : NotFound("Album"));
 
-        api.MapGet("/songs/{id}", async (string id, MediaCatalog catalog, UserDataStore users, CancellationToken ct) =>
-            (await catalog.GetAsync(ct)).Song(id) is { } song ? Json(new AppMapper(await users.GetAsync(ct)).Song(song)) : NotFound("Song"));
+        api.MapGet("/songs/{id}", async (string id, MediaCatalog catalog, UserDataStore users, SongReportService reports, CancellationToken ct) =>
+            (await catalog.GetAsync(ct)).Song(id) is { } song ? Json(new AppMapper(await users.GetAsync(ct), await reports.OpenSongIdsAsync(ct)).Song(song)) : NotFound("Song"));
 
-        api.MapGet("/search", async (string? q, int? limit, MediaCatalog catalog, UserDataStore users, CancellationToken ct) =>
+        api.MapGet("/search", async (string? q, int? limit, MediaCatalog catalog, UserDataStore users, SongReportService reports, CancellationToken ct) =>
         {
             var query = (q ?? "").Trim();
             var take = Math.Clamp(limit ?? 50, 0, MaxSearch);
             if (query.Length == 0) return Json(new SearchResultDto([], [], []));
             var snapshot = await catalog.GetAsync(ct);
-            var mapper = new AppMapper(await users.GetAsync(ct));
+            var mapper = new AppMapper(await users.GetAsync(ct), await reports.OpenSongIdsAsync(ct));
             return Json(new SearchResultDto(
                 snapshot.SearchArtists(query).Take(take).Select(a => mapper.Artist(a)).ToList(),
                 snapshot.SearchAlbums(query).Take(take).Select(a => mapper.Album(a)).ToList(),
@@ -80,11 +80,11 @@ public static class AppApiEndpoints
         });
 
         // Music Manager's own playlists first, then the Spotify ones, then those made in the clients.
-        api.MapGet("/playlists", async (HttpContext http, MediaCatalog catalog, UserDataStore users, PlaylistStore playlists, CancellationToken ct) =>
+        api.MapGet("/playlists", async (HttpContext http, MediaCatalog catalog, UserDataStore users, PlaylistStore playlists, SongReportService reports, CancellationToken ct) =>
         {
             var snapshot = await catalog.GetAsync(ct);
             var user = await users.GetAsync(ct);
-            var mapper = new AppMapper(user);
+            var mapper = new AppMapper(user, await reports.OpenSongIdsAsync(ct));
             var smart = SmartPlaylists.Every.Select(p => mapper.Smart(p, SmartPlaylists.Songs(p, snapshot, user), withSongs: false));
             var spotify = (await SubsonicEndpoints.SpotifyPlaylistsAsync(http.RequestServices, null, ct))
                 .Select(p => mapper.Spotify(p, SpotifyPlaylistIds.Songs(p, snapshot), withSongs: false));
@@ -92,12 +92,12 @@ public static class AppApiEndpoints
             return Json(smart.Concat(spotify).Concat(own).ToList());
         });
 
-        api.MapGet("/playlists/{id}", async (string id, HttpContext http, MediaCatalog catalog, UserDataStore users, PlaylistStore playlists,
+        api.MapGet("/playlists/{id}", async (string id, HttpContext http, MediaCatalog catalog, UserDataStore users, PlaylistStore playlists, SongReportService reports,
             CancellationToken ct) =>
         {
             var snapshot = await catalog.GetAsync(ct);
             var user = await users.GetAsync(ct);
-            var mapper = new AppMapper(user);
+            var mapper = new AppMapper(user, await reports.OpenSongIdsAsync(ct));
             if (SmartPlaylists.Find(id) is { } smart) return Json(mapper.Smart(smart, SmartPlaylists.Songs(smart, snapshot, user), withSongs: true));
             if (SpotifyPlaylistIds.Parse(id) is { } spotifyId)
             {
