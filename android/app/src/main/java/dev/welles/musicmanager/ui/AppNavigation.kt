@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
@@ -30,6 +31,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
@@ -113,6 +115,7 @@ private fun MainScreen(container: AppContainer, onOpenSetup: () -> Unit) {
             openAlbum = { playerOpen = false; nav.navigate("album/$it") },
             openArtist = { playerOpen = false; nav.navigate("artist/$it") },
             openPlaylist = { nav.navigate("playlist/$it") },
+            snackbar = snackbar,
         )
     }
     val settingsAction: @Composable RowScope.() -> Unit = {
@@ -129,7 +132,6 @@ private fun MainScreen(container: AppContainer, onOpenSetup: () -> Unit) {
                     BottomBar(nav)
                 }
             },
-            snackbarHost = { SnackbarHost(snackbar) },
             contentWindowInsets = WindowInsets(0),
         ) { padding ->
             NavHost(nav, startDestination = Routes.LIBRARY, modifier = Modifier.padding(padding)) {
@@ -154,6 +156,12 @@ private fun MainScreen(container: AppContainer, onOpenSetup: () -> Unit) {
                 onOpenArtist = context.openArtist,
             )
         }
+
+        // Above the player too, so "Gemeldet · Rückgängig" shows wherever the report was made.
+        SnackbarHost(
+            snackbar,
+            Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = if (playerOpen) 8.dp else 140.dp),
+        )
     }
 }
 

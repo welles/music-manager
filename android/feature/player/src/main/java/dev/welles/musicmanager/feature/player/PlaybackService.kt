@@ -4,9 +4,11 @@ import android.app.PendingIntent
 import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.Uri
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.widget.Toast
 import androidx.core.net.toUri
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -18,9 +20,13 @@ import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.CommandButton
 import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionError
+import androidx.media3.session.SessionResult
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
@@ -49,6 +55,7 @@ class PlaybackService : MediaLibraryService() {
      */
     private val scope = MainScope()
     private var settingsJob: Job? = null
+    private var favoritesJob: Job? = null
     private val handler = Handler(Looper.getMainLooper())
 
     @Volatile
@@ -118,6 +125,8 @@ class PlaybackService : MediaLibraryService() {
                 applyReplayGain()
             }
         }
+        // The heart in the notification follows favorites set in the app.
+        favoritesJob = scope.launch { deps.songActions.favorites.collect { updateButtons() } }
         scope.launch { restoreQueue() }
         deps.playReporter.flush()
     }
@@ -136,6 +145,7 @@ class PlaybackService : MediaLibraryService() {
         tracker.onPlaying(false)
         saveQueueNow()
         settingsJob?.cancel()
+        favoritesJob?.cancel()
         session.release()
         player.release()
         super.onDestroy()
@@ -147,6 +157,47 @@ class PlaybackService : MediaLibraryService() {
         val quality = if (metered) settings.mobileQuality else StreamQuality.Original
         return deps.api.streamUrl(songId, quality.format, quality.kbps).toString().toUri()
     }
+
+    /** Heart and report button beside the usual controls (notification, lock screen, later the car). */
+    private fun buttons(): List<CommandButton> {
+        val song = SongItems.song(player.currentMediaItem)
+        val starred = song != null && deps.songActions.isFavorite(song)
+        return listOf(
+            CommandButton.Builder(if (starred) CommandButton.ICON_HEART_FILLED else CommandButton.ICON_HEART_UNFILLED)
+                .setDisplayName(if (starred) "Aus Favoriten entfernen" else "Zu Favoriten")
+                .setSessionCommand(FAVORITE)
+                .setEnabled(song != null)
+                .build(),
+            CommandButton.Builder(CommandButton.ICON_FLAG_UNFILLED)
+                .setDisplayName("Melden")
+                .setSessionCommand(REPORT)
+                .setEnabled(song != null)
+                .build(),
+        )
+    }
+
+    private fun updateButtons() {
+        if (::session.isInitialized) session.setMediaButtonPreferences(buttons())
+    }
+
+    /** A button of the notification (or the car): the song that plays now is meant. */
+    private fun onButton(command: SessionCommand) {
+        val song = SongItems.song(player.currentMediaItem) ?: return
+        scope.launch {
+            when (command.customAction) {
+                FAVORITE.customAction -> {
+                    val starred = !deps.songActions.isFavorite(song)
+                    deps.songActions.setFavorite(song, starred)?.let(::toast)
+                }
+                REPORT.customAction -> deps.songActions.report(song).fold(
+                    onSuccess = { toast("Gemeldet: ${song.title}") },
+                    onFailure = { toast("Nicht gemeldet: ${it.message}") },
+                )
+            }
+        }
+    }
+
+    private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
 
     private fun applyReplayGain() {
         val gain = SongItems.song(player.currentMediaItem)?.replayGain
@@ -206,6 +257,7 @@ class PlaybackService : MediaLibraryService() {
     private inner class PlayerListener : Player.Listener {
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             applyReplayGain()
+            updateButtons()
             val song = SongItems.song(mediaItem)
             tracker.onItem(mediaItem?.mediaId, (song?.duration ?: 0) * 1000L, player.isPlaying)
             tracker.restore(restoredTracker)
@@ -241,6 +293,27 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private inner class LibraryCallback : MediaLibrarySession.Callback {
+        override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
+            val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon().add(FAVORITE).add(REPORT).build()
+            return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                .setAvailableSessionCommands(commands)
+                .setMediaButtonPreferences(buttons())
+                .build()
+        }
+
+        override fun onCustomCommand(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            customCommand: SessionCommand,
+            args: Bundle,
+        ): ListenableFuture<SessionResult> {
+            if (customCommand != FAVORITE && customCommand != REPORT) {
+                return Futures.immediateFuture(SessionResult(SessionError(SessionError.ERROR_NOT_SUPPORTED, "Unknown command")))
+            }
+            onButton(customCommand)
+            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+        }
+
         override fun onAddMediaItems(
             mediaSession: MediaSession,
             controller: MediaSession.ControllerInfo,
@@ -285,6 +358,9 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private companion object {
+        val FAVORITE = SessionCommand("dev.welles.musicmanager.FAVORITE", Bundle.EMPTY)
+        val REPORT = SessionCommand("dev.welles.musicmanager.REPORT", Bundle.EMPTY)
+
         const val TICK_MS = 5_000L
         const val SAVE_EVERY_MS = 30_000L
         const val SAVE_DELAY_MS = 500L

@@ -62,10 +62,7 @@ import dev.welles.musicmanager.core.ui.formatDuration
 import dev.welles.musicmanager.feature.player.PlayerConnection
 import kotlinx.coroutines.launch
 
-/**
- * The player in full: cover, song, position and the usual controls, the favorite heart and the queue. [extraActions]
- * leaves room next to the heart (the report button follows).
- */
+/** The player in full: cover, song, position and the usual controls, the report button, the favorite heart and the queue. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NowPlayingScreen(
@@ -75,7 +72,6 @@ fun NowPlayingScreen(
     onClose: () -> Unit,
     onOpenAlbum: (String) -> Unit,
     onOpenArtist: (String) -> Unit,
-    extraActions: @Composable (Song) -> Unit = {},
 ) {
     val state by connection.state.collectAsStateWithLifecycle()
     val favorites by connection.favorites.collectAsStateWithLifecycle()
@@ -119,7 +115,7 @@ fun NowPlayingScreen(
                     modifier = Modifier.clickable { onOpenAlbum(song.albumId) },
                 )
             }
-            extraActions(song)
+            ReportButton(song, connection.actions, snackbar)
             IconButton(onClick = {
                 scope.launch { connection.setFavorite(song, !starred)?.let { snackbar.showSnackbar(it) } }
             }) {

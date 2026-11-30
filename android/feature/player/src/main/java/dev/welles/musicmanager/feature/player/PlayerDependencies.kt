@@ -9,6 +9,9 @@ interface PlayerDependencies {
     val httpClient: OkHttpClient
     val playerSettings: PlayerSettingsStore
 
+    /** Favorites and reports, shared with the screens. */
+    val songActions: SongActions
+
     /** One for the whole process: the reports of every run of the service go through it. */
     val playReporter: PlayReporter
 
