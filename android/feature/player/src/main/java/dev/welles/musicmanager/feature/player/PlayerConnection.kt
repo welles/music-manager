@@ -8,7 +8,6 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
-import dev.welles.musicmanager.core.api.ApiException
 import dev.welles.musicmanager.core.api.MusicManagerApi
 import dev.welles.musicmanager.core.api.Song
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -35,7 +34,7 @@ data class PlayerState(
  * The screens' side of the player: a [MediaController] connected to [PlaybackService] while the app is visible
  * ([connect] in onStart, [release] in onStop). Commands given before it is connected run once it is.
  */
-class PlayerConnection(private val context: Context, private val api: MusicManagerApi) {
+class PlayerConnection(private val context: Context, private val api: MusicManagerApi, val actions: SongActions) {
     private var future: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
     private val waiting = mutableListOf<(MediaController) -> Unit>()
@@ -43,9 +42,8 @@ class PlayerConnection(private val context: Context, private val api: MusicManag
     private val _state = MutableStateFlow(PlayerState())
     val state: StateFlow<PlayerState> = _state.asStateFlow()
 
-    /** Favorites changed in this run of the app, over what the songs said when they were loaded. */
-    private val _favorites = MutableStateFlow<Map<String, Boolean>>(emptyMap())
-    val favorites: StateFlow<Map<String, Boolean>> = _favorites.asStateFlow()
+    /** Favorites changed in this run of the app (see [SongActions]). */
+    val favorites: StateFlow<Map<String, Boolean>> get() = actions.favorites
 
     /** Current position in ms (asked for by the screens while they show it). */
     val positionMs: Long get() = controller?.currentPosition ?: 0
@@ -165,19 +163,10 @@ class PlayerConnection(private val context: Context, private val api: MusicManag
         }
     }
 
-    fun isFavorite(song: Song): Boolean = _favorites.value[song.id] ?: song.starred
+    fun isFavorite(song: Song): Boolean = actions.isFavorite(song)
 
     /** Sets or removes the favorite on the server; on failure the heart goes back and the message is returned. */
-    suspend fun setFavorite(song: Song, starred: Boolean): String? {
-        _favorites.update { it + (song.id to starred) }
-        return try {
-            api.setFavorite(song.id, starred)
-            null
-        } catch (e: ApiException) {
-            _favorites.update { it + (song.id to !starred) }
-            e.message
-        }
-    }
+    suspend fun setFavorite(song: Song, starred: Boolean): String? = actions.setFavorite(song, starred)
 
     /** The songs of the queue, read again only when it changes (it can hold thousands). */
     private var queue: List<Song> = emptyList()

@@ -184,6 +184,11 @@ across restarts. On Wi-Fi the original file is streamed, on mobile data Opus at 
 ReplayGain (track gain, with the peak against clipping) sets the player's volume; the player cannot amplify, so
 positive gains are capped at full volume, and untagged songs get a fixed gain (default −6 dB).
 
+Reporting ("Melden", instead of Symfonium's unstar workaround): the flag in the player reports the current song to
+the "Meldungen" page, a long press asks for a note first, and the snackbar offers "Rückgängig". Songs in lists have
+"Melden …" in their menu. The notification has a heart and a report button. Favorites and reports are separate: an
+unstar never reports.
+
 Statistics: the app reports a start when a song begins to play and a play once it was actually listened to for half
 its length or four minutes, whichever is first (songs under 30 s: 90 %). Only time spent playing counts, not seeking
 or pauses, so skipping an outro after that point still counts as played; a start without a play is a skip (a play

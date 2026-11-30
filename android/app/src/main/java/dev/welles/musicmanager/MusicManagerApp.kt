@@ -10,6 +10,7 @@ import dev.welles.musicmanager.feature.player.PlayerDependencies
 import dev.welles.musicmanager.feature.player.PlayerHost
 import dev.welles.musicmanager.feature.player.PlayerSettingsStore
 import dev.welles.musicmanager.feature.player.PlayReporter
+import dev.welles.musicmanager.feature.player.SongActions
 import java.io.File
 import kotlinx.coroutines.flow.first
 import dev.welles.musicmanager.feature.update.Updater
@@ -52,8 +53,10 @@ class AppContainer(app: Application) : PlayerDependencies {
         config.first { it != null }
     }
 
+    override val songActions = SongActions(api)
+
     /** The screens' connection to the playback service (connected while the app is visible). */
-    val player = PlayerConnection(app, api)
+    val player = PlayerConnection(app, api, songActions)
 
     val updater = Updater(app, scope, api, httpClient, BuildConfig.VERSION_CODE, enabled = !BuildConfig.DEBUG).also(Updater::register)
 }
