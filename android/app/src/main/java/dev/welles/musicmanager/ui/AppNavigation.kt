@@ -33,6 +33,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
@@ -100,6 +101,9 @@ fun AppNavigation(container: AppContainer) {
 
 @Composable
 private fun MainScreen(container: AppContainer, onOpenSetup: () -> Unit) {
+    // The saved server is loaded asynchronously; the screens start loading only once it is there.
+    val config by container.config.collectAsStateWithLifecycle()
+    if (config?.isComplete != true) return
     val nav = rememberNavController()
     val snackbar = remember { SnackbarHostState() }
     var playerOpen by rememberSaveable { mutableStateOf(false) }

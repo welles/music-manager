@@ -71,6 +71,10 @@ class MusicManagerApi(private val client: OkHttpClient, private val config: () -
 
     fun coverUrl(coverId: String, size: Int? = null): HttpUrl = url("covers/$coverId", "size" to size)
 
+    /** The cover URL for an image view; null without a cover or while no server is set up. */
+    fun coverUrlOrNull(coverId: String?, size: Int? = null): String? =
+        coverId?.let { runCatching { coverUrl(it, size).toString() }.getOrNull() }
+
     fun apkUrl(): HttpUrl = url("app/apk")
 
     suspend fun info(): ServerInfo = get("info")

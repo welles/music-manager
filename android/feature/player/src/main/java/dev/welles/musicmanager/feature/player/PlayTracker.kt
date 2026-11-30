@@ -2,6 +2,7 @@ package dev.welles.musicmanager.feature.player
 
 import dev.welles.musicmanager.core.api.PlayEvent
 import kotlin.math.min
+import kotlinx.serialization.Serializable
 
 /**
  * When a song counts as played, like Last.fm: once it was actually listened to for half its length or four minutes,
@@ -19,13 +20,22 @@ object PlayRule {
     }
 }
 
+/** What the tracker knows about the current song; saved with the queue, so a restart of the service keeps it. */
+@Serializable
+data class TrackerState(val songId: String, val durationMs: Long, val listenedMs: Long, val started: Boolean, val played: Boolean)
+
 /**
- * Follows the current song and reports to the statistics: [PlayEvent.Started] when it begins to play, and
+ * Follows the current song and reports to the statistics: [PlayEvent.Started] when it actually begins to play, and
  * [PlayEvent.Played] once [PlayRule] is met. A start without a play is what the server counts as a skip.
  *
+ * [elapsed] measures listening time (monotonic, e.g. elapsedRealtime); [wallClock] only dates the reports.
  * Not thread-safe: called from the player's thread.
  */
-class PlayTracker(private val clock: () -> Long, private val report: (songId: String, event: PlayEvent, at: Long) -> Unit) {
+class PlayTracker(
+    private val elapsed: () -> Long,
+    private val wallClock: () -> Long,
+    private val report: (songId: String, event: PlayEvent, at: Long) -> Unit,
+) {
     private var songId: String? = null
     private var durationMs = 0L
     private var listenedMs = 0L
@@ -33,45 +43,65 @@ class PlayTracker(private val clock: () -> Long, private val report: (songId: St
     private var started = false
     private var played = false
 
-    val listened: Long get() = listenedMs
+    val state: TrackerState? get() {
+        val id = songId ?: return null
+        accumulate(elapsed())
+        return TrackerState(id, durationMs, listenedMs, started, played)
+    }
 
-    /** Another song is current (or the same one again, on repeat). */
-    fun onItem(songId: String?, durationMs: Long) {
-        val now = clock()
-        val wasPlaying = playingSince != null
+    /** Takes over what was saved, if it is about the song that is current again. */
+    fun restore(saved: TrackerState?) {
+        if (saved == null || saved.songId != songId || started || listenedMs > 0) return
+        listenedMs = saved.listenedMs
+        started = saved.started
+        played = saved.played
+    }
+
+    /**
+     * Another song is current (or the same one again, on repeat). [playing] is whether the player plays right now:
+     * true for a seamless change to the next song; a song that is still loading is started once it plays.
+     */
+    fun onItem(songId: String?, durationMs: Long, playing: Boolean) {
+        val now = elapsed()
         accumulate(now)
-        check(now)
+        check()
         this.songId = songId
         this.durationMs = durationMs
         listenedMs = 0
         playingSince = null
         started = false
         played = false
-        if (wasPlaying) onPlaying(true)
+        if (playing) onPlaying(true)
+    }
+
+    /** The current song was started over (after its end, or "previous" at its beginning): once counted, it counts anew. */
+    fun onRestart() {
+        if (!played) return
+        val playing = playingSince != null
+        onItem(songId, durationMs, playing)
     }
 
     fun onPlaying(playing: Boolean) {
-        val now = clock()
+        val now = elapsed()
         val id = songId ?: return
         if (playing) {
             if (playingSince != null) return
             playingSince = now
             if (!started) {
                 started = true
-                report(id, PlayEvent.Started, now)
+                report(id, PlayEvent.Started, wallClock())
             }
         } else {
             accumulate(now)
             playingSince = null
-            check(now)
+            check()
         }
     }
 
     /** Called regularly while playing, so a play is reported when it happens and not only at the song's end. */
     fun tick() {
-        val now = clock()
-        accumulate(now)
-        check(now)
+        accumulate(elapsed())
+        check()
     }
 
     private fun accumulate(now: Long) {
@@ -80,11 +110,11 @@ class PlayTracker(private val clock: () -> Long, private val report: (songId: St
         playingSince = now
     }
 
-    private fun check(now: Long) {
+    private fun check() {
         val id = songId ?: return
         if (started && !played && listenedMs >= PlayRule.thresholdMs(durationMs)) {
             played = true
-            report(id, PlayEvent.Played, now)
+            report(id, PlayEvent.Played, wallClock())
         }
     }
 }

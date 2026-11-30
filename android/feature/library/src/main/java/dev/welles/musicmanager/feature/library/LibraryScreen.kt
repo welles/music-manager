@@ -93,7 +93,9 @@ class AlbumsViewModel(private val api: MusicManagerApi) : ViewModel() {
             try {
                 val page = api.albums(sort, albums.size, PAGE)
                 if (gen != generation) return@launch
-                albums += page
+                // The order can shift between pages (a play moves an album up): an album comes only once.
+                val known = albums.mapTo(HashSet()) { it.id }
+                albums += page.filter { known.add(it.id) }
                 end = page.size < PAGE || sort == AlbumSort.Random
                 error = null
             } catch (e: ApiException) {

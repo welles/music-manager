@@ -42,7 +42,7 @@ fun MiniPlayer(connection: PlayerConnection, api: MusicManagerApi, onOpen: () ->
                 drawStopIndicator = {},
             )
             Row(Modifier.clickable(onClick = onOpen).padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Cover(song.coverId?.let { api.coverUrl(it, 120).toString() }, Modifier.size(44.dp))
+                Cover(api.coverUrlOrNull(song.coverId, 120), Modifier.size(44.dp))
                 Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                     Text(song.title, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(song.artist, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,

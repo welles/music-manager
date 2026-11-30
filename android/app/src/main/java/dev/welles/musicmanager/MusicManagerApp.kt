@@ -9,6 +9,9 @@ import dev.welles.musicmanager.feature.player.PlayerConnection
 import dev.welles.musicmanager.feature.player.PlayerDependencies
 import dev.welles.musicmanager.feature.player.PlayerHost
 import dev.welles.musicmanager.feature.player.PlayerSettingsStore
+import dev.welles.musicmanager.feature.player.PlayReporter
+import java.io.File
+import kotlinx.coroutines.flow.first
 import dev.welles.musicmanager.feature.update.Updater
 import coil3.ImageLoader
 import coil3.PlatformContext
@@ -40,6 +43,14 @@ class AppContainer(app: Application) : PlayerDependencies {
     override val api = MusicManagerApi(httpClient) { config.value }
 
     override val playerSettings = PlayerSettingsStore(app)
+
+    override val playReporter = PlayReporter(File(app.filesDir, "pending-plays.json"), api, scope)
+
+    override suspend fun awaitServer() {
+        // Nothing set up yet: nothing to wait for (the URLs then fail, as they must).
+        if (configStore.config.first() == null) return
+        config.first { it != null }
+    }
 
     /** The screens' connection to the playback service (connected while the app is visible). */
     val player = PlayerConnection(app, api)

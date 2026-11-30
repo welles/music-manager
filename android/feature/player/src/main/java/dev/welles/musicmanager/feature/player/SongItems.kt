@@ -2,6 +2,7 @@ package dev.welles.musicmanager.feature.player
 
 import android.net.Uri
 import android.os.Bundle
+import android.util.LruCache
 import androidx.core.net.toUri
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -45,9 +46,15 @@ object SongItems {
         return MediaItem.Builder().setMediaId(song.id).setUri(uri(song.id)).setMediaMetadata(metadata).build()
     }
 
+    /** Decoded songs by their JSON: the queue is read often (each change, each save) and can hold thousands. */
+    private val cache = LruCache<String, Song>(10_000)
+
     /** The song of an item made by [mediaItem]. */
-    fun song(item: MediaItem?): Song? =
-        item?.mediaMetadata?.extras?.getString(SONG)?.let { runCatching { json.decodeFromString<Song>(it) }.getOrNull() }
+    fun song(item: MediaItem?): Song? {
+        val text = item?.mediaMetadata?.extras?.getString(SONG) ?: return null
+        cache.get(text)?.let { return it }
+        return runCatching { json.decodeFromString<Song>(text) }.getOrNull()?.also { cache.put(text, it) }
+    }
 
     /** Items from a controller arrive without their URI (it is not sent over); the ID is enough to rebuild it. */
     fun withUri(item: MediaItem): MediaItem = item.buildUpon().setUri(uri(item.mediaId)).build()

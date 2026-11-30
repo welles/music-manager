@@ -29,6 +29,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.welles.musicmanager.core.api.Album
 import dev.welles.musicmanager.core.api.MusicManagerApi
 import dev.welles.musicmanager.core.api.Song
@@ -44,7 +45,7 @@ class LibraryContext(
     val openArtist: (String) -> Unit,
     val openPlaylist: (String) -> Unit,
 ) {
-    fun cover(coverId: String?, size: Int) = coverId?.let { api.coverUrl(it, size).toString() }
+    fun cover(coverId: String?, size: Int) = api.coverUrlOrNull(coverId, size)
 }
 
 /**
@@ -54,6 +55,7 @@ class LibraryContext(
 @Composable
 fun SongRow(song: Song, context: LibraryContext, onClick: () -> Unit, number: Int? = null, playing: Boolean = false) {
     var menu by remember { mutableStateOf(false) }
+    val favorites by context.player.favorites.collectAsStateWithLifecycle()
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 16.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically) {
         if (number != null) {
@@ -69,7 +71,7 @@ fun SongRow(song: Song, context: LibraryContext, onClick: () -> Unit, number: In
             Text("${song.artist} · ${formatDuration(song.duration.toLong())}", style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        if (context.player.isFavorite(song)) {
+        if (favorites[song.id] ?: song.starred) {
             Icon(Icons.Default.Favorite, "Favorit", Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
         }
         Box {
