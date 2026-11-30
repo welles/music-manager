@@ -51,4 +51,24 @@ public class LibraryTrashTests
         Assert.Equal([s.Id], result!.Moved);
         Assert.Null(await app.EntryAsync(s.RelativePath));
     }
+
+    [Fact]
+    public async Task KeepingADuplicateThatWasTrashedMovesNothing()
+    {
+        using var app = new SubsonicTestHost();
+        app.AddFile("A/One/A - S.m4a", new TagSet { Title = "S", Artist = "A", AlbumArtist = "A", Album = "One" });
+        app.AddFile("A/Two/A - S.m4a", new TagSet { Title = "S", Artist = "A", AlbumArtist = "A", Album = "Two" });
+        await app.ScanAsync();
+        var one = (await app.EntryAsync(Path.Combine("A", "One", "A - S.m4a")))!;
+        var two = (await app.EntryAsync(Path.Combine("A", "Two", "A - S.m4a")))!;
+        var group = new LibraryDuplicateGroup { Key = "k", Entries = [one, two], Reasons = [] };
+
+        // The song to keep went to the trash after the duplicate check: the other copy must stay.
+        await app.Get<LibraryTrashService>().MoveAsync([one.Id]);
+        var kept = await app.Get<LibraryDuplicateScanner>().KeepAsync(group, one.Id, CancellationToken.None);
+
+        Assert.False(kept);
+        Assert.True(File.Exists(Path.Combine(app.LibraryRoot, "A", "Two", "A - S.m4a")));
+        Assert.NotNull(await app.EntryAsync(two.RelativePath));
+    }
 }

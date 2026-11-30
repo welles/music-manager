@@ -45,8 +45,9 @@ public sealed class LibraryTrashService(
                 await MoveFileAsync(relativePath, TrashFolder, ct);
                 moved.Add(id);
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
+                // Reported per song, so the songs already moved are still reported (and hidden) as moved.
                 logger.LogWarning(ex, "Could not move {Path} to the trash", relativePath);
                 errors.Add($"{relativePath}: {ex.Message}");
             }
@@ -66,9 +67,17 @@ public sealed class LibraryTrashService(
         if (File.Exists(path))
         {
             storage.MoveToTrash(path, Path.Combine(folder, relativePath));
-            // A cover left alone would stay with the folder and go to the next album filed there.
-            albumCovers.TrashLeftovers(Path.GetDirectoryName(relativePath)!);
-            Storage.DeleteEmptyDirectories(Path.GetDirectoryName(path)!, storage.LibraryRoot);
+            try
+            {
+                // A cover left alone would stay with the folder and go to the next album filed there.
+                albumCovers.TrashLeftovers(Path.GetDirectoryName(relativePath)!);
+                Storage.DeleteEmptyDirectories(Path.GetDirectoryName(path)!, storage.LibraryRoot);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // The song is in the trash already; a leftover folder must not keep it in the index.
+                logger.LogWarning(ex, "Could not clean up the folder of {Path}", relativePath);
+            }
         }
 
         await libraryIndexer.RemoveAsync(relativePath, ct);
