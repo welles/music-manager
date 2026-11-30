@@ -109,6 +109,18 @@ class MusicManagerApi(private val client: OkHttpClient, private val config: () -
     suspend fun files(statuses: Set<String>, query: String?): FilesPage =
         get("files", "status" to statuses.takeIf { it.isNotEmpty() }?.joinToString(","), "q" to query?.takeIf { it.isNotBlank() })
 
+    /**
+     * The server's settings as one JSON object: the app changes the fields it knows and sends the whole object back,
+     * so fields of a newer server stay as they are.
+     */
+    suspend fun settings(): kotlinx.serialization.json.JsonObject = get("settings")
+
+    /** Saves the settings; the answer is what the server saved. Out-of-range values are refused with the reason. */
+    suspend fun saveSettings(settings: kotlinx.serialization.json.JsonObject): kotlinx.serialization.json.JsonObject =
+        decode(send(Request.Builder().url(url("settings")).put(json.encodeToString(settings).toRequestBody(jsonType)).build()))
+
+    suspend fun settingsKeys(): SettingsKeys = get("settings/keys")
+
     suspend fun rules(): Rules = get("rules")
 
     /** Saves a new ([ArtistRule.id] null) or changed rule; the answer has its ID. */

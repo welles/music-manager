@@ -63,6 +63,7 @@ import dev.welles.musicmanager.feature.admin.OverviewScreen
 import dev.welles.musicmanager.feature.admin.ReportsScreen
 import dev.welles.musicmanager.feature.admin.ReviewQueueScreen
 import dev.welles.musicmanager.feature.admin.RulesScreen
+import dev.welles.musicmanager.feature.admin.ServerSettingsScreen
 import dev.welles.musicmanager.feature.admin.StatisticsScreen
 import dev.welles.musicmanager.feature.admin.TrashScreen
 import dev.welles.musicmanager.feature.library.AlbumScreen
@@ -96,6 +97,7 @@ private object Routes {
     const val FILES = "admin/files?status={status}"
     const val TRASH = "admin/trash"
     const val RULES = "admin/rules"
+    const val SERVER_SETTINGS = "admin/settings"
     const val ALBUM = "album/{id}"
     const val ARTIST = "artist/{id}"
     const val PLAYLIST = "playlist/{id}"
@@ -196,9 +198,11 @@ private fun MainScreen(container: AppContainer, onOpenSetup: () -> Unit) {
                         onOpenDuplicates = { nav.navigate(Routes.DUPLICATES) },
                         onOpenTrash = { nav.navigate(Routes.TRASH) },
                         onOpenRules = { nav.navigate(Routes.RULES) },
+                        onOpenSettings = { nav.navigate(Routes.SERVER_SETTINGS) },
                         onOpenFiles = { statuses -> nav.navigate("admin/files" + statuses.takeIf { it.isNotEmpty() }?.let { "?status=${it.joinToString(",")}" }.orEmpty()) },
                     )
                 }
+                composable(Routes.SERVER_SETTINGS) { ServerSettingsScreen(container.api, snackbar, scope, onBack = { nav.popBackStack() }) }
                 composable(Routes.RULES) { RulesScreen(container.api, snackbar, scope, onBack = { nav.popBackStack() }) }
                 composable(Routes.TRASH) { TrashScreen(container.api, snackbar, scope, onBack = { nav.popBackStack() }) }
                 composable(

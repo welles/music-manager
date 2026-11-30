@@ -202,6 +202,7 @@ public static class AppApiEndpoints
         api.MapAppManualTagging();
         api.MapAppTrash();
         api.MapAppRules();
+        api.MapAppSettings();
 
         // The APK the app updates itself with.
         api.MapGet("/app/apk", (AppRelease release) => ApkResult(release));

@@ -50,6 +50,7 @@ import dev.welles.musicmanager.feature.library.rememberLoad
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Rule
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
@@ -86,6 +87,7 @@ fun OverviewScreen(
     onOpenFiles: (Set<String>) -> Unit,
     onOpenTrash: () -> Unit,
     onOpenRules: () -> Unit,
+    onOpenSettings: () -> Unit,
 ) {
     val model = rememberLoad("overview") { api.overview() }
     var scanning by remember { mutableStateOf(false) }
@@ -115,7 +117,7 @@ fun OverviewScreen(
             PullToRefreshBox(refreshing, onRefresh = model::refresh, modifier = Modifier.fillMaxSize()) {
                 OverviewContent(
                     overview, scanning, ::scan, onOpenStatistics, onOpenReports, onOpenReview, onOpenFile, onOpenDuplicates, onOpenFiles,
-                    onOpenTrash, onOpenRules,
+                    onOpenTrash, onOpenRules, onOpenSettings,
                 )
             }
         }
@@ -135,6 +137,7 @@ private fun OverviewContent(
     onOpenFiles: (Set<String>) -> Unit,
     onOpenTrash: () -> Unit,
     onOpenRules: () -> Unit,
+    onOpenSettings: () -> Unit,
 ) {
     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         items(overview.warnings) { warning ->
@@ -187,6 +190,9 @@ private fun OverviewContent(
         }
         item {
             NavCard("Regeln", "Künstler, Trennzeichen, Quellen", Icons.Default.Rule, onOpenRules)
+        }
+        item {
+            NavCard("Einstellungen", "Eingang, Erkennung, Metadaten, Genres, KI", Icons.Default.Tune, onOpenSettings)
         }
         item {
             NavCard("Statistik", "Wiedergaben, Übersprungenes, Hörzeit", Icons.Default.Insights, onOpenStatistics)

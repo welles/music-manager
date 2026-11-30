@@ -505,3 +505,7 @@ internal data class SplittersBody(val splitters: List<String>)
 
 @Serializable
 internal data class RuleTestBody(val artist: String, val title: String)
+
+/** Which outside services have their keys on the server; settings that need a missing one do nothing. */
+@Serializable
+data class SettingsKeys(val anthropic: Boolean = false, val lastFm: Boolean = false, val spotify: Boolean = false, val acoustId: Boolean = false)
