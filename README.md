@@ -66,7 +66,7 @@ docker compose up -d
 |----------|------------------------------------------------------------|
 | `/inbox` | New files                                                  |
 | `/music` | Music library                                              |
-| `/trash` | Replaced/discarded files, deleted after the retention time; the **Papierkorb** page lists them by day with their sizes and empties the trash or single days |
+| `/trash` | Replaced/discarded files and songs taken out of the library (button „Papierkorb“ wherever songs can be edited: track list, Meldungen, Tags bearbeiten; folder `bibliothek-geloescht`), deleted after the retention time; the **Papierkorb** page lists them by day with their sizes and empties the trash or single days |
 | `/data`  | SQLite database, work files, Data Protection keys, cover and transcode cache |
 
 | Environment variable              | Purpose                                                   |

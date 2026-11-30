@@ -57,6 +57,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<DatabaseInitializer>();
         services.AddSingleton<Storage>();
         services.AddSingleton<TrashService>();
+        services.AddSingleton<LibraryTrashService>();
         services.AddSingleton<WorkQueue>();
         services.AddSingleton<PipelineNotifier>();
         services.AddSingleton<DuplicateDetector>();
