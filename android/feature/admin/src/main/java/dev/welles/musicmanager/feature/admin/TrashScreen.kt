@@ -41,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.welles.musicmanager.core.api.ApiException
 import dev.welles.musicmanager.core.api.MusicManagerApi
@@ -75,7 +76,14 @@ fun TrashScreen(
     val trash = (state as? Load.Done)?.value
     var expanded by rememberSaveable { mutableStateOf(emptyList<String>()) }
     var busy by remember { mutableStateOf(false) }
-    var confirm by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
+    /** Title, text and action of the open confirmation. */
+    var confirm by remember { mutableStateOf<Triple<String, String, () -> Unit>?>(null) }
+    // Back on the page after a while: the trash may have filled meanwhile, and a confirmation names its counts.
+    LifecycleResumeEffect(model) {
+        model.refresh()
+        onPauseOrDispose {}
+    }
+    val idle = !busy && !refreshing
 
     fun delete(action: suspend () -> TrashDeleted) {
         if (busy) return
@@ -85,12 +93,14 @@ fun TrashScreen(
                 val r = action()
                 scope.launch {
                     snackbar.showSnackbar(
-                        "${r.files} Dateien gelöscht, ${formatSize(r.size)} frei." +
+                        "${count(r.files)} Dateien gelöscht, ${formatSize(r.size)} frei." +
                             if (r.errors.isEmpty()) "" else " ${r.errors.size} Einträge nicht gelöscht: ${r.errors.take(3).joinToString("; ")}",
                     )
                 }
             } catch (e: ApiException) {
-                scope.launch { snackbar.showSnackbar("Löschen fehlgeschlagen: ${e.message}") }
+                // Cloudflare gives up after 100 s; the server deletes on regardless.
+                val message = if (e.status == GATEWAY_TIMEOUT) "Dauert länger – der Server löscht weiter" else "Löschen fehlgeschlagen: ${e.message}"
+                scope.launch { snackbar.showSnackbar(message) }
             } finally {
                 busy = false
                 model.refresh()
@@ -106,14 +116,17 @@ fun TrashScreen(
                     navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Zurück") } },
                     actions = {
                         IconButton(
-                            enabled = !busy && (trash?.files ?: 0) > 0,
+                            enabled = idle && (trash?.files ?: 0) > 0,
                             onClick = {
                                 val t = trash ?: return@IconButton
-                                confirm = "Alle ${t.files} Dateien (${formatSize(t.size)}) im Papierkorb endgültig löschen? " +
-                                    "Das lässt sich nicht rückgängig machen." to {
-                                        expanded = emptyList()
-                                        delete { api.emptyTrash() }
-                                    }
+                                confirm = Triple(
+                                    "Papierkorb leeren",
+                                    "Alle ${count(t.files)} Dateien (${formatSize(t.size)}) im Papierkorb endgültig löschen? " +
+                                        "Das lässt sich nicht rückgängig machen.",
+                                ) {
+                                    expanded = emptyList()
+                                    delete { api.emptyTrash() }
+                                }
                             },
                         ) { Icon(Icons.Default.DeleteForever, "Papierkorb leeren", tint = MaterialTheme.colorScheme.error) }
                     },
@@ -133,15 +146,18 @@ fun TrashScreen(
                     items(t.folders, key = { it.name ?: "" }) { folder ->
                         val key = folder.name ?: ""
                         FolderCard(
-                            folder, open = key in expanded, busy = busy,
+                            folder, open = key in expanded, enabled = idle,
                             onToggle = { expanded = if (key in expanded) expanded - key else expanded + key },
                             onDelete = folder.name?.let { name ->
                                 {
-                                    confirm = "„${title(folder)}“ mit ${folder.files} Dateien (${formatSize(folder.size)}) endgültig löschen? " +
-                                        "Das lässt sich nicht rückgängig machen." to {
-                                            expanded = expanded - name
-                                            delete { api.deleteTrashFolder(name) }
-                                        }
+                                    confirm = Triple(
+                                        "Ordner löschen",
+                                        "„${title(folder)}“ mit ${count(folder.files)} Dateien (${formatSize(folder.size)}) endgültig löschen? " +
+                                            "Das lässt sich nicht rückgängig machen.",
+                                    ) {
+                                        expanded = expanded - name
+                                        delete { api.deleteTrashFolder(name) }
+                                    }
                                 }
                             },
                         )
@@ -151,7 +167,7 @@ fun TrashScreen(
         }
     }
 
-    confirm?.let { (text, action) -> Confirm("Endgültig löschen", text, "Endgültig löschen", { confirm = null }) { confirm = null; action() } }
+    confirm?.let { (title, text, action) -> Confirm(title, text, "Endgültig löschen", { confirm = null }) { confirm = null; action() } }
 }
 
 @Composable
@@ -165,8 +181,8 @@ private fun Summary(t: Trash) {
         )
         Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
             Figure("Gesamt", formatSize(t.size))
-            Figure("Dateien", "%,d".format(Locale.GERMANY, t.files))
-            Figure("Ordner", t.folders.size.toString())
+            Figure("Dateien", count(t.files))
+            Figure("Ordner", count(t.folders.size))
         }
     }
 }
@@ -181,19 +197,19 @@ private fun Figure(label: String, value: String) {
 
 /** A day of the trash; open, its files and folders. [onDelete] is null for the files directly in the trash. */
 @Composable
-private fun FolderCard(folder: TrashFolder, open: Boolean, busy: Boolean, onToggle: () -> Unit, onDelete: (() -> Unit)?) {
+private fun FolderCard(folder: TrashFolder, open: Boolean, enabled: Boolean, onToggle: () -> Unit, onDelete: (() -> Unit)?) {
     OutlinedCard(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
         Row(Modifier.clickable(onClick = onToggle).padding(start = 12.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(if (open) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null)
             Column(Modifier.weight(1f).padding(horizontal = 8.dp, vertical = 8.dp)) {
                 Text(title(folder), style = MaterialTheme.typography.titleSmall)
                 Text(
-                    "${folder.entries.size} Einträge · ${folder.files} Dateien · ${formatSize(folder.size)}",
+                    "${count(folder.entries.size)} Einträge · ${count(folder.files)} Dateien · ${formatSize(folder.size)}",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             if (onDelete != null) {
-                IconButton(onClick = onDelete, enabled = !busy) { Icon(Icons.Default.Delete, "${title(folder)} löschen") }
+                IconButton(onClick = onDelete, enabled = enabled) { Icon(Icons.Default.Delete, "${title(folder)} löschen") }
             }
         }
         if (open) {
@@ -206,7 +222,7 @@ private fun FolderCard(folder: TrashFolder, open: Boolean, busy: Boolean, onTogg
                         )
                         Text(e.name, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text(
-                            (if (e.isDirectory) "${e.files} · " else "") + formatSize(e.size),
+                            (if (e.isDirectory) "${count(e.files)} · " else "") + formatSize(e.size),
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -215,6 +231,12 @@ private fun FolderCard(folder: TrashFolder, open: Boolean, busy: Boolean, onTogg
         }
     }
 }
+
+/** A count with German grouping ("12.345"), as on the web page. */
+private fun count(n: Int): String = "%,d".format(Locale.GERMANY, n)
+
+/** Cloudflare's answer when the server takes longer than 100 s. */
+private const val GATEWAY_TIMEOUT = 524
 
 private val dayFormat = DateTimeFormatter.ofPattern("EEEE, d. MMMM yyyy", Locale.GERMAN)
 
