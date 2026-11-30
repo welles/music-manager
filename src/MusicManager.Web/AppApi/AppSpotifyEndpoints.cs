@@ -75,7 +75,8 @@ public static class AppSpotifyEndpoints
                 if (account.CanReadLikedSongs) lists.Insert(0, await spotify.LikedSongsAsync(ct));
                 await using var db = await dbFactory.CreateDbContextAsync(ct);
                 var added = (await db.SpotifyPlaylists.Select(p => p.SpotifyId).ToListAsync(ct)).ToHashSet();
-                return AppApiEndpoints.Json(lists.Select(l => new SpotifyAvailableDto(l.Id, l.Name, l.OwnerName, l.TrackCount,
+                // Not the playlist of missing tracks the Music Manager keeps itself (as on the web page).
+                return AppApiEndpoints.Json(lists.Where(l => l.Id != account.MissingPlaylistId).Select(l => new SpotifyAvailableDto(l.Id, l.Name, l.OwnerName, l.TrackCount,
                     l.Id == SpotifyUserClient.LikedSongsId || SpotifyPlaylistSync.Readable(l, account.UserId), added.Contains(l.Id))).ToList());
             }
             catch (Exception e) when (e is SpotifyException or HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
@@ -145,9 +146,9 @@ public static class AppSpotifyEndpoints
 
         api.MapPut("/spotify/missing", async (SpotifyMissingRequest body, SpotifyUserClient spotify, SpotifyPlaylistSync sync, CancellationToken ct) =>
         {
-            if (await spotify.AccountAsync(ct) == null) return AppApiEndpoints.Error(StatusCodes.Status409Conflict, "Nicht mit Spotify verbunden");
+            if (await spotify.AccountAsync(ct) is not { } account) return AppApiEndpoints.Error(StatusCodes.Status409Conflict, "Nicht mit Spotify verbunden");
             await spotify.SetMissingPlaylistAsync(body.Enabled, ct);
-            if (body.Enabled && (await spotify.AccountAsync(ct))!.CanWritePlaylists) sync.Request();
+            if (body.Enabled && account.CanWritePlaylists) sync.Request();
             return Results.NoContent();
         });
 

@@ -133,8 +133,9 @@ class MusicManagerApi(private val client: OkHttpClient, private val config: () -
 
     suspend fun spotifyPlaylist(id: Int): SpotifyPlaylistDetail = get("spotify/playlists/$id")
 
+    /** Removes a playlist; a sync that runs is waited for first. */
     suspend fun removeSpotifyPlaylist(id: Int) {
-        send(Request.Builder().url(url("spotify/playlists/$id")).delete().build())
+        send(Request.Builder().url(url("spotify/playlists/$id")).delete().build(), longReadMs = LONG_MS)
     }
 
     suspend fun syncSpotify() {
