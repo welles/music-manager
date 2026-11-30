@@ -110,7 +110,8 @@ class MusicManagerApi(private val client: OkHttpClient, private val config: () -
 
     /** "Eingang scannen", or with [now] "Sofort verarbeiten" (all waiting groups without their quiet period). */
     suspend fun scanInbox(now: Boolean): ScanResult =
-        decode(send(Request.Builder().url(url("inbox/scan", "now" to now)).post(EMPTY).build()))
+        // The server answers when the scan is done, which can wait for a scan already running.
+        decode(send(Request.Builder().url(url("inbox/scan", "now" to now)).post(EMPTY).build(), longReadMs = LONG_MS))
 
     /** The open reports and the last done ones. */
     suspend fun reports(): List<ReportItem> = get("reports")

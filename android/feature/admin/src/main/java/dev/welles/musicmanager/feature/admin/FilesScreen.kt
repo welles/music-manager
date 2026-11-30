@@ -30,13 +30,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.welles.musicmanager.core.api.FileStatusCount
 import dev.welles.musicmanager.core.api.MusicManagerApi
+import dev.welles.musicmanager.feature.library.Load
 import dev.welles.musicmanager.feature.library.LoadContent
 import dev.welles.musicmanager.feature.library.rememberLoad
 import kotlinx.coroutines.delay
@@ -65,6 +68,10 @@ fun FilesScreen(
     val selected = statuses.toSet()
     val model = rememberLoad("files-${statuses.sorted()}-$query") { api.files(selected, query) }
     val refreshing by model.refreshing.collectAsStateWithLifecycle()
+    val state by model.state.collectAsStateWithLifecycle()
+    // The chips stay while another filter loads (and after an error): the last counts the server sent.
+    var counts by remember { mutableStateOf(emptyList<FileStatusCount>()) }
+    LaunchedEffect(state) { (state as? Load.Done)?.value?.let { counts = it.statuses } }
     LifecycleResumeEffect(model) {
         model.refresh()
         onPauseOrDispose {}
@@ -86,24 +93,22 @@ fun FilesScreen(
                 leadingIcon = { Icon(Icons.Default.Search, null) },
                 trailingIcon = { if (typed.isNotEmpty()) IconButton(onClick = { typed = "" }) { Icon(Icons.Default.Clear, "Leeren") } },
             )
+            // Only statuses that occur (or are chosen): the pipeline has many that are mostly empty.
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                counts.filter { it.count > 0 || it.status in selected }.forEach { s ->
+                    FilterChip(
+                        s.status in selected,
+                        { statuses = if (s.status in selected) statuses - s.status else statuses + s.status },
+                        label = { Text("${s.label} (${s.count})") },
+                    )
+                }
+            }
             LoadContent(model, Modifier.fillMaxSize()) { page ->
                 PullToRefreshBox(refreshing, onRefresh = model::refresh, modifier = Modifier.fillMaxSize()) {
                     LazyColumn(Modifier.fillMaxSize()) {
-                        item {
-                            // Only statuses that occur (or are chosen): the pipeline has many that are mostly empty.
-                            Row(
-                                Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                page.statuses.filter { it.count > 0 || it.status in selected }.forEach { s ->
-                                    FilterChip(
-                                        s.status in selected,
-                                        { statuses = if (s.status in selected) statuses - s.status else statuses + s.status },
-                                        label = { Text("${s.label} (${s.count})") },
-                                    )
-                                }
-                            }
-                        }
                         if (page.files.isEmpty()) {
                             item { Text("Keine Dateien.", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
                         }

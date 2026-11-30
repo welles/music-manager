@@ -26,8 +26,8 @@ public static class AppAdminEndpoints
 
     private const int RecentFiles = 20;
 
-    /// <summary>Files in the list, newest first, as on the web page.</summary>
-    public const int MaxFiles = 5000;
+    /// <summary>Files in the app's list, newest first (the web page shows 5000; a phone on mobile data needs fewer).</summary>
+    public const int MaxFiles = 1000;
 
     /// <summary>The overview's tiles, in the web app's order: label, statuses, tone.</summary>
     private static readonly (string Key, string Label, FileStatus[] Statuses, string Tone)[] Tiles =
@@ -70,7 +70,7 @@ public static class AppAdminEndpoints
             var statuses = new List<FileStatus>();
             foreach (var part in (status ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             {
-                if (!Enum.TryParse<FileStatus>(part, ignoreCase: true, out var parsed) || !Enum.IsDefined(parsed))
+                if (part.Any(char.IsDigit) || !Enum.TryParse<FileStatus>(part, ignoreCase: true, out var parsed) || !Enum.IsDefined(parsed))
                     return Results.Json(new ErrorDto($"Unknown status: {part}"), statusCode: StatusCodes.Status400BadRequest);
                 statuses.Add(parsed);
             }
@@ -82,8 +82,13 @@ public static class AppAdminEndpoints
             if (statuses.Count > 0) query = query.Where(f => statuses.Contains(f.Status));
             if (!string.IsNullOrWhiteSpace(q))
             {
-                var term = q.Trim().ToLower();
-                query = query.Where(f => f.RelativePath.ToLower().Contains(term) || (f.TargetPath != null && f.TargetPath.ToLower().Contains(term)));
+                // Compared here, not in SQLite: its lower() only knows ASCII, so "Ärzte" would not find "ärzte".
+                var term = q.Trim();
+                var paths = await query.OrderByDescending(f => f.UpdatedAt).Select(f => new { f.Id, f.RelativePath, f.TargetPath }).ToListAsync(ct);
+                var ids = paths.Where(f => f.RelativePath.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                                           (f.TargetPath?.Contains(term, StringComparison.OrdinalIgnoreCase) ?? false))
+                    .Take(MaxFiles + 1).Select(f => f.Id).ToList();
+                query = query.Where(f => ids.Contains(f.Id));
             }
 
             var rows = await query.OrderByDescending(f => f.UpdatedAt).Take(MaxFiles + 1)
