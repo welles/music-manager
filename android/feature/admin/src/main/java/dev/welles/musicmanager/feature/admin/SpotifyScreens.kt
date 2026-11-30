@@ -312,7 +312,8 @@ fun SpotifyPlaylistScreen(
     }
     var show by rememberSaveable { mutableStateOf(0) }
     var requested by rememberSaveable { mutableStateOf(emptyList<String>()) }
-    var confirm by remember { mutableStateOf(false) }
+    /** The name of the playlist to remove, taken when the question opens (a reload must not empty it). */
+    var confirm by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
 
     /** The player's playlist holds the found tracks in order (twice if found twice): this one is the [nth] of them. */
@@ -347,7 +348,7 @@ fun SpotifyPlaylistScreen(
                                 }
                             }
                         }) { Icon(Icons.Default.Sync, "Jetzt abgleichen") }
-                        IconButton(onClick = { confirm = true }, enabled = !busy && loaded != null) { Icon(Icons.Default.Delete, "Entfernen") }
+                        IconButton(onClick = { confirm = loaded?.playlist?.name }, enabled = !busy && loaded != null) { Icon(Icons.Default.Delete, "Entfernen") }
                     },
                 )
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -433,10 +434,9 @@ fun SpotifyPlaylistScreen(
         }
     }
 
-    if (confirm) {
-        val name = loaded?.playlist?.name.orEmpty()
-        Confirm("Playlist entfernen", "„$name“ wird aus dem Music Manager entfernt. Auf Spotify bleibt sie, wie sie ist.", "Entfernen", { confirm = false }) {
-            confirm = false
+    confirm?.let { name ->
+        Confirm("Playlist entfernen", "„$name“ wird aus dem Music Manager entfernt. Auf Spotify bleibt sie, wie sie ist.", "Entfernen", { confirm = null }) {
+            confirm = null
             busy = true
             scope.launch {
                 try {
