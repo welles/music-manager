@@ -1,6 +1,9 @@
 @using System.Globalization
 @inject PlayerService Player
 @inject NavigationManager Nav
+@inject LibraryTrashService LibraryTrash
+@inject IDialogService Dialogs
+@inject ISnackbar Snackbar
 @* Track table of the library: search, problem filters, multi-selection, playback. *@
 
 <ListLayout>
@@ -89,6 +92,9 @@
 
     [Parameter] public string? InitialSearch { get; set; }
 
+    /// <summary>Called with the entry IDs after songs were moved to the trash here, so the page can load the library again.</summary>
+    [Parameter] public EventCallback<IReadOnlyList<int>> OnTrashed { get; set; }
+
     private HashSet<LibraryTrack> _selected = [];
 
     /// <summary>Search, sort, actions and problem filters; in the table toolbar or above the cards.</summary>
@@ -108,6 +114,7 @@
                 <MudButtonGroup Variant="Variant.Outlined" Size="Size.Small">
                     <MudButton StartIcon="@Icons.Material.Filled.AutoFixHigh" Disabled="_selected.Count == 0" OnClick="Retag">Neu taggen</MudButton>
                     <MudButton StartIcon="@Icons.Material.Filled.Edit" Disabled="_selected.Count == 0" OnClick="Edit">Bearbeiten</MudButton>
+                    <ActionButton StartIcon="@Icons.Material.Filled.Delete" Disabled="_selected.Count == 0" OnClick="MoveToTrash">Papierkorb</ActionButton>
                 </MudButtonGroup>
             </MudStack>
             <MudChipSet T="LibraryProblem" @bind-SelectedValues="_problemFilter" SelectionMode="SelectionMode.MultiSelection" CheckMark="true" Size="Size.Small">
@@ -163,7 +170,10 @@
         _ => Matching,
     };
 
-    private IEnumerable<LibraryTrack> Matching => Tracks.Where(t =>
+    /// <summary>The parent's track list, without the songs moved to the trash here.</summary>
+    private IEnumerable<LibraryTrack> Present => Tracks.Where(t => !_trashed.Contains(t.Id));
+
+    private IEnumerable<LibraryTrack> Matching => Present.Where(t =>
         (string.IsNullOrWhiteSpace(_search)
          || (t.Title?.Contains(_search, StringComparison.OrdinalIgnoreCase) ?? false)
          || (t.Album?.Contains(_search, StringComparison.OrdinalIgnoreCase) ?? false)
@@ -171,7 +181,7 @@
          || t.Genres.Any(g => g.Equals(_search, StringComparison.OrdinalIgnoreCase)))
         && _problemFilter.All(p => t.Problems(RulesVersion).Contains(p)));
 
-    private int Count(LibraryProblem p) => Tracks.Count(t => t.Problems(RulesVersion).Contains(p));
+    private int Count(LibraryProblem p) => Present.Count(t => t.Problems(RulesVersion).Contains(p));
 
     public static string ProblemLabel(LibraryProblem p) => p switch
     {
@@ -196,4 +206,16 @@
     private void Retag() => Nav.NavigateTo($"bibliothek/neu-taggen?ids={Ids}");
 
     private void Edit() => Nav.NavigateTo($"bibliothek/bearbeiten?ids={Ids}");
+
+    /// <summary>Songs moved to the trash from this grid; hidden until the page loads the library again.</summary>
+    private readonly HashSet<int> _trashed = [];
+
+    private async Task MoveToTrash()
+    {
+        var what = _selected.Count == 1 ? SongTrash.Name(_selected.First().Title, _selected.First().RelativePath) : $"{_selected.Count} Titel";
+        var moved = await SongTrash.ConfirmAndMoveAsync(Dialogs, Snackbar, LibraryTrash, _selected.Select(t => t.Id).ToList(), what);
+        _trashed.UnionWith(moved);
+        _selected.RemoveWhere(t => _trashed.Contains(t.Id));
+        if (moved.Count > 0) await OnTrashed.InvokeAsync(moved);
+    }
 }

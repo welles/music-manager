@@ -22,9 +22,7 @@ public sealed record LibraryDuplicateScanState(bool Running, int Progress, int T
 public sealed class LibraryDuplicateScanner(
     IDbContextFactory<AppDbContext> dbFactory,
     SettingsService settingsService,
-    Storage storage,
-    LibraryIndexer libraryIndexer,
-    AlbumCoverService albumCovers,
+    LibraryTrashService libraryTrash,
     PipelineNotifier notifier,
     ILogger<LibraryDuplicateScanner> logger)
 {
@@ -148,17 +146,7 @@ public sealed class LibraryDuplicateScanner(
     public async Task KeepAsync(LibraryDuplicateGroup group, int keepEntryId, CancellationToken ct)
     {
         foreach (var e in group.Entries.Where(e => e.Id != keepEntryId))
-        {
-            var path = storage.LibraryPath(e.RelativePath);
-            if (File.Exists(path))
-            {
-                storage.MoveToTrash(path, Path.Combine("bibliothek-duplikate", e.RelativePath));
-                // A cover left alone would stay with the folder and go to the next album filed there.
-                albumCovers.TrashLeftovers(Path.GetDirectoryName(e.RelativePath)!);
-                Storage.DeleteEmptyDirectories(Path.GetDirectoryName(path)!, storage.LibraryRoot);
-            }
-            await libraryIndexer.RemoveAsync(e.RelativePath, ct);
-        }
+            await libraryTrash.MoveFileAsync(e.RelativePath, "bibliothek-duplikate", ct);
 
         Groups = Groups.Where(g => g.Key != group.Key).ToList();
         notifier.Notify();

@@ -5,6 +5,8 @@
 @inject RetagService Retag
 @inject ISnackbar Snackbar
 @inject NavigationManager Nav
+@inject LibraryTrashService LibraryTrash
+@inject IDialogService Dialogs
 
 <PageTitle>Tags bearbeiten – Music Manager</PageTitle>
 
@@ -67,6 +69,8 @@
 
 <MudStack Row="true" Class="mt-4">
     <ActionButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Preview" OnClick="Preview">Vorschau</ActionButton>
+    <MudSpacer />
+    <ActionButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.Delete" OnClick="MoveToTrash">In den Papierkorb</ActionButton>
 </MudStack>
 
 @code {
@@ -124,6 +128,13 @@
 
     private static List<string> Split(string? value) =>
         (value ?? "").Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).ToList();
+
+    private async Task MoveToTrash()
+    {
+        var what = _rows.Count == 1 ? SongTrash.Name(_rows[0].Original.Title, _rows[0].RelativePath) : $"Alle {_rows.Count} Titel";
+        var moved = await SongTrash.ConfirmAndMoveAsync(Dialogs, Snackbar, LibraryTrash, _rows.Select(r => r.EntryId).ToList(), what);
+        _rows.RemoveAll(r => moved.Contains(r.EntryId));
+    }
 
     private async Task Preview()
     {

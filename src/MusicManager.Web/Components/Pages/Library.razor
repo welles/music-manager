@@ -73,7 +73,7 @@
                 Extern geänderte prüfen
             </MudButton>
         </MudStack>
-        <TrackGrid @key="_gridKey" Tracks="_tracks" RulesVersion="@_rulesVersion" InitialSearch="@_genreFilter" InitialProblem="@InitialProblem" />
+        <TrackGrid @key="_gridKey" Tracks="_tracks" RulesVersion="@_rulesVersion" InitialSearch="@_genreFilter" InitialProblem="@InitialProblem" OnTrashed="_ => LoadAsync()" />
     </MudTabPanel>
 </MudTabs>
 
@@ -92,12 +92,17 @@
 
     protected override async Task OnInitializedAsync()
     {
+        await LoadAsync();
+        if (InitialProblem != null) _tab = 3;
+    }
+
+    private async Task LoadAsync()
+    {
         _tracks = await Catalog.GetTracksAsync();
         _artists = LibraryCatalog.Artists(_tracks);
         _albums = LibraryCatalog.Albums(_tracks);
         _genres = LibraryCatalog.Genres(_tracks);
         _rulesVersion = await SettingsService.GetRulesVersionAsync();
-        if (InitialProblem != null) _tab = 3;
     }
 
     private static string ArtistImage(ArtistSummary a) => $"api/artists/image?name={Uri.EscapeDataString(a.Name)}&mbid={a.MbArtistId}";

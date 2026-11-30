@@ -7,6 +7,8 @@
 @inject PlayerService Player
 @inject NavigationManager Nav
 @inject IDialogService Dialogs
+@inject ISnackbar Snackbar
+@inject LibraryTrashService LibraryTrash
 
 <PageTitle>Meldungen – Music Manager</PageTitle>
 
@@ -108,6 +110,8 @@
                                Href="@($"bibliothek/bearbeiten?ids={track.Id}")">Bearbeiten</MudButton>
                     <MudButton Variant="Variant.Outlined" Size="Size.Small" StartIcon="@Icons.Material.Filled.AutoFixHigh"
                                Href="@($"bibliothek/neu-taggen?ids={track.Id}")">Neu taggen</MudButton>
+                    <ActionButton Variant="Variant.Outlined" Size="Size.Small" StartIcon="@Icons.Material.Filled.Delete"
+                                  OnClick="() => MoveToTrash(r, track)">Papierkorb</ActionButton>
                 }
                 <MudSpacer />
                 @if (r.ResolvedAt == null)
@@ -138,6 +142,15 @@
     {
         r.Note = note;
         await Reports.SetNoteAsync(r.Id, note);
+    }
+
+    /// <summary>Moves the reported song to the trash; that settles the report, so it is marked as done.</summary>
+    private async Task MoveToTrash(SongReport r, LibraryTrack track)
+    {
+        var moved = await SongTrash.ConfirmAndMoveAsync(Dialogs, Snackbar, LibraryTrash, [track.Id], SongTrash.Name(track.Title, track.RelativePath));
+        if (moved.Count == 0) return;
+        if (r.ResolvedAt == null) await Reports.SetResolvedAsync(r.Id, true);
+        await ReloadAsync();
     }
 
     private async Task Delete(SongReport r)
