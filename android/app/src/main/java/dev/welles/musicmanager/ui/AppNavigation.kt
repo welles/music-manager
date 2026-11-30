@@ -184,10 +184,15 @@ private fun BottomBar(nav: NavHostController) {
             NavigationBarItem(
                 selected = selected,
                 onClick = {
-                    nav.navigate(tab.route) {
-                        popUpTo(nav.graph.findStartDestination().id) { saveState = true }
-                        launchSingleTop = true
-                        restoreState = true
+                    if (selected) {
+                        // The tab that is open: back to its start page (a double tap does this from any tab).
+                        nav.popBackStack(tab.route, inclusive = false)
+                    } else {
+                        nav.navigate(tab.route) {
+                            popUpTo(nav.graph.findStartDestination().id) { saveState = true }
+                            launchSingleTop = true
+                            restoreState = true
+                        }
                     }
                 },
                 icon = { Icon(tab.icon, null) },

@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -33,6 +34,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.welles.musicmanager.core.api.Report
 import dev.welles.musicmanager.core.api.Song
 import dev.welles.musicmanager.feature.player.SongActions
@@ -84,6 +86,8 @@ suspend fun reportWithUndo(actions: SongActions, song: Song, note: String?, snac
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ReportButton(song: Song, actions: SongActions, snackbar: SnackbarHostState, scope: CoroutineScope) {
+    val reportedSongs by actions.reported.collectAsStateWithLifecycle()
+    val reported = reportedSongs[song.id] ?: song.reported
     // The song the dialog was opened for: the player may go on to the next one while the note is typed.
     var noteFor by remember { mutableStateOf<Song?>(null) }
     Box(
@@ -97,7 +101,12 @@ fun ReportButton(song: Song, actions: SongActions, snackbar: SnackbarHostState, 
             ),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(Icons.Outlined.Flag, "Melden", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        // Filled while the song has an open report, like the heart of a favorite.
+        Icon(
+            if (reported) Icons.Filled.Flag else Icons.Outlined.Flag,
+            if (reported) "Gemeldet – erneut melden" else "Melden",
+            tint = if (reported) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
     noteFor?.let { target ->
         ReportDialog(target, onDismiss = { noteFor = null }) { note ->

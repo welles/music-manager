@@ -141,6 +141,9 @@ public class AppApiTests
             .Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal(1, first.GetProperty("count").GetInt32());
         Assert.Equal("Knackser bei 1:20", first.GetProperty("note").GetString());
+        // The song now shows its open report (the app's filled flag); others do not.
+        Assert.True((await GetAsync(client, "/api/v1/songs/tr-1")).GetProperty("reported").GetBoolean());
+        Assert.False((await GetAsync(client, "/api/v1/songs/tr-2")).GetProperty("reported").GetBoolean());
         // Reported again (from the car, without a note): the same report counts up.
         var second = await (await client.PostAsync("/api/v1/songs/tr-1/report", null)).Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal(first.GetProperty("id").GetInt32(), second.GetProperty("id").GetInt32());
@@ -157,6 +160,7 @@ public class AppApiTests
         Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync($"/api/v1/reports/{id}")).StatusCode);
         Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync($"/api/v1/reports/{id}")).StatusCode);
         Assert.Empty(await app.Get<SongReportService>().GetAsync());
+        Assert.False((await GetAsync(client, "/api/v1/songs/tr-1")).GetProperty("reported").GetBoolean());
         Assert.Equal(HttpStatusCode.NotFound, (await client.DeleteAsync($"/api/v1/reports/{id}")).StatusCode);
         Assert.DoesNotContain(await EventsAsync(app), e => e.Kind == PlayEventKind.Reported);
     }

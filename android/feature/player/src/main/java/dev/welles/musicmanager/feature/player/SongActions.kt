@@ -33,6 +33,12 @@ class SongActions(private val api: MusicManagerApi) {
         }
     }
 
+    /** Reports made or taken back in this run of the app, over what the songs said when they were loaded. */
+    private val _reported = MutableStateFlow<Map<String, Boolean>>(emptyMap())
+    val reported: StateFlow<Map<String, Boolean>> = _reported.asStateFlow()
+
+    fun isReported(song: Song): Boolean = _reported.value[song.id] ?: song.reported
+
     /** Songs whose report is on its way: a second tap meanwhile must not report them twice. */
     private val reporting = mutableSetOf<String>()
 
@@ -43,7 +49,7 @@ class SongActions(private val api: MusicManagerApi) {
     suspend fun report(song: Song, note: String? = null): Result<Report>? {
         synchronized(reporting) { if (!reporting.add(song.id)) return null }
         return try {
-            Result.success(api.report(song.id, note))
+            Result.success(api.report(song.id, note).also { _reported.update { it + (song.id to true) } })
         } catch (e: ApiException) {
             Result.failure(e)
         } finally {
@@ -52,7 +58,15 @@ class SongActions(private val api: MusicManagerApi) {
     }
 
     /** Takes back several reports (one snackbar's); tries every one and returns the first error, null when all went well. */
-    suspend fun withdrawAll(reports: List<Report>): String? = reports.map { withdraw(it) }.firstOrNull { it != null }
+    suspend fun withdrawAll(reports: List<Report>): String? {
+        val errors = reports.map { withdraw(it) }
+        val last = reports.maxByOrNull { it.count }
+        if (last != null && errors.all { it == null }) {
+            // The report counted up with each of them: what is left after taking them back.
+            _reported.update { it + (last.songId to (last.count - reports.size > 0)) }
+        }
+        return errors.firstOrNull { it != null }
+    }
 
     /** Takes a report back right after it was made ("Rückgängig"). */
     suspend fun withdraw(report: Report): String? =
