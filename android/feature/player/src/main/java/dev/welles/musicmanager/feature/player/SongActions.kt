@@ -62,7 +62,12 @@ class SongActions(private val api: MusicManagerApi) {
         val errors = reports.map { withdraw(it) }
         // What is left (it may have been reported elsewhere meanwhile) only the server knows.
         reports.firstOrNull()?.songId?.let { id ->
-            runCatching { api.song(id) }.getOrNull()?.let { song -> _reported.update { it + (id to song.reported) } }
+            try {
+                val song = api.song(id)
+                _reported.update { it + (id to song.reported) }
+            } catch (_: ApiException) {
+                // Not known now: the flag stays as it is.
+            }
         }
         return errors.firstOrNull { it != null }
     }
