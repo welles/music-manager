@@ -49,6 +49,7 @@ import androidx.navigation.compose.rememberNavController
 import dev.welles.musicmanager.AppContainer
 import dev.welles.musicmanager.core.api.ApiException
 import dev.welles.musicmanager.feature.admin.OverviewScreen
+import dev.welles.musicmanager.feature.admin.ReportsScreen
 import dev.welles.musicmanager.feature.admin.StatisticsScreen
 import kotlinx.coroutines.launch
 import dev.welles.musicmanager.feature.library.AlbumScreen
@@ -72,6 +73,7 @@ private object Routes {
     const val SETTINGS = "settings"
     const val ADMIN = "admin"
     const val STATISTICS = "admin/statistics"
+    const val REPORTS = "admin/reports"
     const val ALBUM = "album/{id}"
     const val ARTIST = "artist/{id}"
     const val PLAYLIST = "playlist/{id}"
@@ -155,7 +157,19 @@ private fun MainScreen(container: AppContainer, onOpenSetup: () -> Unit) {
                 composable(Routes.PLAYLISTS) { PlaylistsScreen(context, settingsAction) }
                 composable(Routes.SEARCH) { SearchScreen(context) }
                 composable(Routes.ADMIN) {
-                    OverviewScreen(container.api, settingsAction, onOpenStatistics = { nav.navigate(Routes.STATISTICS) })
+                    OverviewScreen(
+                        container.api, settingsAction,
+                        onOpenStatistics = { nav.navigate(Routes.STATISTICS) },
+                        onOpenReports = { nav.navigate(Routes.REPORTS) },
+                    )
+                }
+                composable(Routes.REPORTS) {
+                    ReportsScreen(
+                        container.api, snackbar,
+                        onPlay = { container.player.play(listOf(it)) },
+                        onReportedChanged = container.songActions::markReported,
+                        onBack = { nav.popBackStack() },
+                    )
                 }
                 composable(Routes.STATISTICS) {
                     StatisticsScreen(
