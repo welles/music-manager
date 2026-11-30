@@ -62,7 +62,8 @@ public static class AppDuplicatesEndpoints
 
             try
             {
-                await review.ResolveDuplicateAsync(id, decision.Value, body.LibraryEntryId, ct);
+                // Not cancelled with the request: between moving the file and saving its status, an abort would leave it half done.
+                await review.ResolveDuplicateAsync(id, decision.Value, body.LibraryEntryId, CancellationToken.None);
             }
             catch (InvalidOperationException e)
             {
@@ -72,15 +73,16 @@ public static class AppDuplicatesEndpoints
             return Results.NoContent();
         });
 
-        // The new files whose audio is the same as in the library, only encoded differently.
-        api.MapPost("/duplicates/discard-same", async (FileIdsRequest body, ReviewService review, CancellationToken ct) =>
-            AppApiEndpoints.Json(new BatchResultDto(await review.DiscardSameAudioAsync(body.FileIds ?? [], ct), [])));
+        // The new files whose audio is the same as in the library, only encoded differently. Like a decision, the batch is
+        // not cancelled with the request (a lost connection): it finishes, and the list shows what it did.
+        api.MapPost("/duplicates/discard-same", async (FileIdsRequest body, ReviewService review) =>
+            AppApiEndpoints.Json(new BatchResultDto(await review.DiscardSameAudioAsync(body.FileIds ?? [], CancellationToken.None), [])));
 
         // The new files whose audio is at least this similar to a file in the library.
-        api.MapPost("/duplicates/discard-similar", async (DiscardSimilarRequest body, ReviewService review, CancellationToken ct) =>
+        api.MapPost("/duplicates/discard-similar", async (DiscardSimilarRequest body, ReviewService review) =>
             body.Percent is < 50 or > 100
                 ? AppApiEndpoints.Error(StatusCodes.Status400BadRequest, "percent must be between 50 and 100")
-                : AppApiEndpoints.Json(new BatchResultDto(await review.DiscardSimilarAsync(body.FileIds ?? [], body.Percent, ct), [])));
+                : AppApiEndpoints.Json(new BatchResultDto(await review.DiscardSimilarAsync(body.FileIds ?? [], body.Percent, CancellationToken.None), [])));
     }
 
     private static string Camel(string name) => char.ToLowerInvariant(name[0]) + name[1..];

@@ -117,7 +117,8 @@ fun DuplicateScreen(
                     }
                 }
                 if (match != null) {
-                    match.audioCheck?.let {
+                    Text(match.reason, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.tertiary)
+                    (match.audioCheck ?: "Audio noch nicht verglichen").let {
                         Text(
                             it, style = MaterialTheme.typography.bodyMedium,
                             color = when (match.sameAudio) {
@@ -194,7 +195,7 @@ private fun Compare(file: DuplicateFile, match: DuplicateMatch, api: MusicManage
             CompareLine("Bitrate", file.bitrateKbps?.let { "$it kbps" }, match.bitrateKbps?.let { "$it kbps" })
             CompareLine("Dauer", file.durationSeconds?.let { formatDuration(it.toLong()) }, match.durationSeconds?.let { formatDuration(it.toLong()) })
             CompareLine("Größe", mb(file.fileSize), mb(match.fileSize))
-            CompareLine("Quelle", "${file.source} (neu)", match.tagSource ?: "nicht von diesem Tool")
+            CompareLine("Quelle", file.source, match.tagSource ?: "nicht von diesem Tool")
         }
     }
 }
@@ -204,7 +205,7 @@ private fun CompareLine(label: String, new: String?, existing: String?) {
     Column {
         Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Row {
-            val differs = new != existing
+            val differs = !new.equals(existing, ignoreCase = true)
             Text(new ?: "–", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
                 fontWeight = if (differs) FontWeight.SemiBold else FontWeight.Normal)
             Text(existing ?: "–", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
