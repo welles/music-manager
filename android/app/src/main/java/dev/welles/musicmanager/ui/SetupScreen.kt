@@ -102,10 +102,10 @@ fun SetupScreen(container: AppContainer, onDone: () -> Unit) {
                         scope.launch {
                             try {
                                 // Checked with the new values before they replace the saved ones.
-                                val client = container.httpClient.newBuilder().apply {
-                                    interceptors().clear()
-                                    addInterceptor(AuthInterceptor({ config }, "Music Manager Android"))
-                                }.build()
+                                val client = AuthInterceptor.configure(
+                                    container.httpClient.newBuilder().apply { interceptors().clear() },
+                                    { config }, "Music Manager Android",
+                                ).build()
                                 MusicManagerApi(client) { config }.info()
                                 container.configStore.save(config)
                                 onDone()

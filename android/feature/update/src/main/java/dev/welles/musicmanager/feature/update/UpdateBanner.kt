@@ -31,13 +31,16 @@ fun UpdateBanner(updater: Updater, modifier: Modifier = Modifier) {
         is UpdateState.Available -> Banner(modifier, "Neue Version ${s.release.versionName} verfügbar (${s.release.size / 1024 / 1024} MB)") {
             TextButton(onClick = {
                 if (!updater.canInstall()) context.startActivity(updater.installPermissionIntent())
-                else scope.launch { updater.downloadAndInstall(s.release) }
+                else updater.downloadAndInstall(s.release)
             }) { Text(if (updater.canInstall()) "Installieren" else "Installation erlauben") }
         }
         is UpdateState.Downloading -> Banner(modifier, "Lade Version ${s.release.versionName} …") {
             LinearProgressIndicator(progress = { s.progress }, modifier = Modifier.fillMaxWidth())
         }
         is UpdateState.Installing -> Banner(modifier, "Installiere Version ${s.release.versionName} …") {}
+        is UpdateState.NeedsConfirmation -> Banner(modifier, "Version ${s.release.versionName} ist bereit") {
+            TextButton(onClick = { updater.confirm(s) }) { Text("Installation bestätigen") }
+        }
         is UpdateState.Failed -> Banner(modifier, "Update fehlgeschlagen: ${s.message}") {
             TextButton(onClick = { scope.launch { updater.check() } }) { Text("Erneut prüfen") }
         }

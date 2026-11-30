@@ -30,7 +30,8 @@ public sealed class AppRelease(IOptions<MusicManagerOptions> options, IWebHostEn
             var root = doc.RootElement;
             return new AppReleaseDto(root.GetProperty("versionCode").GetInt32(), root.GetProperty("versionName").GetString() ?? "", apk.Length);
         }
-        catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
+        catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException or FormatException or IOException
+                                     or UnauthorizedAccessException)
         {
             return null;
         }

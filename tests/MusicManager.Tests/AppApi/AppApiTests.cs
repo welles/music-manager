@@ -118,6 +118,8 @@ public class AppApiTests
         using var app = await StartAsync();
         var client = Client(app);
 
+        Assert.Equal(HttpStatusCode.NotFound, (await client.PutAsync("/api/v1/favorites/tr-missing", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsync("/api/v1/songs/tr-missing/report", null)).StatusCode);
         Assert.Equal(HttpStatusCode.NoContent, (await client.PutAsync("/api/v1/favorites/tr-1", null)).StatusCode);
         Assert.True((await GetAsync(client, "/api/v1/songs/tr-1")).GetProperty("starred").GetBoolean());
         // Unstarred right away, in the app this is no report (unlike a quick unstar from Symfonium).
@@ -171,6 +173,8 @@ public class AppApiTests
         Assert.Equal(1, (await GetAsync(client, "/api/v1/songs/tr-1")).GetProperty("playCount").GetInt32());
         Assert.Equal([PlayEventKind.Started, PlayEventKind.Played], (await EventsAsync(app)).Select(e => e.Kind));
         Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/v1/plays", new { songId = "tr-1", @event = "other" })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/v1/plays", new { @event = "played" })).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsJsonAsync("/api/v1/plays", new { songId = "tr-missing", @event = "played" })).StatusCode);
     }
 
     [Fact]
@@ -218,5 +222,15 @@ public class AppApiTests
         // The web app's link for the first install needs no app key (Cloudflare Access protects it).
         Assert.Equal(HttpStatusCode.OK, (await Client(app, null).GetAsync("/app/music-manager.apk")).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await Client(app, null).GetAsync("/api/v1/app/apk")).StatusCode);
+    }
+
+    [Fact]
+    public async Task OtherEndpointsKeepTheirJson()
+    {
+        // The app API leaves out absent values; the scripts' /api/status still sends them as null.
+        await using var app = await StartAsync();
+        var status = await app.CreateClient().GetFromJsonAsync<JsonElement>("/api/status");
+        Assert.True(status.TryGetProperty("activity", out var activity), status.ToString());
+        Assert.Equal(JsonValueKind.Null, activity.ValueKind);
     }
 }

@@ -1,3 +1,5 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.AspNetCore.Diagnostics;
@@ -30,12 +32,12 @@ public static class AppApiEndpoints
     {
         var api = app.MapGroup("/api/v1").AddEndpointFilter(Authenticate).DisableAntiforgery().ExcludeFromDescription();
 
-        api.MapGet("/info", (AppRelease release) => Results.Json(new InfoDto(ApiVersion, SubsonicEndpoints.ServerVersion, release.Get())));
+        api.MapGet("/info", (AppRelease release) => Json(new InfoDto(ApiVersion, SubsonicEndpoints.ServerVersion, release.Get())));
 
         api.MapGet("/artists", async (MediaCatalog catalog, UserDataStore users, CancellationToken ct) =>
         {
             var mapper = new AppMapper(await users.GetAsync(ct));
-            return Results.Json((await catalog.GetAsync(ct)).AlbumArtists.Select(a => mapper.Artist(a)).ToList());
+            return Json((await catalog.GetAsync(ct)).AlbumArtists.Select(a => mapper.Artist(a)).ToList());
         });
 
         api.MapGet("/artists/{id}", async (string id, MediaCatalog catalog, UserDataStore users, CancellationToken ct) =>
@@ -44,7 +46,7 @@ public static class AppApiEndpoints
             if (artist == null) return NotFound("Artist");
             // Artists that are only track artists show the albums they appear on.
             var albums = artist.Albums.Count > 0 ? artist.Albums : artist.AppearsOn;
-            return Results.Json(new AppMapper(await users.GetAsync(ct)).Artist(artist, albums));
+            return Json(new AppMapper(await users.GetAsync(ct)).Artist(artist, albums));
         });
 
         api.MapGet("/albums", async (string? sort, int? offset, int? limit, MediaCatalog catalog, UserDataStore users, CancellationToken ct) =>
@@ -53,25 +55,25 @@ public static class AppApiEndpoints
             if (SortAlbums((await catalog.GetAsync(ct)).Albums, user, sort ?? "alphabetical") is not { } albums)
                 return Error(StatusCodes.Status400BadRequest, $"Unknown sort: {sort}");
             var mapper = new AppMapper(user);
-            return Results.Json(albums.Skip(Math.Max(0, offset ?? 0)).Take(Math.Clamp(limit ?? 100, 0, 1000)).Select(a => mapper.Album(a)).ToList());
+            return Json(albums.Skip(Math.Max(0, offset ?? 0)).Take(Math.Clamp(limit ?? 100, 0, 1000)).Select(a => mapper.Album(a)).ToList());
         });
 
         api.MapGet("/albums/{id}", async (string id, MediaCatalog catalog, UserDataStore users, CancellationToken ct) =>
             (await catalog.GetAsync(ct)).Album(id) is { } album
-                ? Results.Json(new AppMapper(await users.GetAsync(ct)).Album(album, withSongs: true))
+                ? Json(new AppMapper(await users.GetAsync(ct)).Album(album, withSongs: true))
                 : NotFound("Album"));
 
         api.MapGet("/songs/{id}", async (string id, MediaCatalog catalog, UserDataStore users, CancellationToken ct) =>
-            (await catalog.GetAsync(ct)).Song(id) is { } song ? Results.Json(new AppMapper(await users.GetAsync(ct)).Song(song)) : NotFound("Song"));
+            (await catalog.GetAsync(ct)).Song(id) is { } song ? Json(new AppMapper(await users.GetAsync(ct)).Song(song)) : NotFound("Song"));
 
         api.MapGet("/search", async (string? q, int? limit, MediaCatalog catalog, UserDataStore users, CancellationToken ct) =>
         {
             var query = (q ?? "").Trim();
             var take = Math.Clamp(limit ?? 50, 0, MaxSearch);
-            if (query.Length == 0) return Results.Json(new SearchResultDto([], [], []));
+            if (query.Length == 0) return Json(new SearchResultDto([], [], []));
             var snapshot = await catalog.GetAsync(ct);
             var mapper = new AppMapper(await users.GetAsync(ct));
-            return Results.Json(new SearchResultDto(
+            return Json(new SearchResultDto(
                 snapshot.SearchArtists(query).Take(take).Select(a => mapper.Artist(a)).ToList(),
                 snapshot.SearchAlbums(query).Take(take).Select(a => mapper.Album(a)).ToList(),
                 snapshot.SearchSongs(query).Take(take).Select(mapper.Song).ToList()));
@@ -87,7 +89,7 @@ public static class AppApiEndpoints
             var spotify = (await SubsonicEndpoints.SpotifyPlaylistsAsync(http.RequestServices, null, ct))
                 .Select(p => mapper.Spotify(p, SpotifyPlaylistIds.Songs(p, snapshot), withSongs: false));
             var own = (await playlists.ListAsync(ct)).Select(p => mapper.User(p, snapshot, withSongs: false));
-            return Results.Json(smart.Concat(spotify).Concat(own).ToList());
+            return Json(smart.Concat(spotify).Concat(own).ToList());
         });
 
         api.MapGet("/playlists/{id}", async (string id, HttpContext http, MediaCatalog catalog, UserDataStore users, PlaylistStore playlists,
@@ -96,16 +98,16 @@ public static class AppApiEndpoints
             var snapshot = await catalog.GetAsync(ct);
             var user = await users.GetAsync(ct);
             var mapper = new AppMapper(user);
-            if (SmartPlaylists.Find(id) is { } smart) return Results.Json(mapper.Smart(smart, SmartPlaylists.Songs(smart, snapshot, user), withSongs: true));
+            if (SmartPlaylists.Find(id) is { } smart) return Json(mapper.Smart(smart, SmartPlaylists.Songs(smart, snapshot, user), withSongs: true));
             if (SpotifyPlaylistIds.Parse(id) is { } spotifyId)
             {
                 return (await SubsonicEndpoints.SpotifyPlaylistsAsync(http.RequestServices, spotifyId, ct)).FirstOrDefault() is { } spotify
-                    ? Results.Json(mapper.Spotify(spotify, SpotifyPlaylistIds.Songs(spotify, snapshot), withSongs: true))
+                    ? Json(mapper.Spotify(spotify, SpotifyPlaylistIds.Songs(spotify, snapshot), withSongs: true))
                     : NotFound("Playlist");
             }
 
             return CatalogIds.ParsePlaylist(id) is { } key && await playlists.GetAsync(key, ct) is { } playlist
-                ? Results.Json(mapper.User(playlist, snapshot, withSongs: true))
+                ? Json(mapper.User(playlist, snapshot, withSongs: true))
                 : NotFound("Playlist");
         });
 
@@ -124,9 +126,9 @@ public static class AppApiEndpoints
             return await SongMedia.CoverAsync(http, await catalog.GetAsync(ct), id, size) ?? NotFound("Cover");
         });
 
-        api.MapPut("/favorites/{id}", async (string id, HttpContext http, UserDataStore users, PlayHistoryService history) =>
+        api.MapPut("/favorites/{id}", async (string id, HttpContext http, MediaCatalog catalog, UserDataStore users, PlayHistoryService history) =>
         {
-            if (!CatalogIds.IsItem(id)) return NotFound("Item");
+            if (!Exists(await catalog.GetAsync(http.RequestAborted), id)) return NotFound("Item");
             var added = await users.StarAsync([id], http.RequestAborted);
             // Not cancelled with the request: the star is already set, a repeated one would not record it again.
             await history.RecordAsync(PlayEventKind.Starred, added, DateTimeOffset.UtcNow, Client(http), CancellationToken.None);
@@ -143,15 +145,16 @@ public static class AppApiEndpoints
         });
 
         // Flags the song for a later check ("Meldungen" page), optionally with a note.
-        api.MapPost("/songs/{id}/report", async (string id, ReportRequest? body, HttpContext http, SongReportService reports,
-            PlayHistoryService history) =>
+        api.MapPost("/songs/{id}/report", async (string id, ReportRequest? body, HttpContext http, MediaCatalog catalog,
+            SongReportService reports, PlayHistoryService history) =>
         {
-            if (!CatalogIds.IsSong(id)) return NotFound("Song");
+            if ((await catalog.GetAsync(http.RequestAborted)).Song(id) == null) return NotFound("Song");
+            if (body?.Note is { Length: > MaxNote }) return Error(StatusCodes.Status400BadRequest, $"Note longer than {MaxNote} characters");
             var now = DateTimeOffset.UtcNow;
             // Not cancelled with the request: a report that was saved must also be in the history.
             var report = await reports.ReportAsync(id, body?.Note, now, CancellationToken.None);
             await history.RecordAsync(PlayEventKind.Reported, [id], now, Client(http), CancellationToken.None);
-            return Results.Json(new ReportDto(report.Id, report.SongId, report.Count, report.Note));
+            return Json(new ReportDto(report.Id, report.SongId, report.Count, report.Note));
         });
 
         // Takes the last report back ("Rückgängig" right after reporting).
@@ -164,9 +167,11 @@ public static class AppApiEndpoints
         });
 
         // "started" = now playing (a start, which becomes a skip without a play), "played" = counted as played.
-        api.MapPost("/plays", async (PlayRequest body, HttpContext http, UserDataStore users, PlayHistoryService history) =>
+        api.MapPost("/plays", async (PlayRequest body, HttpContext http, MediaCatalog catalog, UserDataStore users, PlayHistoryService history) =>
         {
-            if (!CatalogIds.IsSong(body.SongId)) return NotFound("Song");
+            // The JSON may lack the ID although the record says otherwise.
+            if (string.IsNullOrEmpty(body.SongId)) return Error(StatusCodes.Status400BadRequest, "songId missing");
+            if ((await catalog.GetAsync(http.RequestAborted)).Song(body.SongId) == null) return NotFound("Song");
             var now = DateTimeOffset.UtcNow;
             var at = body.At is > 0 ? DateTimeOffset.FromUnixTimeMilliseconds(Math.Min(body.At.Value, now.ToUnixTimeMilliseconds())) : now;
             switch (body.Event)
@@ -227,7 +232,22 @@ public static class AppApiEndpoints
     private static string Client(HttpContext http) =>
         http.Request.Headers[ClientHeader].ToString() is { Length: > 0 } name ? name : DefaultClient;
 
-    private static IResult Error(int status, string message) => Results.Json(new ErrorDto(message), statusCode: status);
+    private static IResult Error(int status, string message) => Results.Json(new ErrorDto(message), JsonOptions, statusCode: status);
+
+    /// <summary>The app API's JSON: camelCase, absent values left out. Only here, other endpoints keep their shape.</summary>
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
+    {
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+    };
+
+    private static IResult Json<T>(T value) => Results.Json(value, JsonOptions);
+
+    /// <summary>Longest note a report keeps.</summary>
+    private const int MaxNote = 2000;
+
+    /// <summary>Whether a song, album or artist with this ID is in the library (only those can be favorites).</summary>
+    private static bool Exists(CatalogSnapshot catalog, string id) =>
+        CatalogIds.IsItem(id) && (catalog.Song(id) != null || catalog.Album(id) != null || catalog.Artist(id) != null);
 
     private static IResult NotFound(string what) => Error(StatusCodes.Status404NotFound, $"{what} not found");
 

@@ -18,8 +18,6 @@ builder.Services.AddMudServices();
 builder.Services.AddScoped<PlayerService>();
 builder.Services.AddSingleton<AppRelease>();
 // The app API (/api/v1) leaves out empty fields.
-builder.Services.ConfigureHttpJsonOptions(o =>
-    o.SerializerOptions.DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull);
 builder.Services.AddMusicManager(builder.Configuration);
 
 // Keep Data Protection keys (antiforgery, circuits) on the data volume.

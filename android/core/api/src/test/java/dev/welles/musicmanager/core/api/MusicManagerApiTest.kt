@@ -20,7 +20,7 @@ class MusicManagerApiTest {
     fun setUp() {
         server.start()
         config = ServerConfig(server.url("/").toString(), "secret", "client-id", "client-secret")
-        val client = OkHttpClient.Builder().addInterceptor(AuthInterceptor({ config }, "Test")).build()
+        val client = AuthInterceptor.configure(OkHttpClient.Builder(), { config }, "Test").build()
         api = MusicManagerApi(client) { config }
     }
 
@@ -76,5 +76,14 @@ class MusicManagerApiTest {
         val request = server.takeRequest()
         assertEquals("/api/v1/songs/tr-1/report", request.url.encodedPath)
         assertEquals("""{"note":"Knackser"}""", request.body?.utf8())
+    }
+
+    @Test
+    fun followsNoRedirectWithTheKeys() = runTest {
+        // Cloudflare Access sends a missing or wrong service token to its login page.
+        server.enqueue(MockResponse(code = 302, headers = okhttp3.Headers.headersOf("Location", "https://example.cloudflareaccess.com/login")))
+        val error = assertThrows(ApiException::class.java) { kotlinx.coroutines.runBlocking { api.info() } }
+        assertEquals(302, error.status)
+        assertEquals(1, server.requestCount)
     }
 }
