@@ -123,6 +123,24 @@ public sealed class AlbumCoverService(
         logger.LogInformation("Cover of {Folder} moved to the trash", relativeFolder);
     }
 
+    /// <summary>
+    /// Call before a song gets a new cover while staying in its folder (it now belongs to another release): when it is
+    /// the only file there apart from cover files, those go to the trash, so the new cover can be written.
+    /// </summary>
+    public void TrashCoversOfOnlySong(string relativePath)
+    {
+        var folder = Path.GetDirectoryName(relativePath);
+        if (string.IsNullOrEmpty(folder)) return;
+        var dir = storage.LibraryPath(folder);
+        if (!Directory.Exists(dir)) return;
+        var song = storage.LibraryPath(relativePath);
+        var others = Directory.GetFileSystemEntries(dir).Where(f => f != song).ToArray();
+        if (others.Length == 0 || others.Any(f => Directory.Exists(f) || !IsCoverFile(Path.GetFileName(f)))) return;
+
+        foreach (var file in others) TrashCover(file);
+        logger.LogInformation("Cover of {Folder} moved to the trash for the new cover of {Song}", folder, relativePath);
+    }
+
     /// <summary>The entries of a folder when they are all cover files; null when it is empty or holds anything else.</summary>
     private static string[]? CoversLeftIn(string folder)
     {

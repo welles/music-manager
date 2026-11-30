@@ -980,6 +980,12 @@ public sealed partial class MatchingPipeline(
         return paths.Count == 1 && File.Exists(storage.LibraryPath(paths[0])) ? paths[0] : null;
     }
 
+    /// <summary>"A/B/X (2).m4a" is a numbered copy of "A/B/X.m4a" (<see cref="Storage.UniquePath"/>).</summary>
+    internal static bool IsNumberedCopyOf(string path, string plain) =>
+        Path.GetDirectoryName(path) == Path.GetDirectoryName(plain)
+        && Path.GetExtension(path).Equals(Path.GetExtension(plain), StringComparison.OrdinalIgnoreCase)
+        && Regex.IsMatch(Path.GetFileNameWithoutExtension(path), $@"^{Regex.Escape(Path.GetFileNameWithoutExtension(plain))} \(\d+\)$");
+
     /// <summary>The index entry holds the song with these tags: same MusicBrainz recording, else same title and album.</summary>
     private static bool IsSameSong(LibraryEntry entry, TagSet? tags) =>
         tags?.MbRecordingId != null
@@ -1002,6 +1008,9 @@ public sealed partial class MatchingPipeline(
             throw new InvalidOperationException("Nur M4A-Dateien können neu getaggt werden");
 
         var to = file.TargetPath;
+        // A copy filed with "keep both" ("… (2).m4a") keeps its numbered name while the other copy is at the plain path.
+        if (to != fromRelativePath && File.Exists(storage.LibraryPath(to)) && IsNumberedCopyOf(fromRelativePath, to))
+            file.TargetPath = to = fromRelativePath;
         var moves = to != fromRelativePath;
         if (moves && File.Exists(storage.LibraryPath(to)))
             throw new InvalidOperationException($"Zieldatei existiert bereits: {to}");
@@ -1044,6 +1053,11 @@ public sealed partial class MatchingPipeline(
                 albumCovers.TrashLeftovers(Path.GetDirectoryName(fromRelativePath) ?? "");
                 Storage.DeleteEmptyDirectories(Path.GetDirectoryName(path)!, storage.LibraryRoot);
             }
+
+            // The song stays in its folder but belongs to another release now: when it is alone there, the folder cover
+            // is the old release's and makes room for the new one.
+            if (!moves && (cover.Original != null || cover.FromArchive))
+                albumCovers.TrashCoversOfOnlySong(to);
 
             await libraryIndexer.UpsertAsync(to, fingerprint != null ? FingerprintMatcher.Decode(fingerprint) : null, CancellationToken.None,
                 replaces: moves ? fromRelativePath : null);

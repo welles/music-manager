@@ -130,6 +130,58 @@ public class RebookTests
     }
 
     [Fact]
+    public async Task AKeepBothCopyKeepsItsNumberedNameWhileTheOtherCopyIsThere()
+    {
+        using var app = new SubsonicTestHost();
+        await OfflineAsync(app);
+        string Lib(params string[] parts) => Path.Combine([app.LibraryRoot, .. parts]);
+        var plain = Path.Combine("A", "Old", "A - S.m4a");
+        var copy = Path.Combine("A", "Old", "A - S (2).m4a");
+        app.AddFile(plain, Tags("Old"));
+        app.AddFile(copy, Tags("Old"));
+        await app.ScanAsync();
+        var id = await FiledAsync(app, copy, Match("Old", trackNumber: 3));
+
+        await app.Get<ReviewService>().RebookExternalAsync(id, "deezer:Old");
+
+        Assert.Equal(3, TagIo.Read(Lib(copy)).TrackNumber);
+        Assert.Null(TagIo.Read(Lib(plain)).TrackNumber);
+        await using var db = await app.Get<IDbContextFactory<AppDbContext>>().CreateDbContextAsync();
+        Assert.Equal(copy, (await db.Files.AsNoTracking().FirstAsync(f => f.Id == id)).TargetPath);
+    }
+
+    [Theory]
+    [InlineData("A/B/X (2).m4a", "A/B/X.m4a", true)]
+    [InlineData("A/B/X (12).m4a", "A/B/X.m4a", true)]
+    [InlineData("A/B/X (2).m4a", "A/C/X.m4a", false)]
+    [InlineData("A/B/Y (2).m4a", "A/B/X.m4a", false)]
+    [InlineData("A/B/X (live).m4a", "A/B/X.m4a", false)]
+    public void NumberedCopies(string path, string plain, bool expected) =>
+        Assert.Equal(expected, MatchingPipeline.IsNumberedCopyOf(path, plain));
+
+    [Fact]
+    public void TheFolderCoverMakesRoomOnlyWhenTheSongIsAloneInItsFolder()
+    {
+        using var app = new SubsonicTestHost();
+        string Lib(params string[] parts) => Path.Combine([app.LibraryRoot, .. parts]);
+        var alone = Path.Combine("A", "Alone", "A - S.m4a");
+        app.AddFile(alone, Tags("Alone"));
+        File.WriteAllBytes(Lib("A", "Alone", "cover.jpg"), Jpeg);
+        var shared = Path.Combine("A", "Shared", "A - S.m4a");
+        app.AddFile(shared, Tags("Shared"));
+        app.AddFile(Path.Combine("A", "Shared", "A - T.m4a"), Tags("Shared", "T"));
+        File.WriteAllBytes(Lib("A", "Shared", "cover.jpg"), Jpeg);
+
+        var covers = app.Get<AlbumCoverService>();
+        covers.TrashCoversOfOnlySong(alone);
+        covers.TrashCoversOfOnlySong(shared);
+
+        Assert.False(File.Exists(Lib("A", "Alone", "cover.jpg")));
+        Assert.True(File.Exists(Lib(alone)));
+        Assert.True(File.Exists(Lib("A", "Shared", "cover.jpg")));
+    }
+
+    [Fact]
     public async Task AnOccupiedTargetPathLeavesEverythingAsItWas()
     {
         using var app = new SubsonicTestHost();
