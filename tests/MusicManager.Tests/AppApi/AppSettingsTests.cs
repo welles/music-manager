@@ -43,6 +43,18 @@ public class AppSettingsTests
         settings["aiCleanupMode"] = "sometimes";
         Assert.Equal(HttpStatusCode.BadRequest, (await client.PutAsJsonAsync("/api/v1/settings", settings)).StatusCode);
 
+        // Only what is sent changes: the separators someone set meanwhile stay.
+        var stored2 = await app.Get<SettingsService>().GetCopyAsync();
+        stored2.ArtistSplitters = [" x "];
+        await app.Get<SettingsService>().SaveAsync(stored2);
+        Assert.Equal(HttpStatusCode.OK, (await client.PutAsJsonAsync("/api/v1/settings", new { weights = new { titleSimilarity = 11 } })).StatusCode);
+        var merged = await app.Get<SettingsService>().GetAsync();
+        Assert.Equal([" x "], merged.ArtistSplitters);
+        Assert.Equal(11, merged.Weights.TitleSimilarity);
+        Assert.Equal(42.5, merged.Weights.Match);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PutAsync("/api/v1/settings", JsonContent.Create(new JsonObject { ["audioExtensions"] = null }))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PutAsJsonAsync("/api/v1/settings", new { aiCleanupMode = 7 })).StatusCode);
+
         var keys = await client.GetFromJsonAsync<JsonElement>("/api/v1/settings/keys");
         Assert.Equal(JsonValueKind.False, keys.GetProperty("anthropic").ValueKind);
     }

@@ -44,7 +44,11 @@ private val models = listOf(
     "claude-opus-5-5" to "Claude Opus 5.5 – am stärksten",
 )
 
-/** The sections of the web page "Einstellungen", in its order and words (without its maintenance actions). */
+/**
+ * The sections of the web page "Einstellungen", in its order and words; not here: its maintenance actions and the
+ * weight maps per release status and type (kept as they are). Like the web page, only the switches that cannot work
+ * without a key are greyed out; the others only have the server's hint there.
+ */
 val settingSections = listOf(
     SettingSection(
         "Eingang und Automatik",
@@ -118,7 +122,7 @@ val settingSections = listOf(
     SettingSection(
         "Fremdquellen (Titel ohne MusicBrainz)",
         listOf(
-            SettingField.Switch("spotifyEnabled", "Spotify durchsuchen", needs = Needs.Spotify),
+            SettingField.Switch("spotifyEnabled", "Spotify durchsuchen"),
             SettingField.Switch("deezerEnabled", "Deezer durchsuchen"),
             SettingField.Decimal("externalMinScore", "Mindest-Übereinstimmung (0–1)", 0.0, 1.0),
         ),
@@ -126,9 +130,9 @@ val settingSections = listOf(
     SettingSection(
         "KI (Claude)",
         listOf(
-            SettingField.Switch("aiDecisionEnabled", "Unsichere Fälle zuerst an die KI", needs = Needs.Anthropic),
-            SettingField.Switch("aiSuggestForUnknown", "Vorschläge für Titel ohne MusicBrainz", needs = Needs.Anthropic),
-            SettingField.Switch("translateForeignTitles", "Nicht-lateinische Titel übersetzen: „English (Original)“", needs = Needs.Anthropic),
+            SettingField.Switch("aiDecisionEnabled", "Unsichere Fälle zuerst an die KI"),
+            SettingField.Switch("aiSuggestForUnknown", "Vorschläge für Titel ohne MusicBrainz"),
+            SettingField.Switch("translateForeignTitles", "Nicht-lateinische Titel übersetzen: „English (Original)“"),
             SettingField.Choice(
                 "aiCleanupMode", "Tag-Bereinigung per KI",
                 listOf("off" to "Aus", "whenMessy" to "Nur bei chaotischen Tags", "always" to "Immer"),
@@ -140,6 +144,32 @@ val settingSections = listOf(
         ),
     ),
 )
+
+/**
+ * What changed from [saved] to [edited]: the changed values only, objects field by field (so the server merges them
+ * into what it has now). Numbers count as equal by value: 30 and 30.0 are the same setting.
+ */
+fun changes(saved: JsonObject, edited: JsonObject): JsonObject {
+    val result = mutableMapOf<String, JsonElement>()
+    for ((key, value) in edited) {
+        val before = saved[key]
+        if (value is JsonObject && before is JsonObject) {
+            changes(before, value).takeIf { it.isNotEmpty() }?.let { result[key] = it }
+        } else if (!same(before, value)) {
+            result[key] = value
+        }
+    }
+    return JsonObject(result)
+}
+
+private fun same(a: JsonElement?, b: JsonElement?): Boolean {
+    if (a is JsonPrimitive && b is JsonPrimitive && !a.isString && !b.isString) {
+        val x = a.doubleOrNull
+        val y = b.doubleOrNull
+        if (x != null && y != null) return x == y
+    }
+    return a == b
+}
 
 /** The value at a dotted [path], or null. */
 fun JsonObject.at(path: String): JsonElement? =

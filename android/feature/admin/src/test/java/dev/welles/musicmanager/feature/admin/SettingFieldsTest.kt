@@ -40,6 +40,16 @@ class SettingFieldsTest {
     }
 
     @Test
+    fun onlyChangesAreSentAndEqualNumbersAreNoChange() {
+        assertEquals(JsonObject(emptyMap()), changes(settings, settings.with("weights.match", JsonPrimitive(30))))
+        val changed = settings.with("weights.match", JsonPrimitive(31.5)).with("aacBitrateKbps", JsonPrimitive(128))
+        assertEquals(
+            Json.parseToJsonElement("""{"aacBitrateKbps":128,"weights":{"match":31.5}}"""),
+            changes(settings, changed),
+        )
+    }
+
+    @Test
     fun aNestedValueIsSetWithoutLosingItsNeighbours() {
         val changed = settings.with("weights.match", JsonPrimitive(42.5))
         assertEquals(JsonPrimitive(42.5), changed.at("weights.match"))
