@@ -863,15 +863,21 @@ public sealed partial class MatchingPipeline(
                 }
             }
 
+            // Could not convert (work folder full, ffmpeg broken …): the earlier comparison stays, and the next start tries again.
+            if (conversionError != null)
+            {
+                logger.LogWarning("Could not convert {File} for the audio comparison: {Error}", file.RelativePath, conversionError);
+                return;
+            }
+
+            // filed == null: the inbox file is gone – noted on the matches as not comparable.
             var checkedMatches = await sameAudio.CheckAsync(filed != null ? tmp : null, file.Duplicates, ct);
 
-            // Decided while comparing? Then the result is no longer needed.
+            // Decided (or found again) while comparing? Then the result is no longer needed.
             await db.Entry(file).ReloadAsync(ct);
-            if (file.Status != FileStatus.Duplicate) return;
+            if (file.Status != FileStatus.Duplicate || !SameAudioChecker.NeedsCheck(file)) return;
 
             file.Duplicates = checkedMatches;
-            if (conversionError != null)
-                AddEvent(file, $"Erneuter Audio-Vergleich nicht möglich, Umwandlung fehlgeschlagen: {conversionError}", EventLevel.Warning);
             foreach (var m in file.Duplicates.Where(d => d.Kind == DuplicateKind.Duplicate))
                 AddEvent(file, $"Erneuter Audio-Vergleich mit {m.RelativePath} (nach Umwandlung ins Bibliotheksformat): {m.AudioCheck}");
 
