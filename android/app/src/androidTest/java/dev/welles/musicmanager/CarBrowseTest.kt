@@ -92,4 +92,20 @@ class CarBrowseTest {
             browser.stop()
         }
     }
+
+    /** On mobile data the server streams a transcode without a length: the session still reports the song's length. */
+    @Test
+    fun aStreamWithoutLengthStillHasOne() {
+        val songs = children(children("albums").first().mediaId)
+        main {
+            browser.setMediaItem(songs.first())
+            browser.prepare()
+            browser.play()
+        }
+        Thread.sleep(4000)
+        main {
+            assertTrue("duration ${browser.duration}", browser.duration > 0)
+            browser.stop()
+        }
+    }
 }

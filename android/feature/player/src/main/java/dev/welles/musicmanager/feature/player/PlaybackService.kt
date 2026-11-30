@@ -12,6 +12,7 @@ import android.widget.Toast
 import androidx.core.net.toUri
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
@@ -125,7 +126,7 @@ class PlaybackService : MediaLibraryService() {
         val openApp = packageManager.getLaunchIntentForPackage(packageName)?.let {
             PendingIntent.getActivity(this, 0, it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         }
-        session = MediaLibrarySession.Builder(this, player, LibraryCallback())
+        session = MediaLibrarySession.Builder(this, KnownLengthPlayer(player), LibraryCallback())
             .apply { openApp?.let(::setSessionActivity) }
             // Covers come as content:// URIs of the cover provider (which uses the app's client), so the default data
             // source reads them; plain http still goes through the app's client.
@@ -546,4 +547,18 @@ class PlaybackService : MediaLibraryService() {
         const val RESTART_MS = 3_000L
 
     }
+}
+
+/**
+ * The player as the session (notification, Android Auto) sees it: when the stream does not tell its length (a
+ * transcode the server streams while it encodes, on mobile data), the length of the song from the library is reported
+ * instead. Without a length Android Auto shows no progress bar at all.
+ */
+private class KnownLengthPlayer(player: Player) : ForwardingPlayer(player) {
+    private fun libraryLength(): Long =
+        SongItems.song(currentMediaItem)?.duration?.takeIf { it > 0 }?.let { it * 1000L } ?: C.TIME_UNSET
+
+    override fun getDuration(): Long = super.getDuration().takeIf { it != C.TIME_UNSET } ?: libraryLength()
+
+    override fun getContentDuration(): Long = super.getContentDuration().takeIf { it != C.TIME_UNSET } ?: libraryLength()
 }
