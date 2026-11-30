@@ -192,11 +192,6 @@ class MusicManagerApi(private val client: OkHttpClient, private val config: () -
         send(Request.Builder().url(url("spotify/disconnect")).post(EMPTY).build())
     }
 
-    /** Hands a missing track to MusicFab, which downloads it into the inbox. */
-    suspend fun requestFromMusicFab(spotifyTrackId: String, playlistId: Int?) {
-        send(Request.Builder().url(url("spotify/musicfab")).post(body(MusicFabTrackBody(spotifyTrackId, playlistId))).build())
-    }
-
     /** The web page that logs in to Spotify (it needs Spotify's redirect back to the server), for the browser. */
     fun spotifyConnectUrl(): String? = runCatching { base().newBuilder().addPathSegments("spotify/connect").build().toString() }.getOrNull()
 

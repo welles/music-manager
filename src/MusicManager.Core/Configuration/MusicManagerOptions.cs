@@ -71,25 +71,6 @@ public sealed class MusicManagerOptions
     public string? LastFmApiKey { get; set; }
 
     /// <summary>
-    /// MusicFab.Manager (the manager in the MusicFab container, github.com/welles/fab-containers), e.g.
-    /// <c>http://musicfab:5810</c>; optional. With it and <see cref="MusicFabApiKey"/>, tracks, albums and playlists
-    /// can be requested from MusicFab, which downloads them into the inbox's <c>musicfab/</c> folder.
-    /// </summary>
-    public string? MusicFabUrl { get; set; }
-
-    /// <summary>API key of MusicFab.Manager (its <c>FAB_API_KEY</c>).</summary>
-    public string? MusicFabApiKey { get; set; }
-
-    /// <summary>
-    /// Client ID of a Cloudflare Access service token, sent as <c>CF-Access-Client-Id</c> when MusicFab.Manager is
-    /// reached through Cloudflare Access (e.g. <c>https://musicfab.example.com</c>); optional.
-    /// </summary>
-    public string? MusicFabAccessClientId { get; set; }
-
-    /// <summary>Client secret of that service token, sent as <c>CF-Access-Client-Secret</c>.</summary>
-    public string? MusicFabAccessClientSecret { get; set; }
-
-    /// <summary>
     /// Size limit of the cache of finished transcodes (<c>&lt;data&gt;/cache/transcodes</c>) in MB; 0 turns it off.
     /// At 128 kbit/s a song takes about 4 MB, so 2 GB hold some 500 songs.
     /// </summary>

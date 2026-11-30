@@ -20,7 +20,7 @@ public sealed record SpotifyPlaylistDto(
 
 public sealed record SpotifyOverviewDto(
     bool Configured, SpotifyAccountDto? Account, SpotifySyncDto Sync, SpotifyMissingDto? Missing, string MissingPlaylistName,
-    IReadOnlyList<SpotifyPlaylistDto> Playlists, bool MusicFab);
+    IReadOnlyList<SpotifyPlaylistDto> Playlists);
 
 /// <summary>A playlist of the account that could be added; <c>Readable</c>: Spotify gives out its tracks (own or shared).</summary>
 public sealed record SpotifyAvailableDto(string SpotifyId, string Name, string? OwnerName, int Tracks, bool Readable, bool Added);
@@ -35,18 +35,16 @@ public sealed record SpotifyAddRequest(string? SpotifyId);
 
 public sealed record SpotifyMissingRequest(bool Enabled);
 
-public sealed record MusicFabTrackRequest(string? SpotifyTrackId, int? PlaylistId);
-
 /// <summary>
 /// The Spotify playlists of the web page "Playlists" in the app: the account, the playlists kept in step (add, remove,
-/// sync), the playlist of missing tracks, and a missing track handed to MusicFab. Logging in to Spotify stays on the web
+/// sync) and the playlist of missing tracks. Logging in to Spotify stays on the web
 /// page (the app opens it in the browser): it needs Spotify's redirect back to the server.
 /// </summary>
 public static class AppSpotifyEndpoints
 {
     public static void MapAppSpotify(this RouteGroupBuilder api)
     {
-        api.MapGet("/spotify", async (SpotifyUserClient spotify, SpotifyPlaylistSync sync, MusicFabRequests musicFab, MediaCatalog catalog,
+        api.MapGet("/spotify", async (SpotifyUserClient spotify, SpotifyPlaylistSync sync, MediaCatalog catalog,
             IDbContextFactory<AppDbContext> dbFactory, CancellationToken ct) =>
         {
             var account = await spotify.AccountAsync(ct);
@@ -61,8 +59,7 @@ public static class AppSpotifyEndpoints
                 new SpotifySyncDto(sync.State.Running, sync.State.Current, sync.State.LastRun),
                 missing == null ? null : new SpotifyMissingDto(missing.Count, missing.Error, missing.At),
                 SpotifyPlaylistSync.MissingPlaylistName,
-                playlists.Select(p => Dto(p, SpotifyPlaylistIds.Songs(p, snapshot).Count)).ToList(),
-                musicFab.IsConfigured));
+                playlists.Select(p => Dto(p, SpotifyPlaylistIds.Songs(p, snapshot).Count)).ToList()));
         });
 
         // The account's playlists to choose from; the liked songs first when the login may read them.
@@ -156,33 +153,6 @@ public static class AppSpotifyEndpoints
         api.MapPost("/spotify/disconnect", async (SpotifyUserClient spotify, CancellationToken ct) =>
         {
             await spotify.DisconnectAsync(ct);
-            return Results.NoContent();
-        });
-
-        // A missing track: MusicFab downloads it from Spotify into the inbox.
-        api.MapPost("/spotify/musicfab", async (MusicFabTrackRequest body, MusicFabRequests musicFab, IDbContextFactory<AppDbContext> dbFactory,
-            CancellationToken ct) =>
-        {
-            if (!musicFab.IsConfigured) return AppApiEndpoints.Error(StatusCodes.Status409Conflict, "MusicFab ist nicht eingerichtet");
-            if (string.IsNullOrWhiteSpace(body.SpotifyTrackId) || !body.SpotifyTrackId.All(char.IsLetterOrDigit))
-                return AppApiEndpoints.Error(StatusCodes.Status400BadRequest, "spotifyTrackId is required");
-            string? name = null;
-            if (body.PlaylistId is { } playlistId)
-            {
-                await using var db = await dbFactory.CreateDbContextAsync(ct);
-                name = await db.SpotifyPlaylists.Where(p => p.Id == playlistId).Select(p => p.Name).FirstOrDefaultAsync(ct);
-            }
-
-            try
-            {
-                await musicFab.RequestAsync($"https://open.spotify.com/track/{body.SpotifyTrackId}", name == null ? "Spotify" : $"Spotify-Playlist „{name}“",
-                    CancellationToken.None);
-            }
-            catch (MusicFabException e)
-            {
-                return AppApiEndpoints.Error(StatusCodes.Status502BadGateway, e.Message);
-            }
-
             return Results.NoContent();
         });
     }
