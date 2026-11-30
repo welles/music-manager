@@ -64,6 +64,7 @@ import dev.welles.musicmanager.feature.admin.ReportsScreen
 import dev.welles.musicmanager.feature.admin.ReviewQueueScreen
 import dev.welles.musicmanager.feature.admin.RulesScreen
 import dev.welles.musicmanager.feature.admin.LibraryCheckScreen
+import dev.welles.musicmanager.feature.admin.LibraryDuplicatesScreen
 import dev.welles.musicmanager.feature.admin.LibraryEditScreen
 import dev.welles.musicmanager.feature.admin.RetagScreen
 import dev.welles.musicmanager.feature.admin.ServerSettingsScreen
@@ -98,6 +99,7 @@ private object Routes {
     const val FILE = "admin/file/{id}"
     const val DUPLICATES = "admin/duplicates"
     const val DUPLICATE = "admin/duplicate/{id}"
+    const val LIBRARY_DUPLICATES = "admin/duplicates/library"
     const val MANUAL = "admin/manual/{ids}"
     const val FILES = "admin/files?status={status}"
     const val TRASH = "admin/trash"
@@ -326,6 +328,13 @@ private fun MainScreen(container: AppContainer, onOpenSetup: () -> Unit) {
                     DuplicatesScreen(
                         container.api, snackbar, scope,
                         onOpen = { id -> nav.navigate("admin/duplicate/$id") },
+                        onOpenLibrary = { nav.navigate(Routes.LIBRARY_DUPLICATES) },
+                        onBack = { nav.popBackStack() },
+                    )
+                }
+                composable(Routes.LIBRARY_DUPLICATES) {
+                    LibraryDuplicatesScreen(
+                        container.api, container.httpClient, snackbar, scope, onPauseMusic = container.player::pause,
                         onBack = { nav.popBackStack() },
                     )
                 }

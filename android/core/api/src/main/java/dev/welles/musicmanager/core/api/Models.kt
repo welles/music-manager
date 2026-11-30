@@ -675,3 +675,38 @@ data class LibraryTracks(
     val tracks: List<LibraryTrack> = emptyList(),
     val truncated: Boolean = false,
 )
+
+@Serializable
+data class LibraryDuplicateEntry(
+    val entryId: Int,
+    val songId: String? = null,
+    val relativePath: String,
+    val title: String? = null,
+    val artist: String? = null,
+    val album: String? = null,
+    val codec: String? = null,
+    val bitrateKbps: Int? = null,
+    val durationSeconds: Double? = null,
+    val fileSize: Long = 0,
+    val tagSource: String? = null,
+)
+
+/** Library files that are the same recording, and why. */
+@Serializable
+data class LibraryDuplicateGroup(val key: String, val reasons: List<String> = emptyList(), val entries: List<LibraryDuplicateEntry> = emptyList())
+
+/** The library check for duplicates: progress, and the groups once checked ([finished] null: never checked). */
+@Serializable
+data class LibraryDuplicates(
+    val running: Boolean = false,
+    val progress: Int = 0,
+    val total: Int = 0,
+    val finished: String? = null,
+    val groups: List<LibraryDuplicateGroup> = emptyList(),
+)
+
+@Serializable
+internal data class LibraryDuplicateKeepBody(val key: String, val entryId: Int)
+
+@Serializable
+internal data class LibraryDuplicateKeyBody(val key: String)

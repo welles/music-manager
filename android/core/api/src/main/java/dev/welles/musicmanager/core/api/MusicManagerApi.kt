@@ -163,6 +163,23 @@ class MusicManagerApi(private val client: OkHttpClient, private val config: () -
         send(Request.Builder().url(url("library/retag/apply")).post(body(RetagApplyBody(entryIds, movePaths, generation))).build())
     }
 
+    suspend fun libraryDuplicates(): LibraryDuplicates = get("library/duplicates")
+
+    /** Starts checking the whole library for duplicates (in the background). */
+    suspend fun scanLibraryDuplicates() {
+        send(Request.Builder().url(url("library/duplicates/scan")).post(EMPTY).build())
+    }
+
+    /** Keeps one file of a group; the others go to the trash. */
+    suspend fun keepLibraryDuplicate(key: String, entryId: Int) {
+        send(Request.Builder().url(url("library/duplicates/keep")).post(body(LibraryDuplicateKeepBody(key, entryId))).build(), longReadMs = LONG_MS)
+    }
+
+    /** Marks a group as no duplicate; it is not shown again. */
+    suspend fun dismissLibraryDuplicate(key: String) {
+        send(Request.Builder().url(url("library/duplicates/dismiss")).post(body(LibraryDuplicateKeyBody(key))).build())
+    }
+
     suspend fun spotify(): SpotifyOverview = get("spotify")
 
     /** The Spotify account's playlists to add; Spotify answers slowly for many, so this waits longer. */
