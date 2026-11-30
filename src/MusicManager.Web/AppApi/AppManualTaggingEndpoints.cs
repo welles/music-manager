@@ -98,7 +98,16 @@ public static class AppManualTaggingEndpoints
             }
 
             // Not cancelled with the request: the files are tagged together, a lost connection must not stop it halfway.
-            await review.ApplyManualTagsAsync(rows.Select(r => (r.Id, Tags(body, rows.Count, r))).ToList(), cover, CancellationToken.None);
+            try
+            {
+                await review.ApplyManualTagsAsync(rows.Select(r => (r.Id, Tags(body, rows.Count, r))).ToList(), cover, CancellationToken.None);
+            }
+            catch (InvalidOperationException e)
+            {
+                // Decided elsewhere since the check above.
+                return AppApiEndpoints.Error(StatusCodes.Status409Conflict, e.Message);
+            }
+
             return Results.NoContent();
         });
     }

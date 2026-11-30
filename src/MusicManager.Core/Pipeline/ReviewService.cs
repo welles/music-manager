@@ -315,6 +315,12 @@ public sealed class ReviewService(
     public async Task ApplyManualTagsAsync(IReadOnlyList<(int FileId, TagSet Tags)> edits, byte[]? cover, CancellationToken ct = default)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var ids = edits.Select(e => e.FileId).ToList();
+        var files = await db.Files.Where(f => ids.Contains(f.Id)).ToListAsync(ct);
+        // Decided elsewhere in the meantime (filed, discarded, deleted): tagging it again would file it a second time.
+        if (files.Count != ids.Distinct().Count() || files.Any(f => !OpenStatuses.Contains(f.Status)))
+            throw new InvalidOperationException("Nicht mehr alle Dateien warten auf eine Entscheidung");
+
         string? coverPath = null;
         if (cover != null)
         {
@@ -323,8 +329,6 @@ public sealed class ReviewService(
             await File.WriteAllBytesAsync(coverPath, cover, ct);
         }
 
-        var ids = edits.Select(e => e.FileId).ToList();
-        var files = await db.Files.Where(f => ids.Contains(f.Id)).ToListAsync(ct);
         foreach (var (fileId, tags) in edits)
         {
             var file = files.First(f => f.Id == fileId);

@@ -116,15 +116,15 @@ fun ManualTaggingScreen(
         val cover = edits.cover
         scope.launch {
             try {
-                val bytes = cover?.let { uri ->
-                    withContext(Dispatchers.IO) { context.contentResolver.openInputStream(uri)?.use { it.readBytes() } }
-                }
+                val bytes = cover?.let { uri -> readCover(context, uri) }
                 api.manualTag(current, bytes)
                 scope.launch { snackbar.showSnackbar("${current.rows.size} Datei(en) werden geschrieben und einsortiert") }
                 onLeave()
             } catch (e: ApiException) {
                 scope.launch { snackbar.showSnackbar(e.message ?: "Fehler") }
             } catch (e: java.io.IOException) {
+                scope.launch { snackbar.showSnackbar(e.message ?: "Cover nicht lesbar") }
+            } catch (e: SecurityException) {
                 scope.launch { snackbar.showSnackbar("Cover nicht lesbar: ${e.message}") }
             } finally {
                 edits.busy = false
@@ -253,4 +253,14 @@ private fun RowCard(row: ManualRow, path: String?, onChange: (ManualRow) -> Unit
     }
 }
 
+/** The picked cover's bytes; too large (the server takes 20 MB) or unreadable is an [java.io.IOException] with the reason. */
+private suspend fun readCover(context: android.content.Context, uri: Uri): ByteArray = withContext(Dispatchers.IO) {
+    val size = context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
+    if (size > MAX_COVER_BYTES) throw java.io.IOException("Das Cover ist größer als 20 MB.")
+    val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: throw java.io.IOException("Cover nicht lesbar")
+    if (bytes.size > MAX_COVER_BYTES) throw java.io.IOException("Das Cover ist größer als 20 MB.")
+    bytes
+}
+
+private const val MAX_COVER_BYTES = 20L * 1024 * 1024
 private const val PREVIEW_DELAY_MS = 600L
