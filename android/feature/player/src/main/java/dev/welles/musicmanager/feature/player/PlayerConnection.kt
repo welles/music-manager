@@ -108,8 +108,9 @@ class PlayerConnection(private val context: Context, private val api: MusicManag
         val items = songs.map { SongItems.mediaItem(it) }
         withController { c ->
             c.shuffleModeEnabled = shuffle
-            val start = if (shuffle) songs.indices.random() else startIndex.coerceIn(songs.indices)
-            c.setMediaItems(items, start, 0)
+            // Shuffled: from the first song of the player's random order. A random index would start in the middle
+            // of that order, and only the rest of it would play.
+            if (shuffle) c.setMediaItems(items, /* resetPosition = */ true) else c.setMediaItems(items, startIndex.coerceIn(songs.indices), 0)
             c.prepare()
             c.play()
         }

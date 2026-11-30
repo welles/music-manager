@@ -19,10 +19,16 @@ class ConnectionMonitorTest {
         var fail = false
         val monitor = ConnectionMonitor(this, { if (fail) throw java.io.IOException("Funkloch") else 80L })
         assertEquals(Connection.Good, monitor.check())
-        assertEquals(80L, monitor.lastPingMs)
+        assertEquals(80L, monitor.reading.value.pingMs)
         fail = true
         assertEquals(Connection.Offline, monitor.check())
-        assertEquals(Connection.Offline, monitor.connection.value)
-        assertNull(monitor.lastPingMs)
+        assertEquals(Connection.Offline, monitor.reading.value.connection)
+        assertNull(monitor.reading.value.pingMs)
+    }
+
+    @Test
+    fun anHttpErrorStillMeansTheServerIsReachable() = runTest {
+        val monitor = ConnectionMonitor(this, { throw dev.welles.musicmanager.core.api.ApiException("Zugriff verweigert", 403) })
+        assertEquals(Connection.Good, monitor.check())
     }
 }

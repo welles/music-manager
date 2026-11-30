@@ -34,8 +34,8 @@ class LibraryTree(private val api: MusicManagerApi, private val packageName: Str
             RECENT -> api.albums(AlbumSort.Recent, 0, RECENT_COUNT).map(::albumItem).page(page, pageSize)
             ALBUMS -> albums(page, pageSize).map(::albumItem)
             ARTISTS -> api.artists().map(::artistItem).page(page, pageSize)
-            ARTIST -> (playRows(parentId) + artistAlbums(id!!).map(::albumItem)).page(page, pageSize)
-            PLAYLIST, ALBUM -> (playRows(parentId) + songs(parentId).map { songItem(parentId, it) }).page(page, pageSize)
+            ARTIST -> withPlayRows(parentId, artistAlbums(id!!).map(::albumItem)).page(page, pageSize)
+            PLAYLIST, ALBUM -> withPlayRows(parentId, songs(parentId).map { songItem(parentId, it) }).page(page, pageSize)
             else -> emptyList()
         }
     }
@@ -54,6 +54,9 @@ class LibraryTree(private val api: MusicManagerApi, private val packageName: Str
 
     private suspend fun artistAlbums(artistId: String): List<Album> =
         api.artist(artistId).albums.orEmpty().sortedByDescending { it.year ?: 0 }
+
+    /** The play rows above the entries of a folder; an empty folder has nothing to play. */
+    private fun withPlayRows(folder: String, entries: List<MediaItem>) = if (entries.isEmpty()) entries else playRows(folder) + entries
 
     /** "Alle abspielen" and "Zufällig abspielen" at the top of a folder. */
     private fun playRows(folder: String): List<MediaItem> = listOf(
