@@ -82,12 +82,14 @@ fun LibraryEditScreen(
     snackbar: SnackbarHostState,
     scope: CoroutineScope,
     songIds: List<String>,
+    /** Files by their library entry (those without a song ID), besides [songIds]. */
+    entryIds: List<Int> = emptyList(),
     onBack: () -> Unit,
     /** The preview is computed: on to its page. */
     onPreview: () -> Unit,
 ) {
-    val key = "edit-${songIds.joinToString(",")}"
-    val model = rememberLoad(key) { api.editForm(songIds) }
+    val key = "edit-${songIds.joinToString(",")}-${entryIds.joinToString(",")}"
+    val model = rememberLoad(key) { api.editForm(songIds, entryIds) }
     val edits = viewModel<EditEdits>(key = "$key-edits")
 
     fun preview() {

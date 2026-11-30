@@ -205,6 +205,7 @@ public static class AppApiEndpoints
         api.MapAppSettings();
         api.MapAppSpotify();
         api.MapAppRetag();
+        api.MapAppLibrary();
 
         // The APK the app updates itself with.
         api.MapGet("/app/apk", (AppRelease release) => ApkResult(release));
