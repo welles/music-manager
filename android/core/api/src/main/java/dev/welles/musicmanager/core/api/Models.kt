@@ -357,3 +357,52 @@ internal data class AssignReleaseBody(val fileIds: List<Int>, val releaseId: Str
 
 @Serializable
 internal data class SourceBody(val source: String)
+
+// Duplicates of new files.
+
+/** A library file a new file may duplicate ([kind] "duplicate") or that may be another version of it ("otherVersion"). */
+@Serializable
+data class DuplicateMatch(
+    val libraryEntryId: Int,
+    val relativePath: String,
+    val kind: String,
+    val reason: String,
+    val similarityPercent: Int? = null,
+    val title: String? = null,
+    val artist: String? = null,
+    val album: String? = null,
+    val date: String? = null,
+    val codec: String? = null,
+    val bitrateKbps: Int? = null,
+    val durationSeconds: Double? = null,
+    val fileSize: Long = 0,
+    val tagSource: String? = null,
+    val sameAudio: Boolean? = null,
+    val audioPercent: Int? = null,
+    val audioCheck: String? = null,
+)
+
+@Serializable
+data class DuplicateFile(
+    val id: Int,
+    val folder: String,
+    val fileName: String,
+    val tags: Tags? = null,
+    val codec: String? = null,
+    val bitrateKbps: Int? = null,
+    val durationSeconds: Double? = null,
+    val fileSize: Long = 0,
+    val source: String = "",
+    val audioPercent: Int? = null,
+    val safeToDiscard: Boolean = false,
+    val matches: List<DuplicateMatch> = emptyList(),
+)
+
+@Serializable
+data class Duplicates(val files: List<DuplicateFile> = emptyList(), val defaultPercent: Int = 98)
+
+@Serializable
+internal data class DuplicateDecisionBody(val decision: String, val libraryEntryId: Int? = null)
+
+@Serializable
+internal data class DiscardSimilarBody(val fileIds: List<Int>, val percent: Int)
