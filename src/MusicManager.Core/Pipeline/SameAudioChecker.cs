@@ -55,7 +55,7 @@ public sealed class SameAudioChecker(
     }
 
     /// <summary>
-    /// Compares the new file, converted to the library format (null: it could not be converted), with every
+    /// Compares the new file, converted to the library format (null: the new file is gone), with every
     /// <see cref="DuplicateKind.Duplicate"/> match and returns the matches with the result.
     /// </summary>
     public async Task<List<DuplicateMatch>> CheckAsync(string? convertedPath, List<DuplicateMatch> matches, CancellationToken ct)
