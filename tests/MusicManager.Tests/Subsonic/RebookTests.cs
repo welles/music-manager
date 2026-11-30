@@ -141,6 +141,11 @@ public class RebookTests
         app.AddFile(copy, Tags("Old"));
         await app.ScanAsync();
         var id = await FiledAsync(app, copy, Match("Old", trackNumber: 3));
+        await using (var setup = await app.Get<IDbContextFactory<AppDbContext>>().CreateDbContextAsync())
+        {
+            await setup.Files.Where(f => f.Id == id)
+                .ExecuteUpdateAsync(u => u.SetProperty(f => f.DuplicateDecision, DuplicateDecision.KeepBoth));
+        }
 
         await app.Get<ReviewService>().RebookExternalAsync(id, "deezer:Old");
 
@@ -160,25 +165,57 @@ public class RebookTests
         Assert.Equal(expected, MatchingPipeline.IsNumberedCopyOf(path, plain));
 
     [Fact]
-    public void TheFolderCoverMakesRoomOnlyWhenTheSongIsAloneInItsFolder()
+    public async Task TheFolderCoverIsReplacedOnlyWhenTheSongIsAloneAndTheNewCoverIsReady()
+    {
+        if (!await FfmpegTestTools.AvailableAsync()) return;
+        using var app = new SubsonicTestHost();
+        string Lib(params string[] parts) => Path.Combine([app.LibraryRoot, .. parts]);
+        var image = await FfmpegTestTools.ImageAsync(Path.Combine(app.Root, "new.png"), 300, 300);
+        var alone = Path.Combine("A", "Alone", "A - S.m4a");
+        app.AddFile(alone, Tags("Alone"));
+        File.WriteAllBytes(Lib("A", "Alone", "folder.jpg"), Jpeg);
+        var shared = Path.Combine("A", "Shared", "A - S.m4a");
+        app.AddFile(shared, Tags("Shared"));
+        app.AddFile(Path.Combine("A", "Shared", "A - T.m4a"), Tags("Shared", "T"));
+        File.WriteAllBytes(Lib("A", "Shared", "cover.jpg"), Jpeg);
+        await app.ScanAsync();
+
+        var covers = app.Get<AlbumCoverService>();
+        await covers.ReplaceForOnlySongAsync(alone, image, null, null, CancellationToken.None);
+        await covers.ReplaceForOnlySongAsync(shared, image, null, null, CancellationToken.None);
+
+        Assert.False(File.Exists(Lib("A", "Alone", "folder.jpg")));
+        Assert.NotEqual(Jpeg, File.ReadAllBytes(Lib("A", "Alone", "cover.jpg")));
+        Assert.Equal(Jpeg, File.ReadAllBytes(Lib("A", "Shared", "cover.jpg")));
+    }
+
+    [Fact]
+    public async Task TheFolderCoverStaysWhenNoNewCoverCanBeWritten()
     {
         using var app = new SubsonicTestHost();
         string Lib(params string[] parts) => Path.Combine([app.LibraryRoot, .. parts]);
         var alone = Path.Combine("A", "Alone", "A - S.m4a");
         app.AddFile(alone, Tags("Alone"));
         File.WriteAllBytes(Lib("A", "Alone", "cover.jpg"), Jpeg);
-        var shared = Path.Combine("A", "Shared", "A - S.m4a");
-        app.AddFile(shared, Tags("Shared"));
-        app.AddFile(Path.Combine("A", "Shared", "A - T.m4a"), Tags("Shared", "T"));
-        File.WriteAllBytes(Lib("A", "Shared", "cover.jpg"), Jpeg);
-
+        await app.ScanAsync();
         var covers = app.Get<AlbumCoverService>();
-        covers.TrashCoversOfOnlySong(alone);
-        covers.TrashCoversOfOnlySong(shared);
 
-        Assert.False(File.Exists(Lib("A", "Alone", "cover.jpg")));
-        Assert.True(File.Exists(Lib(alone)));
-        Assert.True(File.Exists(Lib("A", "Shared", "cover.jpg")));
+        // An image that cannot be read.
+        await covers.ReplaceForOnlySongAsync(alone, [1, 2, 3], null, null, CancellationToken.None);
+        Assert.Equal(Jpeg, File.ReadAllBytes(Lib("A", "Alone", "cover.jpg")));
+
+        // Folder covers switched off: an own cover is never touched.
+        var settings = app.Get<SettingsService>();
+        var s = await settings.GetCopyAsync();
+        s.WriteCoverJpg = false;
+        await settings.SaveAsync(s);
+        if (await FfmpegTestTools.AvailableAsync())
+        {
+            var image = await FfmpegTestTools.ImageAsync(Path.Combine(app.Root, "new.png"), 300, 300);
+            await covers.ReplaceForOnlySongAsync(alone, image, null, null, CancellationToken.None);
+        }
+
+        Assert.Equal(Jpeg, File.ReadAllBytes(Lib("A", "Alone", "cover.jpg")));
     }
 
     [Fact]

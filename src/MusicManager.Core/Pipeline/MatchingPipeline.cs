@@ -1009,7 +1009,8 @@ public sealed partial class MatchingPipeline(
 
         var to = file.TargetPath;
         // A copy filed with "keep both" ("… (2).m4a") keeps its numbered name while the other copy is at the plain path.
-        if (to != fromRelativePath && File.Exists(storage.LibraryPath(to)) && IsNumberedCopyOf(fromRelativePath, to))
+        if (file.DuplicateDecision == DuplicateDecision.KeepBoth && to != fromRelativePath && File.Exists(storage.LibraryPath(to))
+            && IsNumberedCopyOf(fromRelativePath, to))
             file.TargetPath = to = fromRelativePath;
         var moves = to != fromRelativePath;
         if (moves && File.Exists(storage.LibraryPath(to)))
@@ -1054,11 +1055,6 @@ public sealed partial class MatchingPipeline(
                 Storage.DeleteEmptyDirectories(Path.GetDirectoryName(path)!, storage.LibraryRoot);
             }
 
-            // The song stays in its folder but belongs to another release now: when it is alone there, the folder cover
-            // is the old release's and makes room for the new one.
-            if (!moves && (cover.Original != null || cover.FromArchive))
-                albumCovers.TrashCoversOfOnlySong(to);
-
             await libraryIndexer.UpsertAsync(to, fingerprint != null ? FingerprintMatcher.Decode(fingerprint) : null, CancellationToken.None,
                 replaces: moves ? fromRelativePath : null);
         }
@@ -1068,8 +1064,13 @@ public sealed partial class MatchingPipeline(
             AddEvent(file, $"Aufräumen nach dem Umbuchen fehlgeschlagen: {ex.Message}", EventLevel.Warning);
         }
 
-        await albumCovers.EnsureForSongAsync(to, cover.Original, cover.FromArchive ? file.FinalTags.MbReleaseId : null,
-            file.FinalTags.MbReleaseGroupId, CancellationToken.None);
+        var releaseId = cover.FromArchive ? file.FinalTags.MbReleaseId : null;
+        // The song stays in its folder but belongs to another release now: when it is alone there, the folder cover is the
+        // old release's and is replaced with the new one.
+        if (!moves && (cover.Original != null || releaseId != null))
+            await albumCovers.ReplaceForOnlySongAsync(to, cover.Original, releaseId, file.FinalTags.MbReleaseGroupId, CancellationToken.None);
+        else
+            await albumCovers.EnsureForSongAsync(to, cover.Original, releaseId, file.FinalTags.MbReleaseGroupId, CancellationToken.None);
     }
 
     /// <summary>
