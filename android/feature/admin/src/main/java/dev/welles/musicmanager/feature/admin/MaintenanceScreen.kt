@@ -125,8 +125,9 @@ fun MaintenanceScreen(
                     if (thumbnails) sq.thumbnailProgress else sq.progress, if (thumbnails) sq.thumbnailTotal else sq.total,
                     enabled = !sq.running, onStart = { confirmSquares = true },
                     status = when {
-                        thumbnails -> "${sq.phase}: ${sq.thumbnailProgress} von ${sq.thumbnailTotal} geprüft (${sq.squared} Bilder zugeschnitten)"
-                        sq.running -> "${sq.phase}: ${sq.progress} von ${sq.total} Bildern geprüft, ${sq.squared} zugeschnitten"
+                        // The phase comes only once the job has looked through the folders.
+                        thumbnails -> "${phase(sq.phase)}${sq.thumbnailProgress} von ${sq.thumbnailTotal} geprüft (${sq.squared} Bilder zugeschnitten)"
+                        sq.running -> "${phase(sq.phase)}${sq.progress} von ${sq.total} Bildern geprüft, ${sq.squared} zugeschnitten"
                         "squares" in started -> buildString {
                             append("${sq.total} Bilder geprüft, ${sq.squared} zugeschnitten")
                             if (sq.skipped > 0) append(", ${sq.skipped} geänderte Dateien übersprungen")
@@ -181,5 +182,7 @@ private fun Job(title: String, icon: ImageVector, running: Boolean, progress: In
         }
     }
 }
+
+private fun phase(phase: String?) = phase?.let { "$it: " }.orEmpty()
 
 private const val POLL_MS = 1_500L
