@@ -189,10 +189,13 @@ class MusicManagerApi(private val client: OkHttpClient, private val config: () -
     suspend fun manualPreview(form: ManualForm): List<String> =
         decode(send(Request.Builder().url(url("review/manual/preview")).post(body(form.body(null))).build()))
 
-    /** Tags the files of the form by hand and files them; [cover] is an image file's bytes. */
+    /**
+     * Tags the files of the form by hand and files them; [cover] is an image file's bytes. The server looks up genres
+     * and translations file by file before it answers, so this waits longer than other requests.
+     */
     suspend fun manualTag(form: ManualForm, cover: ByteArray?) {
         val encoded = cover?.let { java.util.Base64.getEncoder().encodeToString(it) }
-        send(Request.Builder().url(url("review/manual")).post(body(form.body(encoded))).build())
+        send(Request.Builder().url(url("review/manual")).post(body(form.body(encoded))).build(), longReadMs = LONG_MS)
     }
 
     private fun ManualForm.body(cover: String?) = ManualTagsBody(rows, album, albumArtist, date, genres, cover)
@@ -239,9 +242,10 @@ class MusicManagerApi(private val client: OkHttpClient, private val config: () -
 
     private inline fun <reified T> body(value: T): RequestBody = json.encodeToString(value).toRequestBody(jsonType)
 
-    private suspend fun send(request: Request, timeoutMs: Long? = null): String = withContext(Dispatchers.IO) {
+    private suspend fun send(request: Request, timeoutMs: Long? = null, longReadMs: Long? = null): String = withContext(Dispatchers.IO) {
         val (code, text) = try {
-            val call = client.newCall(request)
+            val call = (longReadMs?.let { client.newBuilder().readTimeout(it, java.util.concurrent.TimeUnit.MILLISECONDS).build() } ?: client)
+                .newCall(request)
             timeoutMs?.let { call.timeout().timeout(it, java.util.concurrent.TimeUnit.MILLISECONDS) }
             call.execute().use { it.code to it.body.string() }
         } catch (e: IOException) {
@@ -265,5 +269,8 @@ class MusicManagerApi(private val client: OkHttpClient, private val config: () -
 
     private companion object {
         val EMPTY = ByteArray(0).toRequestBody(null)
+
+        /** For requests the server works on a while before it answers. */
+        const val LONG_MS = 5 * 60_000L
     }
 }
