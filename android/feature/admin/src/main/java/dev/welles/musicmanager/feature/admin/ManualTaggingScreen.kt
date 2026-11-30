@@ -121,7 +121,13 @@ fun ManualTaggingScreen(
                 scope.launch { snackbar.showSnackbar("${current.rows.size} Datei(en) werden geschrieben und einsortiert") }
                 onLeave()
             } catch (e: ApiException) {
-                scope.launch { snackbar.showSnackbar(e.message ?: "Fehler") }
+                if (e.status == GATEWAY_TIMEOUT || e.cause is java.net.SocketTimeoutException) {
+                    // The server (or Cloudflare in front of it) gave up waiting, but it tags and files on regardless.
+                    scope.launch { snackbar.showSnackbar("Dauert länger – der Server sortiert die Dateien weiter ein") }
+                    onLeave()
+                } else {
+                    scope.launch { snackbar.showSnackbar(e.message ?: "Fehler") }
+                }
             } catch (e: java.io.IOException) {
                 scope.launch { snackbar.showSnackbar(e.message ?: "Cover nicht lesbar") }
             } catch (e: SecurityException) {
@@ -263,4 +269,7 @@ private suspend fun readCover(context: android.content.Context, uri: Uri): ByteA
 }
 
 private const val MAX_COVER_BYTES = 20L * 1024 * 1024
+
+/** Cloudflare's answer when the server takes longer than 100 s. */
+private const val GATEWAY_TIMEOUT = 524
 private const val PREVIEW_DELAY_MS = 600L
