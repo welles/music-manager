@@ -241,6 +241,15 @@ fun RetagScreen(
             }
         }
     }
+    // A new preview (here or elsewhere): what was unticked belongs to the old one. (Kept over a rotation.)
+    var deselectedFor by rememberSaveable { mutableStateOf<Int?>(null) }
+    LaunchedEffect(job?.generation) {
+        val generation = job?.generation ?: return@LaunchedEffect
+        if (deselectedFor != generation) {
+            deselected = emptyList()
+            deselectedFor = generation
+        }
+    }
     val open = job?.previews.orEmpty().filter { it.changed && !it.applied }
     val chosen = open.filter { it.entryId !in deselected }
 
@@ -249,7 +258,7 @@ fun RetagScreen(
         busy = true
         scope.launch {
             try {
-                api.applyRetag(chosen.map { it.entryId }, movePaths)
+                api.applyRetag(chosen.map { it.entryId }, movePaths, job!!.generation)
                 scope.launch { snackbar.showSnackbar("${chosen.size} Datei(en) werden geschrieben") }
             } catch (e: ApiException) {
                 scope.launch { snackbar.showSnackbar(e.message ?: "Fehler") }
@@ -301,6 +310,27 @@ fun RetagScreen(
                                 Text("Dateien bei geändertem Pfad verschieben", Modifier.weight(1f))
                                 Switch(movePaths, { movePaths = it })
                             }
+                            val discardable = j.previews.filter { it.canDiscardOutsideEdits && !it.applied }
+                            if (discardable.isNotEmpty()) {
+                                val discarding = discardable.any { it.discardsOutsideEdits }
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Externe Änderungen verwerfen (neu aus MusicBrainz, ${discardable.size} Datei(en))", Modifier.weight(1f))
+                                    Switch(discarding, { on ->
+                                        if (busy) return@Switch
+                                        busy = true
+                                        scope.launch {
+                                            try {
+                                                api.previewRetagFiles(j.previews.map { it.entryId }, on)
+                                            } catch (e: ApiException) {
+                                                scope.launch { snackbar.showSnackbar(e.message ?: "Fehler") }
+                                            } finally {
+                                                busy = false
+                                                model.refresh()
+                                            }
+                                        }
+                                    }, enabled = !busy)
+                                }
+                            }
                             Button(onClick = ::apply, enabled = !busy && chosen.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
                                 Icon(Icons.Default.Save, null, Modifier.size(ButtonDefaults.IconSize))
                                 Text("Übernehmen (${chosen.size})", Modifier.padding(start = 6.dp))
@@ -345,7 +375,8 @@ private fun PreviewCard(p: RetagPreview, selected: Boolean, onSelect: (Boolean) 
                     Text(after.ifEmpty { "–" }, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
                 }
             }
-            if (p.pathChanged) {
+            // Once written, the path may have stayed (moving was off): only an open change shows where it would go.
+            if (p.pathChanged && !p.applied) {
                 Text("Neuer Pfad", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(p.newRelativePath.orEmpty(), style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
             }

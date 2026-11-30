@@ -71,6 +71,9 @@ public sealed class RetagService(
     private string? _phase;
 
     public List<RetagPreview> Previews { get; private set; } = [];
+
+    /// <summary>Counts the previews started: a client that writes says which preview it saw.</summary>
+    public int Generation { get; private set; }
     public RetagState State => new(_lock.CurrentCount == 0, _phase, _progress, _total);
 
     /// <summary>
@@ -84,6 +87,7 @@ public sealed class RetagService(
     {
         if (!await _lock.WaitAsync(0)) return false;
         Previews = [];
+        Generation++;
         _ = Task.Run(async () =>
         {
             try

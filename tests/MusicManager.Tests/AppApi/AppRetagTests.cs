@@ -54,8 +54,12 @@ public class AppRetagTests
         // Nothing is written yet.
         Assert.Equal("One", TagIo.Read(path).Title);
 
-        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/v1/library/retag/apply", new { entryIds = new[] { 999 } })).StatusCode);
-        var applied = await client.PostAsJsonAsync("/api/v1/library/retag/apply", new { entryIds = new[] { entry.Id }, movePaths = false });
+        var generation = (await client.GetFromJsonAsync<JsonElement>("/api/v1/library/retag")).GetProperty("generation").GetInt32();
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/v1/library/retag/apply", new { entryIds = new[] { 999 }, generation })).StatusCode);
+        // A preview the app did not see is not written.
+        Assert.Equal(HttpStatusCode.Conflict,
+            (await client.PostAsJsonAsync("/api/v1/library/retag/apply", new { entryIds = new[] { entry.Id }, generation = generation - 1 })).StatusCode);
+        var applied = await client.PostAsJsonAsync("/api/v1/library/retag/apply", new { entryIds = new[] { entry.Id }, movePaths = false, generation });
         Assert.Equal(HttpStatusCode.Accepted, applied.StatusCode);
         var done = Assert.Single((await WaitAsync(client)).GetProperty("previews").EnumerateArray());
         Assert.True(done.GetProperty("applied").GetBoolean());

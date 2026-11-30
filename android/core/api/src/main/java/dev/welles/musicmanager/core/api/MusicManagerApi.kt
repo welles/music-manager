@@ -135,14 +135,19 @@ class MusicManagerApi(private val client: OkHttpClient, private val config: () -
 
     /** Starts the preview of retagging these songs with the current rules. */
     suspend fun previewRetag(songIds: List<String>, discardOutsideEdits: Boolean = false) {
-        send(Request.Builder().url(url("library/retag")).post(body(RetagBody(songIds, discardOutsideEdits))).build())
+        send(Request.Builder().url(url("library/retag")).post(body(RetagBody(songIds = songIds, discardOutsideEdits = discardOutsideEdits))).build())
+    }
+
+    /** Builds the preview of these library files again, e.g. discarding their outside edits. */
+    suspend fun previewRetagFiles(entryIds: List<Int>, discardOutsideEdits: Boolean) {
+        send(Request.Builder().url(url("library/retag")).post(body(RetagBody(entryIds = entryIds, discardOutsideEdits = discardOutsideEdits))).build())
     }
 
     suspend fun retagState(): RetagState = get("library/retag")
 
     /** Writes the chosen changes of the preview; with [movePaths] files whose path changes are moved. */
-    suspend fun applyRetag(entryIds: List<Int>, movePaths: Boolean) {
-        send(Request.Builder().url(url("library/retag/apply")).post(body(RetagApplyBody(entryIds, movePaths))).build())
+    suspend fun applyRetag(entryIds: List<Int>, movePaths: Boolean, generation: Int) {
+        send(Request.Builder().url(url("library/retag/apply")).post(body(RetagApplyBody(entryIds, movePaths, generation))).build())
     }
 
     suspend fun spotify(): SpotifyOverview = get("spotify")

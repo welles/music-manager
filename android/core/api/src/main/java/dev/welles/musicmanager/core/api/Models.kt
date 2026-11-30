@@ -611,10 +611,10 @@ internal data class EditRowBody(val entryId: Int, val track: Int?, val title: St
 internal data class EditBody(val rows: List<EditRowBody>, val album: String?, val albumArtists: String?, val date: String?, val genres: String?)
 
 @Serializable
-internal data class RetagBody(val songIds: List<String>, val discardOutsideEdits: Boolean)
+internal data class RetagBody(val songIds: List<String> = emptyList(), val entryIds: List<Int> = emptyList(), val discardOutsideEdits: Boolean)
 
 @Serializable
-internal data class RetagApplyBody(val entryIds: List<Int>, val movePaths: Boolean)
+internal data class RetagApplyBody(val entryIds: List<Int>, val movePaths: Boolean, val generation: Int)
 
 @Serializable
 data class TagField(val name: String, val values: List<String> = emptyList())
@@ -644,5 +644,7 @@ data class RetagState(
     val phase: String? = null,
     val progress: Int = 0,
     val total: Int = 0,
+    /** Which preview this is; writing names it, so a preview replaced meanwhile is not written. */
+    val generation: Int = 0,
     val previews: List<RetagPreview> = emptyList(),
 )
