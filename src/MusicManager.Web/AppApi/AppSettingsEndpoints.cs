@@ -1,0 +1,81 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
+using Microsoft.Extensions.Options;
+using MusicManager.Core.Configuration;
+using MusicManager.Core.Pipeline;
+
+namespace MusicManager.Web.AppApi;
+
+/// <summary>Which outside services have their keys: the web page greys out what needs a missing one.</summary>
+public sealed record SettingsKeysDto(bool Anthropic, bool LastFm, bool Spotify, bool AcoustId);
+
+/// <summary>
+/// The settings ("Einstellungen") in the app: all of <see cref="AppSettings"/> as one JSON object (camelCase names,
+/// enums as camelCase strings). The app edits the fields it knows and sends the whole object back, so fields it does not
+/// know (a newer server) stay as they are.
+/// </summary>
+public static class AppSettingsEndpoints
+{
+    private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web)
+    {
+        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },
+    };
+
+    public static void MapAppSettings(this RouteGroupBuilder api)
+    {
+        api.MapGet("/settings", async (SettingsService settings, CancellationToken ct) =>
+            Results.Json(JsonSerializer.SerializeToNode(await settings.GetCopyAsync(ct), Options), Options));
+
+        api.MapGet("/settings/keys", (IOptions<MusicManagerOptions> options) =>
+        {
+            var o = options.Value;
+            return AppApiEndpoints.Json(new SettingsKeysDto(
+                !string.IsNullOrWhiteSpace(o.AnthropicApiKey), !string.IsNullOrWhiteSpace(o.LastFmApiKey),
+                !string.IsNullOrWhiteSpace(o.SpotifyClientId) && !string.IsNullOrWhiteSpace(o.SpotifyClientSecret),
+                !string.IsNullOrWhiteSpace(o.AcoustIdApiKey)));
+        });
+
+        api.MapPut("/settings", async (JsonObject body, SettingsService settings, CancellationToken ct) =>
+        {
+            AppSettings? changed;
+            try
+            {
+                changed = body.Deserialize<AppSettings>(Options);
+            }
+            catch (JsonException e)
+            {
+                return AppApiEndpoints.Error(StatusCodes.Status400BadRequest, $"Ungültige Einstellungen: {e.Message}");
+            }
+
+            if (changed == null) return AppApiEndpoints.Error(StatusCodes.Status400BadRequest, "Keine Einstellungen");
+            if (Problem(changed) is { } problem) return AppApiEndpoints.Error(StatusCodes.Status400BadRequest, problem);
+            await settings.SaveAsync(changed, ct);
+            return Results.Json(JsonSerializer.SerializeToNode(await settings.GetCopyAsync(ct), Options), Options);
+        });
+    }
+
+    /// <summary>The limits of the web page's fields; the first one broken, in its words.</summary>
+    private static string? Problem(AppSettings s)
+    {
+        static bool Unit(double v) => v is >= 0 and <= 1;
+        if (s.InboxQuietSeconds < 0) return "Ruhezeit darf nicht negativ sein.";
+        if (s.InboxScanIntervalSeconds < 2) return "Scan-Intervall: mindestens 2 s.";
+        if (s.TrashRetentionDays < 0) return "Papierkorb aufbewahren: nicht negativ.";
+        if (!Unit(s.AcoustIdMinScore)) return "AcoustID-Mindestscore: zwischen 0 und 1.";
+        if (s.TextSearchMinScore is < 0 or > 100) return "Textsuche-Mindestscore: zwischen 0 und 100.";
+        if (s.MaxRecordingsPerFile < 1) return "Max. Recordings je Datei: mindestens 1.";
+        if (s.LengthToleranceSeconds < 0) return "Längentoleranz: nicht negativ.";
+        if (s.ScoreMarginThreshold < 0) return "Mindestabstand zum Zweiten: nicht negativ.";
+        if (!Unit(s.MinCandidateConfidence)) return "Mindest-Bewertung: zwischen 0 und 1.";
+        if (s.ReportUnstarSeconds is < 0 or > 120) return "Melden per Favorit: zwischen 0 und 120 s.";
+        if (s.CoverSize < 100) return "Cover-Größe: mindestens 100 px.";
+        if (s.AacBitrateKbps is < 64 or > 512) return "AAC-Bitrate: zwischen 64 und 512 kbps.";
+        if (s.MaxGenres < 0) return "Max. Genres: nicht negativ.";
+        if (s.MinGenreUsagePercent is < 0 or > 100) return "Mindestanteil: zwischen 0 und 100 %.";
+        if (!Unit(s.ExternalMinScore)) return "Mindest-Übereinstimmung: zwischen 0 und 1.";
+        if (!Unit(s.AiMinConfidence)) return "Mindest-Sicherheit KI: zwischen 0 und 1.";
+        if (s.AudioExtensions.Count == 0) return "Mindestens eine Audio-Dateiendung.";
+        return null;
+    }
+}
