@@ -121,6 +121,48 @@ class MusicManagerApi(private val client: OkHttpClient, private val config: () -
 
     suspend fun settingsKeys(): SettingsKeys = get("settings/keys")
 
+    suspend fun spotify(): SpotifyOverview = get("spotify")
+
+    /** The Spotify account's playlists to add; Spotify answers slowly for many, so this waits longer. */
+    suspend fun spotifyAvailable(): List<SpotifyAvailable> =
+        decode(send(Request.Builder().url(url("spotify/available")).build(), longReadMs = LONG_MS))
+
+    /** Adds a Spotify playlist; the server fetches its tracks before it answers. */
+    suspend fun addSpotifyPlaylist(spotifyId: String): SpotifyPlaylist =
+        decode(send(Request.Builder().url(url("spotify/playlists")).post(body(SpotifyAddBody(spotifyId))).build(), longReadMs = LONG_MS))
+
+    suspend fun spotifyPlaylist(id: Int): SpotifyPlaylistDetail = get("spotify/playlists/$id")
+
+    suspend fun removeSpotifyPlaylist(id: Int) {
+        send(Request.Builder().url(url("spotify/playlists/$id")).delete().build())
+    }
+
+    suspend fun syncSpotify() {
+        send(Request.Builder().url(url("spotify/sync")).post(EMPTY).build())
+    }
+
+    suspend fun setSpotifyMissing(enabled: Boolean) {
+        send(Request.Builder().url(url("spotify/missing")).put(body(SpotifyMissingBody(enabled))).build())
+    }
+
+    suspend fun disconnectSpotify() {
+        send(Request.Builder().url(url("spotify/disconnect")).post(EMPTY).build())
+    }
+
+    /** Hands a missing track to MusicFab, which downloads it into the inbox. */
+    suspend fun requestFromMusicFab(spotifyTrackId: String, playlistId: Int?) {
+        send(Request.Builder().url(url("spotify/musicfab")).post(body(MusicFabTrackBody(spotifyTrackId, playlistId))).build())
+    }
+
+    /** The web page that logs in to Spotify (it needs Spotify's redirect back to the server), for the browser. */
+    fun spotifyConnectUrl(): String? = runCatching { base().newBuilder().addPathSegments("spotify/connect").build().toString() }.getOrNull()
+
+    /** The cover of a Spotify playlist, through the web app. */
+    fun spotifyCoverUrl(id: Int, version: String?): String? = runCatching {
+        base().newBuilder().addPathSegments("api/playlists/spotify/$id/cover").addQueryParameter("size", "300")
+            .apply { version?.let { addQueryParameter("v", it) } }.build().toString()
+    }.getOrNull()
+
     suspend fun rules(): Rules = get("rules")
 
     /** Saves a new ([ArtistRule.id] null) or changed rule; the answer has its ID. */

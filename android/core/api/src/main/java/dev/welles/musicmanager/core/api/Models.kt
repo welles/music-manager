@@ -509,3 +509,81 @@ internal data class RuleTestBody(val artist: String, val title: String)
 /** Which outside services have their keys on the server; settings that need a missing one do nothing. */
 @Serializable
 data class SettingsKeys(val anthropic: Boolean = false, val lastFm: Boolean = false, val spotify: Boolean = false, val acoustId: Boolean = false)
+
+@Serializable
+data class SpotifyAccount(
+    val userId: String,
+    val displayName: String? = null,
+    val canWritePlaylists: Boolean = false,
+    val canReadLikedSongs: Boolean = false,
+    val missingPlaylistEnabled: Boolean = false,
+    val missingPlaylistId: String? = null,
+)
+
+@Serializable
+data class SpotifySync(val running: Boolean = false, val current: String? = null, val lastRun: String? = null)
+
+@Serializable
+data class SpotifyMissing(val count: Int? = null, val error: String? = null, val at: String? = null)
+
+/** A Spotify playlist kept in step; [playlistId] is its ID among the player's playlists. */
+@Serializable
+data class SpotifyPlaylist(
+    val id: Int,
+    val playlistId: String,
+    val spotifyId: String,
+    val name: String,
+    val ownerName: String? = null,
+    val description: String? = null,
+    val tracks: Int = 0,
+    val matched: Int = 0,
+    val syncedAt: String? = null,
+    val syncError: String? = null,
+)
+
+@Serializable
+data class SpotifyOverview(
+    val configured: Boolean = false,
+    val account: SpotifyAccount? = null,
+    val sync: SpotifySync = SpotifySync(),
+    val missing: SpotifyMissing? = null,
+    val missingPlaylistName: String = "",
+    val playlists: List<SpotifyPlaylist> = emptyList(),
+    val musicFab: Boolean = false,
+)
+
+/** A playlist of the Spotify account; [readable]: Spotify gives out its tracks (own or shared). */
+@Serializable
+data class SpotifyAvailable(
+    val spotifyId: String,
+    val name: String,
+    val ownerName: String? = null,
+    val tracks: Int = 0,
+    val readable: Boolean = false,
+    val added: Boolean = false,
+)
+
+/** A track of a Spotify playlist; [songId] when the library has it. */
+@Serializable
+data class SpotifyTrack(
+    val position: Int,
+    val title: String,
+    val artist: String = "",
+    val album: String? = null,
+    val durationMs: Int? = null,
+    val imageUrl: String? = null,
+    val spotifyTrackId: String? = null,
+    val songId: String? = null,
+)
+
+@Serializable
+data class SpotifyPlaylistDetail(val playlist: SpotifyPlaylist, val tracks: List<SpotifyTrack> = emptyList())
+
+@Serializable
+internal data class SpotifyAddBody(val spotifyId: String)
+
+@Serializable
+internal data class SpotifyMissingBody(val enabled: Boolean)
+
+@Serializable
+internal data class MusicFabTrackBody(val spotifyTrackId: String, val playlistId: Int?)

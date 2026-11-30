@@ -203,6 +203,7 @@ public static class AppApiEndpoints
         api.MapAppTrash();
         api.MapAppRules();
         api.MapAppSettings();
+        api.MapAppSpotify();
 
         // The APK the app updates itself with.
         api.MapGet("/app/apk", (AppRelease release) => ApkResult(release));
