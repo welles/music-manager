@@ -141,6 +141,13 @@ public sealed class SongReportService(IDbContextFactory<AppDbContext> dbFactory,
         return [.. open, .. done];
     }
 
+    /// <summary>The songs that have an open report (the app shows them with a filled flag).</summary>
+    public async Task<HashSet<string>> OpenSongIdsAsync(CancellationToken ct = default)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        return (await db.SongReports.AsNoTracking().Where(r => r.ResolvedAt == null).Select(r => r.SongId).ToListAsync(ct)).ToHashSet();
+    }
+
     public async Task<int> CountOpenAsync(CancellationToken ct = default)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
