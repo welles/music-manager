@@ -189,6 +189,16 @@ the "Meldungen" page, a long press asks for a note first, and the snackbar offer
 "Melden …" in their menu. The notification has a heart and a report button. Favorites and reports are separate: an
 unstar never reports.
 
+Android Auto: the playback service is a media library for the car with four tabs (playlists, recently played,
+albums, artists), folders and songs; a tap on a song plays its folder from there. The car's search and voice requests
+("Hey Google, spiele … in Music Manager") look in the library: an exact artist or album name plays that, otherwise the
+matching songs. Heart and flag sit next to the controls. Covers reach the car and the system's media controls through
+the app's content provider (`content://<package>.covers/<id>`), which fetches them with the app's keys. The browse
+tree is checked by `CarBrowseTest` (instrumented, against a set-up app: `./gradlew :app:assembleDebugAndroidTest`,
+install, then `adb shell am instrument -w -e class dev.welles.musicmanager.CarBrowseTest
+dev.welles.musicmanager.debug.test/androidx.test.runner.AndroidJUnitRunner`). In the Desktop Head Unit it needs the
+Android Auto app from the Play Store (the emulator's stub is not enough).
+
 Statistics: the app reports a start when a song begins to play and a play once it was actually listened to for half
 its length or four minutes, whichever is first (songs under 30 s: 90 %). Only time spent playing counts, not seeking
 or pauses, so skipping an outro after that point still counts as played; a start without a play is a skip (a play

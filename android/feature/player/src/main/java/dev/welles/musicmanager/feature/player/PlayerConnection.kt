@@ -105,7 +105,7 @@ class PlayerConnection(private val context: Context, private val api: MusicManag
     /** Replaces the queue with [songs] and plays from [startIndex]; [shuffle] plays them in random order. */
     fun play(songs: List<Song>, startIndex: Int = 0, shuffle: Boolean = false) {
         if (songs.isEmpty()) return
-        val items = songs.map { SongItems.mediaItem(it, api) }
+        val items = songs.map { SongItems.mediaItem(it) }
         withController { c ->
             c.shuffleModeEnabled = shuffle
             val start = if (shuffle) songs.indices.random() else startIndex.coerceIn(songs.indices)
@@ -118,12 +118,12 @@ class PlayerConnection(private val context: Context, private val api: MusicManag
     /** Puts [songs] right after the current song. */
     fun playNext(songs: List<Song>) = withController { c ->
         if (c.mediaItemCount == 0) return@withController play(songs)
-        c.addMediaItems(c.currentMediaItemIndex + 1, songs.map { SongItems.mediaItem(it, api) })
+        c.addMediaItems(c.currentMediaItemIndex + 1, songs.map { SongItems.mediaItem(it) })
     }
 
     fun addToQueue(songs: List<Song>) = withController { c ->
         if (c.mediaItemCount == 0) return@withController play(songs)
-        c.addMediaItems(songs.map { SongItems.mediaItem(it, api) })
+        c.addMediaItems(songs.map { SongItems.mediaItem(it) })
     }
 
     fun togglePlay() = withController { c ->

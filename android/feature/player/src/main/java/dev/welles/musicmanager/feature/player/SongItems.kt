@@ -6,7 +6,6 @@ import android.util.LruCache
 import androidx.core.net.toUri
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
-import dev.welles.musicmanager.core.api.MusicManagerApi
 import dev.welles.musicmanager.core.api.Song
 import kotlinx.serialization.json.Json
 
@@ -25,7 +24,7 @@ object SongItems {
 
     fun songId(uri: Uri): String? = if (uri.scheme == SCHEME && uri.host == SONG) uri.lastPathSegment else null
 
-    fun mediaItem(song: Song, api: MusicManagerApi): MediaItem {
+    fun mediaItem(song: Song): MediaItem {
         val extras = Bundle().apply { putString(SONG, json.encodeToString(song)) }
         val metadata = MediaMetadata.Builder()
             .setTitle(song.title)
@@ -37,7 +36,8 @@ object SongItems {
             .setReleaseYear(song.year)
             .setGenre(song.genres.firstOrNull())
             .setDurationMs(song.duration * 1000L)
-            .setArtworkUri(song.coverId?.let { runCatching { api.coverUrl(it, COVER_SIZE).toString().toUri() }.getOrNull() })
+            // Through the cover provider: the car and the system cannot send the app's keys themselves.
+            .setArtworkUri(CoverProvider.uri(song.coverId, COVER_SIZE))
             .setIsPlayable(true)
             .setIsBrowsable(false)
             .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)

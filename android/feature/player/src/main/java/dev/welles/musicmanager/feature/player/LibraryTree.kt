@@ -1,0 +1,170 @@
+package dev.welles.musicmanager.feature.player
+
+import android.os.Bundle
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.session.MediaConstants
+import dev.welles.musicmanager.core.api.Album
+import dev.welles.musicmanager.core.api.AlbumSort
+import dev.welles.musicmanager.core.api.Artist
+import dev.welles.musicmanager.core.api.MusicManagerApi
+import dev.welles.musicmanager.core.api.Playlist
+import dev.welles.musicmanager.core.api.Song
+
+/**
+ * What Android Auto (and any other media browser) can browse: four tabs (playlists, recently played, albums, artists),
+ * their folders and songs, and the search. A song in a folder has the ID `<folder>|<song>`, so a tap plays the whole
+ * folder from that song.
+ */
+class LibraryTree(private val api: MusicManagerApi) {
+    /** The tabs of the car; Android Auto shows at most four. */
+    fun tabs(): List<MediaItem> = listOf(
+        folder(PLAYLISTS, "Playlists", style = MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_LIST_ITEM),
+        folder(RECENT, "Zuletzt gehört", style = MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_GRID_ITEM),
+        folder(ALBUMS, "Alben", style = MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_GRID_ITEM),
+        folder(ARTISTS, "Künstler", style = MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_LIST_ITEM),
+    )
+
+    /** The children of [parentId], one page of them. */
+    suspend fun children(parentId: String, page: Int, pageSize: Int): List<MediaItem> {
+        val (kind, id) = split(parentId)
+        return when (kind) {
+            ROOT -> tabs()
+            PLAYLISTS -> api.playlists().map(::playlistItem).page(page, pageSize)
+            RECENT -> api.albums(AlbumSort.Recent, 0, RECENT_COUNT).map(::albumItem).page(page, pageSize)
+            ALBUMS -> api.albums(AlbumSort.Alphabetical, page * pageSize, pageSize).map(::albumItem)
+            ARTISTS -> api.artists().map(::artistItem).page(page, pageSize)
+            ARTIST -> api.artist(id!!).albums.orEmpty().sortedByDescending { it.year ?: 0 }.map(::albumItem).page(page, pageSize)
+            PLAYLIST, ALBUM -> songs(parentId).map { songItem(parentId, it) }.page(page, pageSize)
+            else -> emptyList()
+        }
+    }
+
+    /** The songs of a folder that holds songs (playlist, album, search result). */
+    suspend fun songs(folderId: String): List<Song> {
+        val (kind, id) = split(folderId)
+        return when (kind) {
+            PLAYLIST -> api.playlist(id!!).songs.orEmpty()
+            ALBUM -> api.album(id!!).songs.orEmpty()
+            SEARCH -> api.search(id!!, SEARCH_COUNT).songs
+            else -> emptyList()
+        }
+    }
+
+    /** One item, for a browser that asks for it by ID. */
+    suspend fun item(mediaId: String): MediaItem? {
+        songInFolder(mediaId)?.let { (folder, songId) -> return songItem(folder, api.song(songId)) }
+        val (kind, id) = split(mediaId)
+        return when (kind) {
+            ROOT -> root()
+            PLAYLISTS, RECENT, ALBUMS, ARTISTS -> tabs().first { it.mediaId == kind }
+            PLAYLIST -> playlistItem(api.playlist(id!!))
+            ALBUM -> albumItem(api.album(id!!))
+            ARTIST -> artistItem(api.artist(id!!))
+            else -> null
+        }
+    }
+
+    /** Search results for the car's search screen: songs first, then albums and artists. */
+    suspend fun search(query: String): List<MediaItem> {
+        val result = api.search(query, SEARCH_COUNT)
+        val folder = "$SEARCH:$query"
+        return result.songs.map { songItem(folder, it) } + result.albums.map(::albumItem) + result.artists.map(::artistItem)
+    }
+
+    /**
+     * Songs for a voice request ("Hey Google, spiele … in Music Manager"): the matching songs, else the best album,
+     * else the best artist's albums. Without a query (just "play music"): recently played albums.
+     */
+    suspend fun playFromSearch(query: String): List<Song> {
+        if (query.isBlank()) {
+            return api.albums(AlbumSort.Recent, 0, 5).flatMap { api.album(it.id).songs.orEmpty() }
+        }
+        val result = api.search(query, SEARCH_COUNT)
+        // A name that matches an artist or album exactly means that one, not songs that happen to contain the words.
+        result.artists.firstOrNull { it.name.equals(query, ignoreCase = true) }?.let { return artistSongs(it) }
+        result.albums.firstOrNull { it.name.equals(query, ignoreCase = true) }?.let { return api.album(it.id).songs.orEmpty() }
+        if (result.songs.isNotEmpty()) return result.songs
+        result.albums.firstOrNull()?.let { return api.album(it.id).songs.orEmpty() }
+        return result.artists.firstOrNull()?.let { artistSongs(it) }.orEmpty()
+    }
+
+    private suspend fun artistSongs(artist: Artist): List<Song> =
+        api.artist(artist.id).albums.orEmpty().sortedByDescending { it.year ?: 0 }.take(ARTIST_ALBUMS).flatMap { api.album(it.id).songs.orEmpty() }
+
+    fun root(): MediaItem = folder(ROOT, "Music Manager", style = null)
+
+    private fun folder(id: String, title: String, style: Int?, subtitle: String? = null, cover: String? = null): MediaItem {
+        val extras = style?.let {
+            Bundle().apply {
+                putInt(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_BROWSABLE, it)
+                putInt(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_PLAYABLE, MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_LIST_ITEM)
+            }
+        }
+        return MediaItem.Builder()
+            .setMediaId(id)
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle(title)
+                    .setSubtitle(subtitle)
+                    .setArtworkUri(CoverProvider.uri(cover, COVER_SIZE))
+                    .setIsBrowsable(true)
+                    .setIsPlayable(false)
+                    .setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_MIXED)
+                    .apply { extras?.let(::setExtras) }
+                    .build(),
+            )
+            .build()
+    }
+
+    private fun playlistItem(p: Playlist) = folder("$PLAYLIST:${p.id}", p.name, style = null, subtitle = "${p.songCount} Titel", cover = p.coverId)
+        .withType(MediaMetadata.MEDIA_TYPE_PLAYLIST)
+
+    private fun albumItem(a: Album) =
+        folder("$ALBUM:${a.id}", a.name, style = null, subtitle = listOfNotNull(a.artist, a.year?.toString()).joinToString(" · "), cover = a.coverId)
+            .withType(MediaMetadata.MEDIA_TYPE_ALBUM)
+
+    private fun artistItem(a: Artist) = folder("$ARTIST:${a.id}", a.name, style = null, cover = a.coverId)
+        .withType(MediaMetadata.MEDIA_TYPE_ARTIST)
+
+    /** A song shown in a folder: playable, with the folder in its ID. */
+    private fun songItem(folder: String, song: Song): MediaItem {
+        val item = SongItems.mediaItem(song)
+        return item.buildUpon().setMediaId("$folder$SEP${song.id}").build()
+    }
+
+    private fun MediaItem.withType(type: Int) =
+        buildUpon().setMediaMetadata(mediaMetadata.buildUpon().setMediaType(type).build()).build()
+
+    companion object {
+        const val ROOT = "root"
+        const val PLAYLISTS = "playlists"
+        const val RECENT = "recent"
+        const val ALBUMS = "albums"
+        const val ARTISTS = "artists"
+        private const val PLAYLIST = "playlist"
+        private const val ALBUM = "album"
+        private const val ARTIST = "artist"
+        private const val SEARCH = "search"
+        private const val SEP = '|'
+
+        private const val COVER_SIZE = 400
+        private const val RECENT_COUNT = 60
+        private const val SEARCH_COUNT = 50
+        private const val ARTIST_ALBUMS = 5
+
+        /** `kind:id` → (kind, id); a tab has no id. */
+        private fun split(id: String): Pair<String, String?> =
+            id.indexOf(':').let { if (it < 0) id to null else id.substring(0, it) to id.substring(it + 1) }
+
+        /** `<folder>|<song>` → (folder, song); null for anything else. */
+        fun songInFolder(mediaId: String): Pair<String, String>? {
+            val at = mediaId.lastIndexOf(SEP)
+            if (at <= 0 || at == mediaId.lastIndex) return null
+            return mediaId.substring(0, at) to mediaId.substring(at + 1)
+        }
+
+        private fun <T> List<T>.page(page: Int, size: Int): List<T> =
+            if (size <= 0 || size == Int.MAX_VALUE) this else drop(page * size).take(size)
+    }
+}
