@@ -135,18 +135,18 @@ class MusicManagerApi(private val client: OkHttpClient, private val config: () -
     /** Moves the file to the trash without filing it. */
     suspend fun discard(fileId: Int) = postNoContent("files/$fileId/discard", null)
 
-    /** Tags the files with their best Spotify/Deezer/YouTube match. */
-    suspend fun applyExternal(fileIds: List<Int>): BatchResult =
+    /** Tags the files with their best Spotify/Deezer/YouTube match; runs on the server. */
+    suspend fun applyExternal(fileIds: List<Int>): BatchStarted =
         decode(send(Request.Builder().url(url("review/external")).post(body(FileIdsBody(fileIds))).build()))
 
-    /** Files every file without a MusicBrainz candidate that has a 100 % match at [source] (deezer, spotify). */
-    suspend fun applyPerfect(source: String): BatchResult =
+    /** Files every file without a MusicBrainz candidate that has a 100 % match at [source] (deezer, spotify); runs on the server. */
+    suspend fun applyPerfect(source: String): BatchStarted =
         decode(send(Request.Builder().url(url("review/perfect")).post(body(SourceBody(source))).build()))
 
     suspend fun searchReleases(query: String): List<ReleaseHit> = get("releases/search", "q" to query)
 
-    /** Files the files with a release found by search. */
-    suspend fun assignRelease(fileIds: List<Int>, releaseId: String): BatchResult =
+    /** Files the files with a release found by search; runs on the server. */
+    suspend fun assignRelease(fileIds: List<Int>, releaseId: String): BatchStarted =
         decode(send(Request.Builder().url(url("review/release")).post(body(AssignReleaseBody(fileIds, releaseId))).build()))
 
     /** A cover of a file of the pipeline ("original" or "result"), through the web app (behind the same access). */

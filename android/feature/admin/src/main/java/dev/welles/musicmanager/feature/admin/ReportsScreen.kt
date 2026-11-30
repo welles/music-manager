@@ -39,6 +39,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -89,9 +90,9 @@ fun ReportsScreen(
     val model = rememberLoad("reports") { api.reports() }
     val refreshing by model.refreshing.collectAsStateWithLifecycle()
     var tab by rememberSaveable { mutableStateOf(0) }
+    val notes = viewModel { NotesModel(NoteEdits(api, appScope, onError = {})) }.edits
     // The model outlives a rotation; its errors go to whichever page shows now.
-    val showError by rememberUpdatedState<(String) -> Unit> { message -> scope.launch { snackbar.showSnackbar(message) } }
-    val notes = viewModel { NotesModel(NoteEdits(api, appScope, onError = { showError(it) })) }.edits
+    SideEffect { notes.onError = { message -> scope.launch { snackbar.showSnackbar(message) } } }
     // Leaving the page (and on rotation, which is harmless): save what was typed, against the notes loaded last.
     val lastNotes by rememberUpdatedState((model.state.collectAsStateWithLifecycle().value as? Load.Done)?.value.orEmpty().associate { it.id to it.note })
     DisposableEffect(notes) { onDispose { notes.saveAll(lastNotes) } }
@@ -158,6 +159,7 @@ fun ReportsScreen(
                                 },
                                 onDelete = {
                                     change("Meldung gelöscht") {
+                                        notes.hold(report.id)
                                         api.deleteReport(report.id)
                                         notes.drop(report.id)
                                         if (report.resolvedAt == null) onReportedChanged(report.songId, false)

@@ -306,6 +306,8 @@ data class FileDetail(
     val statusReason: String? = null,
     val open: Boolean = false,
     val filed: Boolean = false,
+    /** "Vorschau bestätigen" is possible: waiting for review with a chosen candidate (as on the web page). */
+    val canApprove: Boolean = false,
     val original: Tags? = null,
     val cleaned: Tags? = null,
     val final: Tags? = null,
@@ -322,6 +324,10 @@ data class FileDetail(
 
 @Serializable
 data class BatchResult(val done: Int, val problems: List<String> = emptyList())
+
+/** A batch the server runs in the background; [files] it works on (0: it finds them itself). */
+@Serializable
+data class BatchStarted(val files: Int = 0)
 
 @Serializable
 data class ReleaseHit(

@@ -22,6 +22,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -43,13 +49,19 @@ fun FileAudio(url: String?, client: OkHttpClient, onStart: () -> Unit, modifier:
     if (url == null) return
     val context = LocalContext.current
     val player = remember(url) {
-        ExoPlayer.Builder(context).setMediaSourceFactory(DefaultMediaSourceFactory(OkHttpDataSource.Factory(client))).build()
+        ExoPlayer.Builder(context)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(OkHttpDataSource.Factory(client)))
+            // With audio focus: the music player pauses while a file is listened to, and the other way round.
+            .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
+            .build()
             .apply { setMediaItem(MediaItem.fromUri(url)) }
     }
-    var playing by remember { mutableStateOf(false) }
-    var progress by remember { mutableFloatStateOf(0f) }
-    var position by remember { mutableStateOf(0L) }
-    var error by remember { mutableStateOf<String?>(null) }
+    var playing by remember(url) { mutableStateOf(false) }
+    var progress by remember(url) { mutableFloatStateOf(0f) }
+    var position by remember(url) { mutableStateOf(0L) }
+    var error by remember(url) { mutableStateOf<String?>(null) }
+    // The app goes to the background: stop listening.
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { player.pause() }
     DisposableEffect(player) {
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -79,6 +91,7 @@ fun FileAudio(url: String?, client: OkHttpClient, onStart: () -> Unit, modifier:
             if (player.isPlaying) player.pause()
             else {
                 onStart()
+                error = null
                 if (player.playbackState == Player.STATE_IDLE) player.prepare()
                 if (player.playbackState == Player.STATE_ENDED) player.seekTo(0)
                 player.play()
@@ -86,7 +99,10 @@ fun FileAudio(url: String?, client: OkHttpClient, onStart: () -> Unit, modifier:
         }) {
             Icon(if (playing) Icons.Default.Pause else Icons.Default.PlayArrow, if (playing) "Anhören anhalten" else "Datei anhören")
         }
-        LinearProgressIndicator(progress = { progress }, modifier = Modifier.weight(1f))
+        LinearProgressIndicator(
+            progress = { progress },
+            modifier = Modifier.weight(1f).semantics { contentDescription = "Abgespielt ${formatDuration(position / 1000)}" },
+        )
         Text(" ${formatDuration(position / 1000)}", style = MaterialTheme.typography.labelSmall)
     }
     error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }

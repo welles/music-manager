@@ -189,11 +189,12 @@ private fun MainScreen(container: AppContainer, onOpenSetup: () -> Unit) {
                         onBack = { nav.popBackStack() },
                     )
                 }
-                composable(Routes.FILE, arguments = listOf(navArgument("id") { type = NavType.IntType })) {
+                composable(Routes.FILE, arguments = listOf(navArgument("id") { type = NavType.IntType })) { entry ->
                     FileScreen(
-                        container.api, container.httpClient, snackbar, scope, fileId = it.arguments!!.getInt("id"),
+                        container.api, container.httpClient, snackbar, scope, fileId = entry.arguments!!.getInt("id"),
                         onPauseMusic = container.player::pause,
                         onBack = { nav.popBackStack() },
+                        onLeave = { if (nav.currentBackStackEntry === entry) nav.popBackStack() },
                     )
                 }
                 composable(Routes.STATISTICS) {
