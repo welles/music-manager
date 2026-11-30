@@ -119,6 +119,27 @@ public class PlayHistoryTests
     }
 
     [Fact]
+    public async Task APlayAfterALongPauseStillBelongsToItsStart()
+    {
+        using var app = await StartAsync();
+        var now = DateTimeOffset.UtcNow;
+        await SeedAsync(app,
+            // Paused for two hours, then heard to the end: played, not a skip plus a play.
+            Event("tr-1", PlayEventKind.Started, now.AddHours(-3), "App"),
+            Event("tr-1", PlayEventKind.Played, now.AddHours(-1), "App"),
+            // Here another song was started in between: the first start stays a skip (and so is the other one).
+            Event("tr-2", PlayEventKind.Started, now.AddMinutes(-50), "App"),
+            Event("tr-3", PlayEventKind.Started, now.AddMinutes(-40), "App"),
+            Event("tr-2", PlayEventKind.Played, now.AddMinutes(-10), "App"));
+
+        var report = await ReportAsync(app, now);
+        Assert.Equal(2, report.Skips);
+        Assert.Equal(
+            [(HistoryKind.Played, "tr-2"), (HistoryKind.Skipped, "tr-3"), (HistoryKind.Skipped, "tr-2"), (HistoryKind.Played, "tr-1")],
+            report.Entries.Select(e => (e.Kind, e.SongId)));
+    }
+
+    [Fact]
     public async Task ArtistsCountOneByOneAndBucketsCoverThePeriod()
     {
         using var app = await StartAsync();

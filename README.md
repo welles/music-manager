@@ -186,8 +186,10 @@ positive gains are capped at full volume, and untagged songs get a fixed gain (d
 
 Statistics: the app reports a start when a song begins to play and a play once it was actually listened to for half
 its length or four minutes, whichever is first (songs under 30 s: 90 %). Only time spent playing counts, not seeking
-or pauses, so skipping an outro after that point still counts as played; a start without a play is a skip. Reports
-that cannot be sent (no network) are kept on the phone and sent later with their original time.
+or pauses, so skipping an outro after that point still counts as played; a start without a play is a skip (a play
+that comes before the same client's next start belongs to its start, however long the song was paused). The progress
+of the current song survives a restart of the app. Reports that cannot be sent (no network) are kept on the phone and
+sent later with their original time.
 
 Development: Android Studio or `cd android && ./gradlew :app:assembleDebug` (needs the Android SDK, `ANDROID_HOME`);
 unit tests with `./gradlew testDebugUnitTest`. Debug builds install next to the release build
