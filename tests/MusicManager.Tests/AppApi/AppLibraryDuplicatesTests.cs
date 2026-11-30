@@ -12,9 +12,12 @@ public class AppLibraryDuplicatesTests
 {
     private static async Task<JsonElement> ScanAsync(HttpClient client)
     {
+        var before = (await client.GetFromJsonAsync<JsonElement>("/api/v1/library/duplicates")).TryGetProperty("finished", out var f) ? f.GetString() : null;
         Assert.Equal(HttpStatusCode.Accepted, (await client.PostAsync("/api/v1/library/duplicates/scan", null)).StatusCode);
         var state = await client.GetFromJsonAsync<JsonElement>("/api/v1/library/duplicates");
-        for (var i = 0; i < 200 && (state.GetProperty("running").GetBoolean() || !state.TryGetProperty("finished", out _)); i++)
+        // Until this check has finished: a new time, not the one of a check before.
+        string? Finished(JsonElement s) => s.TryGetProperty("finished", out var v) ? v.GetString() : null;
+        for (var i = 0; i < 200 && (state.GetProperty("running").GetBoolean() || Finished(state) == null || Finished(state) == before); i++)
         {
             await Task.Delay(50);
             state = await client.GetFromJsonAsync<JsonElement>("/api/v1/library/duplicates");

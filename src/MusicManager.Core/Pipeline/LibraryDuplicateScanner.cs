@@ -168,8 +168,12 @@ public sealed class LibraryDuplicateScanner(
     public async Task DismissAsync(LibraryDuplicateGroup group, CancellationToken ct)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        db.DismissedDuplicates.Add(new DismissedDuplicateGroup { Key = group.Key });
-        await db.SaveChangesAsync(ct);
+        // Dismissed already (a second click, a check that brought the group back): the key is unique.
+        if (!await db.DismissedDuplicates.AnyAsync(d => d.Key == group.Key, ct))
+        {
+            db.DismissedDuplicates.Add(new DismissedDuplicateGroup { Key = group.Key });
+            await db.SaveChangesAsync(ct);
+        }
         Groups = Groups.Where(g => g.Key != group.Key).ToList();
         notifier.Notify();
     }
