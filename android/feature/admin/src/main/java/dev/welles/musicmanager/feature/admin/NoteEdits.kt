@@ -25,7 +25,8 @@ import kotlinx.coroutines.withContext
 class NoteEdits(
     private val api: MusicManagerApi,
     private val scope: CoroutineScope,
-    private val onError: (String) -> Unit,
+    /** Where errors go; the page sets it again after a rotation (the old page's scope is gone). */
+    var onError: (String) -> Unit,
     private val main: CoroutineDispatcher = Dispatchers.Main.immediate,
     private val delayMs: Long = NOTE_DELAY_MS,
 ) {
@@ -56,6 +57,11 @@ class NoteEdits(
     suspend fun save(report: ReportItem): Boolean = withContext(main) {
         timers.remove(report.id)?.cancel()
         write(report.id, report.note)
+    }
+
+    /** Stops the pending save of a report (it is being deleted); [drop] forgets the edit once that worked. */
+    fun hold(id: Int) {
+        timers.remove(id)?.cancel()
     }
 
     /** Forgets the edit of a report that was deleted. */

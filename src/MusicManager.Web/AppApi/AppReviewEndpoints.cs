@@ -42,7 +42,7 @@ public sealed record FileEventDto(DateTimeOffset At, string Level, string Messag
 /// <summary>Everything the file page shows: tags, candidates, matches, the file itself and its history.</summary>
 public sealed record FileDetailDto(
     int Id, string Folder, string FileName, string RelativePath, string Status, string StatusLabel, string? StatusReason, bool Open,
-    bool Filed, TagsDto? Original, TagsDto? Cleaned, TagsDto? Final, string? TargetPath, IReadOnlyList<CandidateDto> Candidates,
+    bool Filed, bool CanApprove, TagsDto? Original, TagsDto? Cleaned, TagsDto? Final, string? TargetPath, IReadOnlyList<CandidateDto> Candidates,
     IReadOnlyList<ExternalMatchDto> ExternalMatches, AiSuggestionDto? Ai, string? Codec, double? DurationSeconds, int? BitrateKbps,
     long FileSize, IReadOnlyList<FileEventDto> Events);
 
@@ -57,6 +57,9 @@ public sealed record SourceRequest(string Source);
 
 /// <summary>What a batch action did: how many files, and what went wrong with others.</summary>
 public sealed record BatchResultDto(int Done, IReadOnlyList<string> Problems);
+
+/// <summary>A batch action runs on the server: the queue shows its progress and result as it goes.</summary>
+public sealed record BatchStartedDto(int Files);
 
 public sealed record ReleaseHitDto(
     string ReleaseId, string Title, string? Artist, string? Date, string? Country, string? Type, IReadOnlyList<string> Formats, int? TrackCount,
@@ -87,13 +90,13 @@ public static class AppReviewEndpoints
         api.MapGet("/files/{id:int}", async (int id, IDbContextFactory<AppDbContext> dbFactory, CancellationToken ct) =>
         {
             await using var db = await dbFactory.CreateDbContextAsync(ct);
-            var file = await db.Files.AsNoTracking().Include(f => f.Group).Include(f => f.Events).FirstOrDefaultAsync(f => f.Id == id, ct);
+            var file = await db.Files.AsNoTracking().Include(f => f.Group).Include(f => f.Events.OrderByDescending(e => e.Timestamp).Take(100)).FirstOrDefaultAsync(f => f.Id == id, ct);
             return file == null ? AppApiEndpoints.NotFound("File") : AppApiEndpoints.Json(Detail(file, file.FinalTags));
         });
 
         // The tags a candidate or match would give the file; nothing is saved.
-        api.MapPost("/files/{id:int}/preview", (int id, ChoiceRequest body, ReviewService review, CancellationToken ct) =>
-            Run(async () =>
+        api.MapPost("/files/{id:int}/preview", (int id, ChoiceRequest body, IDbContextFactory<AppDbContext> dbFactory, ReviewService review,
+            CancellationToken ct) => Run(dbFactory, id, null, ct, async () =>
             {
                 var file = body.CandidateKey is { } key ? await review.PreviewCandidateAsync(id, key, ct)
                     : body.MatchKey is { } match ? await review.PreviewExternalAsync(id, match, ct)
@@ -101,80 +104,162 @@ public static class AppReviewEndpoints
                 return file == null ? Missing() : AppApiEndpoints.Json(TagsDto.From(file.FinalTags));
             }));
 
-        api.MapPost("/files/{id:int}/choose", (int id, ChoiceRequest body, ReviewService review, CancellationToken ct) => Run(async () =>
-        {
-            if (body.CandidateKey is { } key) await review.ChooseCandidateAsync(id, key, ct);
-            else if (body.MatchKey is { } match)
+        api.MapPost("/files/{id:int}/choose", (int id, ChoiceRequest body, IDbContextFactory<AppDbContext> dbFactory, ReviewService review,
+            CancellationToken ct) => Run(dbFactory, id, ReviewService.OpenStatuses, ct, async () =>
             {
-                var problems = await review.ApplyExternalAsync([id], match, ct);
-                if (problems.Count > 0) return AppApiEndpoints.Error(StatusCodes.Status409Conflict, problems[0]);
-            }
-            else return Missing();
-            return Results.NoContent();
-        }));
+                if (body.CandidateKey is { } key) await review.ChooseCandidateAsync(id, key, ct);
+                else if (body.MatchKey is { } match)
+                {
+                    var problems = await review.ApplyExternalAsync([id], match, ct);
+                    if (problems.Count > 0) return AppApiEndpoints.Error(StatusCodes.Status409Conflict, problems[0]);
+                }
+                else return Missing();
+                return Results.NoContent();
+            }));
 
         // Another candidate for a song that is filed already: its library file gets new tags, cover and path.
-        api.MapPost("/files/{id:int}/rebook", (int id, ChoiceRequest body, ReviewService review, CancellationToken ct) => Run(async () =>
+        api.MapPost("/files/{id:int}/rebook", (int id, ChoiceRequest body, IDbContextFactory<AppDbContext> dbFactory, ReviewService review,
+            CancellationToken ct) => Run(dbFactory, id, [FileStatus.Done], ct, async () =>
+            {
+                if (body.CandidateKey is { } key) await review.RebookCandidateAsync(id, key, ct);
+                else if (body.MatchKey is { } match) await review.RebookExternalAsync(id, match, ct);
+                else return Missing();
+                return Results.NoContent();
+            }));
+
+        // Files the file with the tags it has: only a file that waits for review and has a chosen candidate (as on the web).
+        api.MapPost("/files/{id:int}/approve", async (int id, IDbContextFactory<AppDbContext> dbFactory, ReviewService review, CancellationToken ct) =>
         {
-            if (body.CandidateKey is { } key) await review.RebookCandidateAsync(id, key, ct);
-            else if (body.MatchKey is { } match) await review.RebookExternalAsync(id, match, ct);
-            else return Missing();
-            return Results.NoContent();
-        }));
+            await using (var db = await dbFactory.CreateDbContextAsync(ct))
+            {
+                var file = await db.Files.AsNoTracking().FirstOrDefaultAsync(f => f.Id == id, ct);
+                if (file == null) return AppApiEndpoints.NotFound("File");
+                if (!CanApprove(file)) return AppApiEndpoints.Error(StatusCodes.Status409Conflict, "Kein bestätigbares Ergebnis – erst einen Kandidaten wählen");
+            }
 
-        api.MapPost("/files/{id:int}/approve", (int id, ReviewService review, CancellationToken ct) =>
-            Run(async () => { await review.ApproveAsync(id, ct); return Results.NoContent(); }));
+            return await Run(dbFactory, id, null, ct, async () => { await review.ApproveAsync(id, ct); return Results.NoContent(); });
+        });
 
-        api.MapPost("/files/{id:int}/retry", (int id, ReviewService review, CancellationToken ct) =>
-            Run(async () => { await review.RetryAsync(id, ct); return Results.NoContent(); }));
+        api.MapPost("/files/{id:int}/retry", (int id, IDbContextFactory<AppDbContext> dbFactory, ReviewService review, CancellationToken ct) =>
+            Run(dbFactory, id, ReviewService.OpenStatuses, ct, async () => { await review.RetryAsync(id, ct); return Results.NoContent(); }));
 
         // Moves the file to the trash without filing it.
-        api.MapPost("/files/{id:int}/discard", (int id, ReviewService review, CancellationToken ct) =>
-            Run(async () => { await review.DiscardAsync(id, ct); return Results.NoContent(); }));
+        api.MapPost("/files/{id:int}/discard", (int id, IDbContextFactory<AppDbContext> dbFactory, ReviewService review, CancellationToken ct) =>
+            Run(dbFactory, id, ReviewService.OpenStatuses, ct, async () => { await review.DiscardAsync(id, ct); return Results.NoContent(); }));
 
-        api.MapPost("/review/external", (FileIdsRequest body, ReviewService review, CancellationToken ct) => Run(async () =>
+        // The batch actions take seconds per file (downloads, MusicBrainz at its rate limit): they run on the server, and the
+        // queue shows how far they are (the web app's activity) and what they did.
+        api.MapPost("/review/external", async (FileIdsRequest body, IDbContextFactory<AppDbContext> dbFactory, ReviewService review,
+            ILoggerFactory logs, CancellationToken ct) =>
         {
-            var problems = await review.ApplyExternalAsync(body.FileIds ?? [], null, ct);
-            return AppApiEndpoints.Json(new BatchResultDto((body.FileIds?.Count ?? 0) - problems.Count, problems));
-        }));
+            var ids = await OpenIdsAsync(dbFactory, body.FileIds, ct, withMatches: true);
+            if (ids.Count == 0) return AppApiEndpoints.Error(StatusCodes.Status409Conflict, "Keine der Dateien hat einen Vorschlag");
+            Background(logs, "Vorschläge übernehmen", () => review.ApplyExternalAsync(ids, null, CancellationToken.None));
+            return Results.Json(new BatchStartedDto(ids.Count), statusCode: StatusCodes.Status202Accepted);
+        });
 
-        api.MapPost("/review/perfect", (SourceRequest body, ReviewService review, CancellationToken ct) => Run(async () =>
+        api.MapPost("/review/perfect", (SourceRequest body, ReviewService review, ILoggerFactory logs) =>
         {
             if (!PerfectSources.Contains(body.Source)) return AppApiEndpoints.Error(StatusCodes.Status400BadRequest, $"Unknown source: {body.Source}");
-            var (applied, problems) = await review.ApplyPerfectExternalAsync(body.Source, ct);
-            return AppApiEndpoints.Json(new BatchResultDto(applied, problems));
-        }));
+            Background(logs, "100-%-Treffer übernehmen", async () => (await review.ApplyPerfectExternalAsync(body.Source, CancellationToken.None)).Problems);
+            return Results.Json(new BatchStartedDto(0), statusCode: StatusCodes.Status202Accepted);
+        });
 
         api.MapGet("/releases/search", async (string? q, ReviewService review, CancellationToken ct) =>
         {
             if (string.IsNullOrWhiteSpace(q)) return AppApiEndpoints.Json(Array.Empty<ReleaseHitDto>());
-            var hits = await review.SearchReleasesAsync(q.Trim(), ct);
-            return AppApiEndpoints.Json(hits.Select(r => new ReleaseHitDto(
-                r.ReleaseId, r.Title, r.ArtistString, r.Date, r.Country, Type(r), r.Formats, r.TrackCount, Cover(r.ReleaseId))).ToList());
+            if (q.Length > 200) return AppApiEndpoints.Error(StatusCodes.Status400BadRequest, "Query too long");
+            try
+            {
+                var hits = await review.SearchReleasesAsync(q.Trim(), ct);
+                return AppApiEndpoints.Json(hits.Select(r => new ReleaseHitDto(
+                    r.ReleaseId, r.Title, r.ArtistString, r.Date, r.Country, Type(r), r.Formats, r.TrackCount, Cover(r.ReleaseId))).ToList());
+            }
+            catch (Exception e) when (IsOutside(e, ct))
+            {
+                return Unavailable(e);
+            }
         });
 
-        api.MapPost("/review/release", (AssignReleaseRequest body, ReviewService review, CancellationToken ct) => Run(async () =>
+        api.MapPost("/review/release", async (AssignReleaseRequest body, IDbContextFactory<AppDbContext> dbFactory, ReviewService review,
+            ILoggerFactory logs, CancellationToken ct) =>
         {
             if (body.FileIds is not { Count: > 0 } || string.IsNullOrWhiteSpace(body.ReleaseId))
                 return AppApiEndpoints.Error(StatusCodes.Status400BadRequest, "fileIds and releaseId needed");
-            var problems = await review.AssignReleaseAsync(body.FileIds, body.ReleaseId, ct);
-            return AppApiEndpoints.Json(new BatchResultDto(body.FileIds.Count - problems.Count, problems));
-        }));
+            var ids = await OpenIdsAsync(dbFactory, body.FileIds, ct, withMatches: false);
+            if (ids.Count == 0) return AppApiEndpoints.Error(StatusCodes.Status409Conflict, "Keine der Dateien wartet noch auf eine Entscheidung");
+            Background(logs, "Release zuweisen", () => review.AssignReleaseAsync(ids, body.ReleaseId, CancellationToken.None));
+            return Results.Json(new BatchStartedDto(ids.Count), statusCode: StatusCodes.Status202Accepted);
+        });
     }
 
-    /// <summary>A file, candidate or match that is not (or no longer) there, or an action that does not fit the file's state.</summary>
-    private static async Task<IResult> Run(Func<Task<IResult>> action)
+    /// <summary>Of the given files those that still wait for a decision (and, if asked, have an external match).</summary>
+    private static async Task<List<int>> OpenIdsAsync(IDbContextFactory<AppDbContext> dbFactory, List<int>? ids, CancellationToken ct, bool withMatches)
     {
+        if (ids is not { Count: > 0 }) return [];
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var files = await db.Files.AsNoTracking().Where(f => ids.Contains(f.Id) && ReviewService.OpenStatuses.Contains(f.Status)).ToListAsync(ct);
+        return files.Where(f => !withMatches || f.ExternalMatches.Count > 0).Select(f => f.Id).ToList();
+    }
+
+    /// <summary>Runs a batch after the request; its problems go to the log (the queue shows the files as they are then).</summary>
+    private static void Background(ILoggerFactory logs, string what, Func<Task<List<string>>> action)
+    {
+        var log = logs.CreateLogger("AppReview");
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                foreach (var problem in await action()) log.LogWarning("{What}: {Problem}", what, problem);
+            }
+            catch (Exception e)
+            {
+                log.LogError(e, "{What} failed", what);
+            }
+        });
+    }
+
+    /// <summary>The web page's condition for "Vorschau bestätigen".</summary>
+    private static bool CanApprove(TrackFile f) =>
+        f.Status == FileStatus.NeedsReview && f.FinalTags != null && f.SelectedCandidateKey != null &&
+        f.StatusReason?.StartsWith("Zieldatei existiert", StringComparison.Ordinal) != true;
+
+    /// <summary>A failure outside the server's control (MusicBrainz, a download, the disk), not a cancelled request.</summary>
+    private static bool IsOutside(Exception e, CancellationToken ct) =>
+        e is HttpRequestException or IOException || (e is TaskCanceledException && !ct.IsCancellationRequested);
+
+    private static IResult Unavailable(Exception e) => AppApiEndpoints.Error(StatusCodes.Status502BadGateway, $"Gerade nicht möglich: {e.Message}");
+
+    /// <summary>
+    /// Runs an action on one file: 404 when it is not there, 409 when it is not in one of [statuses] (any if null) or
+    /// ReviewService refuses (a key that is gone, "nicht einsortiert"), 502 when MusicBrainz or the disk fails.
+    /// </summary>
+    private static async Task<IResult> Run(IDbContextFactory<AppDbContext> dbFactory, int id, FileStatus[]? statuses, CancellationToken ct,
+        Func<Task<IResult>> action)
+    {
+        await using (var db = await dbFactory.CreateDbContextAsync(ct))
+        {
+            var status = await db.Files.Where(f => f.Id == id).Select(f => (FileStatus?)f.Status).FirstOrDefaultAsync(ct);
+            if (status == null) return AppApiEndpoints.NotFound("File");
+            if (statuses != null && !statuses.Contains(status.Value))
+                return AppApiEndpoints.Error(StatusCodes.Status409Conflict, $"Nicht möglich, die Datei ist „{StatusChip.LabelFor(status.Value)}“");
+        }
+
         try
         {
             return await action();
         }
-        catch (InvalidOperationException e)
+        catch (InvalidOperationException e) when (e.Source?.StartsWith("System.Linq", StringComparison.Ordinal) == true)
         {
-            // ReviewService's "First" on a missing file or key, or its own explanations (e.g. "nicht einsortiert").
-            return AppApiEndpoints.Error(StatusCodes.Status409Conflict, e.Message.StartsWith("Sequence contains", StringComparison.Ordinal)
-                ? "Nicht (mehr) vorhanden"
-                : e.Message);
+            return AppApiEndpoints.Error(StatusCodes.Status409Conflict, "Kandidat oder Vorschlag nicht (mehr) vorhanden");
+        }
+        catch (InvalidOperationException e) when (e.TargetSite?.DeclaringType?.Namespace?.StartsWith("MusicManager", StringComparison.Ordinal) == true)
+        {
+            return AppApiEndpoints.Error(StatusCodes.Status409Conflict, e.Message);
+        }
+        catch (Exception e) when (IsOutside(e, ct))
+        {
+            return Unavailable(e);
         }
     }
 
@@ -210,8 +295,8 @@ public static class AppReviewEndpoints
 
     private static FileDetailDto Detail(TrackFile f, TagSet? final) => new(
         f.Id, Folder(f), f.FileName, f.RelativePath, Camel(f.Status.ToString()), StatusChip.LabelFor(f.Status), f.StatusReason,
-        ReviewService.OpenStatuses.Contains(f.Status), f.Status == FileStatus.Done, TagsDto.From(f.OriginalTags), TagsDto.From(f.CleanedTags),
-        TagsDto.From(final), f.TargetPath, f.Candidates.Select(c => Candidate(c, f.SelectedCandidateKey)).ToList(),
-        f.ExternalMatches.OrderByDescending(m => m.Score).Select(External).ToList(), Ai(f), f.Codec, f.DurationSeconds, f.BitrateKbps, f.FileSize,
+        ReviewService.OpenStatuses.Contains(f.Status), f.Status == FileStatus.Done, CanApprove(f), TagsDto.From(f.OriginalTags), TagsDto.From(f.CleanedTags),
+        TagsDto.From(final), f.TargetPath, f.Candidates.Select(c => Candidate(c, f.ManuallyTagged || f.ExternalSource != null ? null : f.SelectedCandidateKey)).ToList(),
+        f.ExternalMatches.OrderByDescending(m => m.FromTagLink).ThenByDescending(m => m.Score).Select(External).ToList(), Ai(f), f.Codec, f.DurationSeconds, f.BitrateKbps, f.FileSize,
         f.Events.OrderByDescending(e => e.Timestamp).Take(100).Select(e => new FileEventDto(e.Timestamp, Camel(e.Level.ToString()), e.Message)).ToList());
 }

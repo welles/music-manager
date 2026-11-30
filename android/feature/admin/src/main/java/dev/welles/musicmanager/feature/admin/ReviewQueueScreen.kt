@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -23,6 +22,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.TravelExplore
 import androidx.compose.material3.BottomAppBar
 import androidx.compose.material3.Checkbox
@@ -31,6 +31,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -39,27 +40,32 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.welles.musicmanager.core.api.ApiException
-import dev.welles.musicmanager.core.api.BatchResult
 import dev.welles.musicmanager.core.api.MusicManagerApi
 import dev.welles.musicmanager.core.api.ReviewFile
 import dev.welles.musicmanager.core.api.Tags
 import dev.welles.musicmanager.core.ui.Cover
+import dev.welles.musicmanager.feature.library.Load
 import dev.welles.musicmanager.feature.library.LoadContent
 import dev.welles.musicmanager.feature.library.rememberLoad
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private val statusFilters = listOf("needsReview" to "Prüfen", "notInMusicBrainz" to "Nicht in MusicBrainz", "error" to "Fehler")
@@ -70,13 +76,14 @@ private val perfectSources = listOf("deezer" to "Deezer", "spotify" to "Spotify"
  * The review queue ("Prüfwarteschlange"): files that wait for a decision, with their best candidate. A tap opens the
  * file; a long press selects files for the batch actions (assign a release, take the best match, retry, discard).
  * The 100 % buttons file every file without a MusicBrainz candidate that has a perfect Deezer or Spotify match.
+ * Batches that take long run on the server; the list follows them for a while.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun ReviewQueueScreen(
     api: MusicManagerApi,
     snackbar: SnackbarHostState,
-    /** Lives with the main screen: batch actions finish when the page is left. */
+    /** Lives with the main screen: actions finish when the page is left. */
     scope: CoroutineScope,
     initialStatus: String?,
     onOpenFile: (Int) -> Unit,
@@ -84,16 +91,37 @@ fun ReviewQueueScreen(
 ) {
     val model = rememberLoad("review") { api.reviewQueue() }
     val refreshing by model.refreshing.collectAsStateWithLifecycle()
+    val state by model.state.collectAsStateWithLifecycle()
+    val queue = (state as? Load.Done)?.value
     var statuses by rememberSaveable { mutableStateOf(setOfNotNull(initialStatus)) }
     var selected by rememberSaveable { mutableStateOf(emptySet<Int>()) }
+    var busy by remember { mutableStateOf(false) }
+    // Set when a batch started on the server: the list is loaded again every few seconds for a while.
+    var follow by remember { mutableIntStateOf(0) }
     var confirm by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
     var searchFor by remember { mutableStateOf<List<ReviewFile>?>(null) }
     LifecycleResumeEffect(model) {
         model.refresh()
         onPauseOrDispose {}
     }
+    LaunchedEffect(follow) {
+        if (follow == 0) return@LaunchedEffect
+        repeat(FOLLOW_TIMES) {
+            delay(FOLLOW_MS)
+            model.refresh()
+        }
+    }
+
+    val shown = queue?.files.orEmpty().filter { statuses.isEmpty() || it.status in statuses }
+    // A selection only ever holds files that are shown: filed elsewhere, or filtered away, they drop out.
+    LaunchedEffect(queue, statuses) {
+        if (queue != null) selected = selected.intersect(shown.map { it.id }.toSet())
+    }
+    val selectedFiles = shown.filter { it.id in selected }
 
     fun run(action: suspend () -> String?) {
+        if (busy) return
+        busy = true
         scope.launch {
             try {
                 action()?.let { scope.launch { snackbar.showSnackbar(it) } }
@@ -101,46 +129,58 @@ fun ReviewQueueScreen(
             } catch (e: ApiException) {
                 scope.launch { snackbar.showSnackbar(e.message ?: "Fehler") }
             } finally {
+                busy = false
                 model.refresh()
             }
         }
     }
 
-    fun summary(result: BatchResult, what: String): String =
-        "${result.done} Datei(en) $what" + if (result.problems.isNotEmpty()) " · ${result.problems.size} Problem(e): ${result.problems.first()}" else ""
+    fun started(files: Int, what: String): String {
+        follow++
+        return (if (files > 0) "$files Datei(en): $what" else what) + " – läuft auf dem Server, die Liste folgt"
+    }
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text(if (selected.isEmpty()) "Prüfwarteschlange" else "${selected.size} ausgewählt") },
-                navigationIcon = {
-                    if (selected.isEmpty()) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Zurück") }
-                    else IconButton(onClick = { selected = emptySet() }) { Icon(Icons.Default.Close, "Auswahl aufheben") }
-                },
-            )
+            Column {
+                TopAppBar(
+                    title = { Text(if (selected.isEmpty()) "Prüfwarteschlange" else "${selected.size} ausgewählt") },
+                    navigationIcon = {
+                        if (selected.isEmpty()) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Zurück") }
+                        else IconButton(onClick = { selected = emptySet() }) { Icon(Icons.Default.Close, "Auswahl aufheben") }
+                    },
+                    actions = {
+                        if (selected.isNotEmpty()) {
+                            IconButton(onClick = { selected = shown.map { it.id }.toSet() }) { Icon(Icons.Default.SelectAll, "Alle auswählen") }
+                        }
+                    },
+                )
+                if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
         },
         bottomBar = {
-            if (selected.isNotEmpty()) {
+            if (selectedFiles.isNotEmpty()) {
                 BottomAppBar(windowInsets = WindowInsets(0)) {
-                    val files = (model.state.collectAsStateWithLifecycle().value as? dev.welles.musicmanager.feature.library.Load.Done)
-                        ?.value?.files.orEmpty().filter { it.id in selected }
-                    IconButton(onClick = { searchFor = files }) { Icon(Icons.Default.Search, "Release zuweisen") }
+                    IconButton(onClick = { searchFor = selectedFiles }, enabled = !busy) { Icon(Icons.Default.Search, "Release zuweisen") }
+                    val withMatches = selectedFiles.filter { it.externalMatches > 0 }
                     IconButton(
-                        onClick = { run { summary(api.applyExternal(selected.toList()), "mit dem besten Vorschlag getaggt") } },
-                        enabled = files.any { it.externalMatches > 0 },
+                        onClick = { run { started(api.applyExternal(withMatches.map { it.id }).files, "besten Vorschlag übernehmen") } },
+                        enabled = !busy && withMatches.isNotEmpty(),
                     ) { Icon(Icons.Default.TravelExplore, "Besten Vorschlag übernehmen") }
-                    IconButton(onClick = {
+                    IconButton(enabled = !busy, onClick = {
+                        val ids = selectedFiles.map { it.id }
                         run {
-                            selected.forEach { api.retry(it) }
-                            "${selected.size} Datei(en) werden erneut verarbeitet"
+                            ids.forEach { api.retry(it) }
+                            "${ids.size} Datei(en) werden erneut verarbeitet"
                         }
                     }) { Icon(Icons.Default.Replay, "Erneut verarbeiten") }
                     Spacer(Modifier.weight(1f))
-                    IconButton(onClick = {
-                        confirm = "${selected.size} Datei(en) in den Papierkorb verschieben, ohne sie einzusortieren?" to {
+                    IconButton(enabled = !busy, onClick = {
+                        val ids = selectedFiles.map { it.id }
+                        confirm = "${ids.size} Datei(en) in den Papierkorb verschieben, ohne sie einzusortieren?" to {
                             run {
-                                selected.forEach { api.discard(it) }
-                                "${selected.size} Datei(en) verworfen"
+                                ids.forEach { api.discard(it) }
+                                "${ids.size} Datei(en) verworfen"
                             }
                         }
                     }) { Icon(Icons.Default.Delete, "Verwerfen", tint = MaterialTheme.colorScheme.error) }
@@ -149,28 +189,27 @@ fun ReviewQueueScreen(
         },
         contentWindowInsets = WindowInsets(0),
     ) { padding ->
-        LoadContent(model, Modifier.padding(padding).fillMaxSize()) { queue ->
-            val shown = if (statuses.isEmpty()) queue.files else queue.files.filter { it.status in statuses }
+        LoadContent(model, Modifier.padding(padding).fillMaxSize()) { q ->
             PullToRefreshBox(refreshing, onRefresh = model::refresh, modifier = Modifier.fillMaxSize()) {
                 LazyColumn(Modifier.fillMaxSize()) {
                     item {
                         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             statusFilters.forEach { (key, label) ->
-                                val count = queue.files.count { it.status == key }
+                                val count = q.files.count { it.status == key }
                                 FilterChip(key in statuses, { statuses = if (key in statuses) statuses - key else statuses + key }, label = { Text("$label ($count)") })
                             }
                         }
                     }
-                    if (queue.perfect.values.any { it > 0 }) {
+                    if (q.perfect.values.any { it > 0 }) {
                         item {
                             Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 perfectSources.forEach { (source, name) ->
-                                    val count = queue.perfect[source] ?: 0
+                                    val count = q.perfect[source] ?: 0
                                     OutlinedButton(
-                                        enabled = count > 0,
+                                        enabled = count > 0 && !busy,
                                         onClick = {
                                             confirm = "$count Datei(en) ohne MusicBrainz-Fund mit den Tags und dem Cover ihres 100-%-Treffers von $name einsortieren?" to {
-                                                run { summary(api.applyPerfect(source), "mit dem 100-%-Treffer von $name getaggt") }
+                                                run { started(api.applyPerfect(source).files, "100-%-Treffer von $name übernehmen") }
                                             }
                                         },
                                     ) {
@@ -190,7 +229,8 @@ fun ReviewQueueScreen(
                             lastFolder = file.folder
                             item(key = "folder-${file.folder}") {
                                 Text(
-                                    file.folder, Modifier.fillMaxWidth().padding(start = 16.dp, top = 12.dp, bottom = 4.dp),
+                                    file.folder.ifEmpty { "Eingang (lose Dateien)" },
+                                    Modifier.fillMaxWidth().padding(start = 16.dp, top = 12.dp, bottom = 4.dp).semantics { heading() },
                                     style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
                                 )
                             }
@@ -213,13 +253,13 @@ fun ReviewQueueScreen(
     confirm?.let { (text, action) ->
         Confirm("Bestätigen", text, "Ausführen", { confirm = null }) { confirm = null; action() }
     }
-    searchFor?.let { files ->
+    searchFor?.takeIf { it.isNotEmpty() }?.let { files ->
         ReleaseSearchSheet(
             api, files.map { it.id }, initialQuery = releaseQuery(files.first().original),
             onDismiss = { searchFor = null },
             onAssign = { releaseId ->
                 searchFor = null
-                run { summary(api.assignRelease(files.map { it.id }, releaseId), "dem Release zugewiesen") }
+                run { started(api.assignRelease(files.map { it.id }, releaseId).files, "Release zuweisen") }
             },
         )
     }
@@ -279,3 +319,6 @@ private fun bestChoice(file: ReviewFile): String {
     file.ai?.let { return "KI: ${it.artist} – ${it.title}" }
     return "Kein Kandidat"
 }
+
+private const val FOLLOW_MS = 4_000L
+private const val FOLLOW_TIMES = 15

@@ -45,6 +45,17 @@ class AppContainer(app: Application) : PlayerDependencies {
 
     override val playerSettings = PlayerSettingsStore(app)
 
+    /**
+     * Images: the server's with the app's client (keys, no redirects); others (Cover Art Archive, which redirects to
+     * archive.org, and the CDNs of Spotify and Deezer) with a plain client that follows redirects and sends no keys.
+     */
+    val imageCalls: okhttp3.Call.Factory by lazy {
+        val plain = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build()
+        okhttp3.Call.Factory { request ->
+            if (request.url.host == config.value?.baseUrl?.host) httpClient.newCall(request) else plain.newCall(request)
+        }
+    }
+
     override val playReporter = PlayReporter(File(app.filesDir, "pending-plays.json"), api, scope)
 
     override suspend fun awaitServer() {
@@ -72,7 +83,7 @@ class MusicManagerApp : Application(), PlayerHost, SingletonImageLoader.Factory 
 
     /** Covers come through the app's client, with the keys and the Cloudflare token. */
     override fun newImageLoader(context: PlatformContext): ImageLoader = ImageLoader.Builder(context)
-        .components { add(OkHttpNetworkFetcherFactory(callFactory = { container.httpClient })) }
+        .components { add(OkHttpNetworkFetcherFactory(callFactory = { container.imageCalls })) }
         .crossfade(true)
         .build()
 

@@ -81,12 +81,15 @@ fun FileScreen(
     fileId: Int,
     onPauseMusic: () -> Unit,
     onBack: () -> Unit,
+    /** Leaves the page after an action, but only while it is still shown (the user may have gone on meanwhile). */
+    onLeave: () -> Unit,
 ) {
     val model = rememberLoad("file-$fileId") { api.file(fileId) }
     val refreshing by model.refreshing.collectAsStateWithLifecycle()
     var preview by remember { mutableStateOf<Pair<Choice, Tags?>?>(null) }
     var ask by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
     var search by remember { mutableStateOf(false) }
+    var previewing by remember { mutableStateOf(false) }
     LifecycleResumeEffect(model) {
         model.refresh()
         onPauseOrDispose {}
@@ -97,11 +100,24 @@ fun FileScreen(
             try {
                 action()
                 done?.let { scope.launch { snackbar.showSnackbar(it) } }
-                if (leave) onBack()
+                if (leave) onLeave() else model.refresh()
             } catch (e: ApiException) {
                 scope.launch { snackbar.showSnackbar(e.message ?: "Fehler") }
+                model.refresh()
+            }
+        }
+    }
+
+    fun showPreview(fileId: Int, choice: Choice) {
+        if (previewing) return
+        previewing = true
+        scope.launch {
+            try {
+                preview = choice to api.previewChoice(fileId, choice.candidateKey, choice.matchKey)
+            } catch (e: ApiException) {
+                snackbar.showSnackbar(e.message ?: "Fehler")
             } finally {
-                if (!leave) model.refresh()
+                previewing = false
             }
         }
     }
@@ -116,9 +132,12 @@ fun FileScreen(
         contentWindowInsets = WindowInsets(0),
     ) { padding ->
         LoadContent(model, Modifier.padding(padding).fillMaxSize()) { file ->
+            // The header with the file's player stays outside the list: scrolling to the candidates keeps it playing.
+            Column(Modifier.fillMaxSize()) {
+            Header(file, api, httpClient, onPauseMusic)
+            if (previewing) androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 4.dp))
             PullToRefreshBox(refreshing, onRefresh = model::refresh, modifier = Modifier.fillMaxSize()) {
                 LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    item { Header(file, api, httpClient, onPauseMusic) }
                     item {
                         Actions(
                             file,
@@ -138,17 +157,12 @@ fun FileScreen(
                     }
                     item { TagsCard(file.original, file.final) }
                     if (file.candidates.isNotEmpty()) item { SectionTitle("MusicBrainz-Kandidaten (${file.candidates.size})") }
-                    items(file.candidates, key = { "c-${it.key}" }) { c ->
+                    items(file.candidates.size, key = { "c-$it-${file.candidates[it].key}" }) { i ->
+                        val c = file.candidates[i]
                         val choice = Choice("${c.release} (${listOfNotNull(c.date, c.country).joinToString(" · ")})", candidateKey = c.key)
                         CandidateCard(c, file) { action ->
                             when (action) {
-                                "preview" -> scope.launch {
-                                    try {
-                                        preview = choice to api.previewChoice(file.id, candidateKey = c.key)
-                                    } catch (e: ApiException) {
-                                        snackbar.showSnackbar(e.message ?: "Fehler")
-                                    }
-                                }
+                                "preview" -> showPreview(file.id, choice)
                                 "choose" -> ask = "Mit „${choice.title}“ einsortieren?" to {
                                     run("Wird einsortiert", leave = true) { api.choose(file.id, candidateKey = c.key) }
                                 }
@@ -159,17 +173,12 @@ fun FileScreen(
                         }
                     }
                     if (file.externalMatches.isNotEmpty()) item { SectionTitle("Spotify, Deezer, YouTube (${file.externalMatches.size})") }
-                    items(file.externalMatches, key = { "m-${it.key}" }) { m ->
+                    items(file.externalMatches.size, key = { "m-$it-${file.externalMatches[it].key}" }) { i ->
+                        val m = file.externalMatches[i]
                         val choice = Choice("${m.sourceName}: ${m.title}" + (m.album?.let { " ($it)" } ?: ""), matchKey = m.key)
                         MatchCard(m, file) { action ->
                             when (action) {
-                                "preview" -> scope.launch {
-                                    try {
-                                        preview = choice to api.previewChoice(file.id, matchKey = m.key)
-                                    } catch (e: ApiException) {
-                                        snackbar.showSnackbar(e.message ?: "Fehler")
-                                    }
-                                }
+                                "preview" -> showPreview(file.id, choice)
                                 "choose" -> ask = "Mit „${choice.title}“ einsortieren?" to {
                                     run("Wird einsortiert", leave = true) { api.choose(file.id, matchKey = m.key) }
                                 }
@@ -210,6 +219,7 @@ fun FileScreen(
                     item { Spacer(Modifier.size(24.dp)) }
                 }
             }
+            }
 
             preview?.let { (choice, tags) ->
                 AlertDialog(
@@ -238,10 +248,7 @@ fun FileScreen(
                     onDismiss = { search = false },
                     onAssign = { releaseId ->
                         search = false
-                        run("Dem Release zugewiesen", leave = true) {
-                            val result = api.assignRelease(listOf(file.id), releaseId)
-                            if (result.problems.isNotEmpty()) throw ApiException(result.problems.first())
-                        }
+                        run("Wird dem Release zugewiesen", leave = true) { api.assignRelease(listOf(file.id), releaseId) }
                     },
                 )
             }
@@ -255,7 +262,7 @@ fun FileScreen(
 private fun Header(file: FileDetail, api: MusicManagerApi, client: OkHttpClient, onPauseMusic: () -> Unit) {
     Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Cover(api.fileCoverUrl(file.id, "original"), Modifier.size(72.dp))
+            Cover(api.fileCoverUrl(file.id, "original"), Modifier.size(56.dp))
             Column(Modifier.weight(1f).padding(start = 12.dp)) {
                 Text(file.fileName, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(file.folder, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -272,7 +279,7 @@ private fun Header(file: FileDetail, api: MusicManagerApi, client: OkHttpClient,
 @Composable
 private fun Actions(file: FileDetail, onApprove: () -> Unit, onSearch: () -> Unit, onRetry: () -> Unit, onDiscard: () -> Unit) {
     FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        if (file.open && file.final != null) {
+        if (file.canApprove) {
             Button(onClick = onApprove) {
                 Icon(Icons.Default.Check, null, Modifier.size(ButtonDefaults.IconSize))
                 Text("Vorschau bestätigen", Modifier.padding(start = 6.dp))

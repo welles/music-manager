@@ -60,6 +60,7 @@ public class AppReviewTests
 
         var detail = await client.GetFromJsonAsync<JsonElement>($"/api/v1/files/{id}");
         Assert.True(detail.GetProperty("open").GetBoolean());
+        Assert.False(detail.GetProperty("canApprove").GetBoolean());
         Assert.Equal("rec-1/rel-1", detail.GetProperty("candidates")[0].GetProperty("key").GetString());
         Assert.Equal("deezer:9", detail.GetProperty("externalMatches")[0].GetProperty("key").GetString());
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/api/v1/files/999")).StatusCode);
@@ -76,7 +77,16 @@ public class AppReviewTests
         // Only filed songs can be rebooked.
         Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync($"/api/v1/files/{id}/rebook", new { candidateKey = "rec-1/rel-1" })).StatusCode);
 
+        // No chosen candidate yet: nothing to approve.
+        var approve = await client.PostAsync($"/api/v1/files/{id}/approve", null);
+        Assert.Equal(HttpStatusCode.Conflict, approve.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsync("/api/v1/files/999/retry", null)).StatusCode);
+
         Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsync($"/api/v1/files/{id}/discard", null)).StatusCode);
+        // Discarded: no decision any more, also not from a selection the app still holds.
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsync($"/api/v1/files/{id}/discard", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsync($"/api/v1/files/{id}/retry", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync("/api/v1/review/external", new { fileIds = new[] { id } })).StatusCode);
         var queue = await client.GetFromJsonAsync<JsonElement>("/api/v1/review");
         Assert.Empty(queue.GetProperty("files").EnumerateArray());
         Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/v1/review/perfect", new { source = "napster" })).StatusCode);
