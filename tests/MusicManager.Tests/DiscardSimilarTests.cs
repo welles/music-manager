@@ -113,6 +113,21 @@ public class DiscardSimilarTests
         Assert.Equal(discarded, SameAudioChecker.IdenticalMatch(file) != null);
     }
 
+    [Theory]
+    [InlineData("flac", null, "aac", 256, "aac", 256, true)] // FLAC becomes the same AAC 256 as the library file
+    [InlineData("mp3", 320, "aac", 256, "aac", 256, true)] // so does an MP3 320
+    [InlineData("flac", null, "aac", 256, "aac", 128, false)] // the library file is a worse AAC
+    [InlineData("aac", 320, "aac", 320, "aac", 256, false)] // AAC is only remuxed: still the higher bitrate
+    public void TheQualityAsFiledDecides(string codec, int? kbps, string filedCodec, int filedKbps, string libraryCodec, int libraryKbps,
+        bool discarded)
+    {
+        var file = File(Match(1.0, true, codec: libraryCodec, kbps: libraryKbps));
+        file.Codec = codec;
+        file.BitrateKbps = kbps;
+
+        Assert.Equal(discarded, SameAudioChecker.IdenticalMatch(file, new Core.Services.AudioInfo(filedCodec, 200, filedKbps, false)) != null);
+    }
+
     [Fact]
     public void ComparisonsWithoutTheSimilarityAreRunOnceMore()
     {
@@ -300,5 +315,57 @@ public class DiscardSimilarTests
         // The library file stays, the inbox folder with its extra file is cleaned up.
         Assert.True(System.IO.File.Exists(libraryPath));
         Assert.False(Directory.Exists(inboxFolder));
+    }
+
+    /// <summary>
+    /// A FLAC of a song that is in the library as AAC (converted from the same FLAC): the duplicate check compares the file
+    /// converted to the library format, so it is 100 % the same and discarded – not kept for review as the "better" copy.
+    /// </summary>
+    [Fact]
+    public async Task ALosslessCopyOfALibraryFileIsComparedAsFiledAndDiscarded()
+    {
+        if (!await FfmpegTestTools.AvailableAsync() || !await FpcalcAvailableAsync()) return;
+        using var app = new SubsonicTestHost();
+
+        var flac = Path.Combine(app.DataRoot, "noise.flac");
+        var r = await Core.Services.ProcessRunner.RunAsync("ffmpeg",
+            ["-nostdin", "-v", "error", "-f", "lavfi", "-i", "anoisesrc=d=30:c=pink:r=44100:seed=7", "-c:a", "flac", flac],
+            CancellationToken.None);
+        Assert.Equal(0, r.ExitCode);
+
+        var target = Path.Combine("A", "A - Song.m4a");
+        var libraryPath = Path.Combine(app.LibraryRoot, target);
+        Directory.CreateDirectory(Path.GetDirectoryName(libraryPath)!);
+        var settings = await app.Get<SettingsService>().GetAsync(CancellationToken.None);
+        await app.Get<Core.Services.AudioTools>().ConvertToM4aAsync(flac, libraryPath, "flac", settings.AacBitrateKbps, 30, CancellationToken.None);
+        Core.Services.TagIo.WriteM4a(libraryPath, new TagSet { Title = "Song", Artist = "A", AlbumArtist = "A", Album = "Al" }, null, "musicbrainz");
+        await app.ScanAsync();
+
+        var inboxFolder = Path.Combine(app.Root, "inbox", "dl");
+        Directory.CreateDirectory(inboxFolder);
+        System.IO.File.Copy(flac, Path.Combine(inboxFolder, "song.flac"));
+
+        int id;
+        await using (var db = await app.Get<IDbContextFactory<AppDbContext>>().CreateDbContextAsync())
+        {
+            var file = new TrackFile
+            {
+                RelativePath = Path.Combine("dl", "song.flac"), Status = FileStatus.Approved, Codec = "flac", BitrateKbps = 900,
+                DurationSeconds = 30, FinalTags = new TagSet { Title = "Song", Artist = "A", AlbumArtist = "A", Album = "Al" },
+                TargetPath = target, Group = new InboxGroup { RelativeFolder = "dl", Open = false },
+            };
+            db.Files.Add(file);
+            await db.SaveChangesAsync();
+            id = file.Id;
+        }
+
+        await app.Get<MatchingPipeline>().WriteFileAsync(id, CancellationToken.None);
+
+        var result = await ReloadAsync(app, id);
+        Assert.Equal(FileStatus.DuplicateDiscarded, result.Status);
+        Assert.Contains(result.Duplicates, d => d is { SameAudio: true, AudioSimilarity: >= 0.995 });
+        Assert.True(System.IO.File.Exists(libraryPath));
+        // Nothing left behind in the work folder.
+        Assert.Empty(Directory.Exists(app.Get<Storage>().WorkRoot) ? Directory.EnumerateFiles(app.Get<Storage>().WorkRoot) : []);
     }
 }
