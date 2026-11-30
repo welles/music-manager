@@ -180,21 +180,22 @@ class PlaybackService : MediaLibraryService() {
         if (::session.isInitialized) session.setMediaButtonPreferences(buttons())
     }
 
-    /** A button of the notification (or the car): the song that plays now is meant. */
-    private fun onButton(command: SessionCommand) {
-        val song = SongItems.song(player.currentMediaItem) ?: return
-        scope.launch {
-            when (command.customAction) {
-                FAVORITE.customAction -> {
-                    val starred = !deps.songActions.isFavorite(song)
-                    deps.songActions.setFavorite(song, starred)?.let(::toast)
-                }
-                REPORT.customAction -> deps.songActions.report(song).fold(
-                    onSuccess = { toast("Gemeldet: ${song.title}") },
-                    onFailure = { toast("Nicht gemeldet: ${it.message}") },
-                )
+    /**
+     * A button of the notification (or the car): the song that plays now is meant. The answer says whether it worked,
+     * as the car shows no toasts.
+     */
+    private suspend fun onButton(command: SessionCommand): SessionResult {
+        val song = SongItems.song(player.currentMediaItem)
+            ?: return SessionResult(SessionError(SessionError.ERROR_INVALID_STATE, "Es läuft kein Titel"))
+        val error = when (command.customAction) {
+            FAVORITE.customAction -> deps.songActions.setFavorite(song, !deps.songActions.isFavorite(song))
+            else -> when (val result = deps.songActions.report(song)) {
+                null -> null // already on its way
+                else -> result.fold(onSuccess = { toast("Gemeldet: ${song.title}"); null }, onFailure = { "Nicht gemeldet: ${it.message}" })
             }
         }
+        return if (error == null) SessionResult(SessionResult.RESULT_SUCCESS)
+        else SessionResult(SessionError(SessionError.ERROR_IO, error)).also { toast(error) }
     }
 
     private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
@@ -294,7 +295,12 @@ class PlaybackService : MediaLibraryService() {
 
     private inner class LibraryCallback : MediaLibrarySession.Callback {
         override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
-            val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon().add(FAVORITE).add(REPORT).build()
+            // Heart and report only for this app, its notification and the car: no other app may report or favorite.
+            val trusted = controller.packageName == packageName || session.isMediaNotificationController(controller) ||
+                session.isAutomotiveController(controller) || session.isAutoCompanionController(controller)
+            val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon()
+                .apply { if (trusted) add(FAVORITE).add(REPORT) }
+                .build()
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(commands)
                 .setMediaButtonPreferences(buttons())
@@ -310,8 +316,7 @@ class PlaybackService : MediaLibraryService() {
             if (customCommand != FAVORITE && customCommand != REPORT) {
                 return Futures.immediateFuture(SessionResult(SessionError(SessionError.ERROR_NOT_SUPPORTED, "Unknown command")))
             }
-            onButton(customCommand)
-            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+            return scope.future { onButton(customCommand) }
         }
 
         override fun onAddMediaItems(

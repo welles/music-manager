@@ -33,16 +33,23 @@ class SongActions(private val api: MusicManagerApi) {
         }
     }
 
+    /** Songs whose report is on its way: a second tap meanwhile must not report them twice. */
+    private val reporting = mutableSetOf<String>()
+
     /**
      * Flags the song for a check in Music Manager ("Meldungen"), with an optional note. Never touches the favorite:
-     * this replaces the old way of unstarring a song to report it.
+     * this replaces the old way of unstarring a song to report it. Null while a report of the song is already on its way.
      */
-    suspend fun report(song: Song, note: String? = null): Result<Report> =
-        try {
+    suspend fun report(song: Song, note: String? = null): Result<Report>? {
+        synchronized(reporting) { if (!reporting.add(song.id)) return null }
+        return try {
             Result.success(api.report(song.id, note))
         } catch (e: ApiException) {
             Result.failure(e)
+        } finally {
+            synchronized(reporting) { reporting.remove(song.id) }
         }
+    }
 
     /** Takes a report back right after it was made ("Rückgängig"). */
     suspend fun withdraw(report: Report): String? =
