@@ -180,6 +180,13 @@ class MusicManagerApi(private val client: OkHttpClient, private val config: () -
         send(Request.Builder().url(url("library/duplicates/dismiss")).post(body(LibraryDuplicateKeyBody(key))).build())
     }
 
+    suspend fun maintenance(): Maintenance = get("maintenance")
+
+    /** Starts a maintenance job: "covers", "squares" or "replaygain" (busy: an [ApiException] with 409). */
+    suspend fun startMaintenance(job: String) {
+        send(Request.Builder().url(url("maintenance/$job")).post(EMPTY).build())
+    }
+
     suspend fun spotify(): SpotifyOverview = get("spotify")
 
     /** The Spotify account's playlists to add; Spotify answers slowly for many, so this waits longer. */

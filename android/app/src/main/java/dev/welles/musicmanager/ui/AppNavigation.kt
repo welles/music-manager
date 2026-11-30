@@ -66,6 +66,7 @@ import dev.welles.musicmanager.feature.admin.RulesScreen
 import dev.welles.musicmanager.feature.admin.LibraryCheckScreen
 import dev.welles.musicmanager.feature.admin.LibraryDuplicatesScreen
 import dev.welles.musicmanager.feature.admin.LibraryEditScreen
+import dev.welles.musicmanager.feature.admin.MaintenanceScreen
 import dev.welles.musicmanager.feature.admin.RetagScreen
 import dev.welles.musicmanager.feature.admin.ServerSettingsScreen
 import dev.welles.musicmanager.feature.admin.SpotifyPlaylistScreen
@@ -106,6 +107,7 @@ private object Routes {
     const val RULES = "admin/rules"
     const val SERVER_SETTINGS = "admin/settings"
     const val SPOTIFY = "admin/spotify"
+    const val MAINTENANCE = "admin/maintenance"
     const val LIBRARY_EDIT = "admin/library/edit?songIds={songIds}&entryIds={entryIds}"
     const val LIBRARY_CHECK = "admin/library?problem={problem}"
     const val RETAG = "admin/library/retag"
@@ -213,6 +215,7 @@ private fun MainScreen(container: AppContainer, onOpenSetup: () -> Unit) {
                         onOpenSettings = { nav.navigate(Routes.SERVER_SETTINGS) },
                         onOpenSpotify = { nav.navigate(Routes.SPOTIFY) },
                         onOpenLibrary = { nav.navigate("admin/library") },
+                        onOpenMaintenance = { nav.navigate(Routes.MAINTENANCE) },
                         onOpenFiles = { statuses -> nav.navigate("admin/files" + statuses.takeIf { it.isNotEmpty() }?.let { "?status=${it.joinToString(",")}" }.orEmpty()) },
                     )
                 }
@@ -244,6 +247,7 @@ private fun MainScreen(container: AppContainer, onOpenSetup: () -> Unit) {
                         onBack = { nav.popBackStack() },
                     )
                 }
+                composable(Routes.MAINTENANCE) { MaintenanceScreen(container.api, snackbar, scope, onBack = { nav.popBackStack() }) }
                 composable(Routes.RETAG) { RetagScreen(container.api, snackbar, scope, onBack = { nav.popBackStack() }) }
                 composable(Routes.SPOTIFY) {
                     SpotifyScreen(

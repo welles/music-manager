@@ -710,3 +710,40 @@ internal data class LibraryDuplicateKeepBody(val key: String, val entryId: Int)
 
 @Serializable
 internal data class LibraryDuplicateKeyBody(val key: String)
+
+@Serializable
+data class CoverJob(val running: Boolean = false, val progress: Int = 0, val total: Int = 0, val written: Int = 0, val notFound: Int = 0)
+
+@Serializable
+data class SquareJob(
+    val running: Boolean = false,
+    val phase: String? = null,
+    val progress: Int = 0,
+    val total: Int = 0,
+    val squared: Int = 0,
+    val skipped: Int = 0,
+    val failed: Int = 0,
+    val thumbnailProgress: Int = 0,
+    val thumbnailTotal: Int = 0,
+)
+
+@Serializable
+data class ReplayGainJob(
+    val running: Boolean = false,
+    val progress: Int = 0,
+    val total: Int = 0,
+    val written: Int = 0,
+    val skipped: Int = 0,
+    val failed: Int = 0,
+)
+
+/** The maintenance jobs of the settings page; [replayGainMissing]: songs without the ReplayGain tag. */
+@Serializable
+data class Maintenance(
+    val covers: CoverJob = CoverJob(),
+    val squares: SquareJob = SquareJob(),
+    val replayGain: ReplayGainJob = ReplayGainJob(),
+    val replayGainMissing: Int = 0,
+) {
+    val running: Boolean get() = covers.running || squares.running || replayGain.running
+}
