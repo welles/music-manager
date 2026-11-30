@@ -60,10 +60,9 @@ class SongActions(private val api: MusicManagerApi) {
     /** Takes back several reports (one snackbar's); tries every one and returns the first error, null when all went well. */
     suspend fun withdrawAll(reports: List<Report>): String? {
         val errors = reports.map { withdraw(it) }
-        val last = reports.maxByOrNull { it.count }
-        if (last != null && errors.all { it == null }) {
-            // The report counted up with each of them: what is left after taking them back.
-            _reported.update { it + (last.songId to (last.count - reports.size > 0)) }
+        // What is left (it may have been reported elsewhere meanwhile) only the server knows.
+        reports.firstOrNull()?.songId?.let { id ->
+            runCatching { api.song(id) }.getOrNull()?.let { song -> _reported.update { it + (id to song.reported) } }
         }
         return errors.firstOrNull { it != null }
     }

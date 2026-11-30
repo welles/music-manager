@@ -177,15 +177,18 @@ private fun MainScreen(container: AppContainer, onOpenSetup: () -> Unit) {
 
 @Composable
 private fun BottomBar(nav: NavHostController) {
-    val entry by nav.currentBackStackEntryAsState()
+    // The open tab is the last tab page on the back stack: an album opened from the library still belongs to it.
+    val stack by nav.currentBackStack.collectAsStateWithLifecycle()
+    val openTab = stack.lastOrNull { entry -> tabs.any { it.route == entry.destination.route } }?.destination?.route
     NavigationBar {
         tabs.forEach { tab ->
-            val selected = entry?.destination?.hierarchy?.any { it.route == tab.route } == true
+            val selected = openTab == tab.route
             NavigationBarItem(
                 selected = selected,
                 onClick = {
                     if (selected) {
-                        // The tab that is open: back to its start page (a double tap does this from any tab).
+                        // The tab that is open: back to its start page. A double tap does this from any tab (the first
+                        // tap opens the tab where it was left).
                         nav.popBackStack(tab.route, inclusive = false)
                     } else {
                         nav.navigate(tab.route) {

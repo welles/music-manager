@@ -77,6 +77,20 @@ class SongActionsTest {
         server.enqueue(MockResponse(code = 204))
         val reports = listOf(dev.welles.musicmanager.core.api.Report(1, "tr-1", 1), dev.welles.musicmanager.core.api.Report(1, "tr-1", 2))
         assertNotNull(actions.withdrawAll(reports))
-        assertEquals(2, server.requestCount)
+        // Both withdrawals, then the question what is left.
+        assertEquals(3, server.requestCount)
+    }
+
+    @Test
+    fun theFlagFollowsReportsAndWhatTheServerKeeps() = runTest {
+        assertFalse(actions.isReported(song))
+        server.enqueue(MockResponse(body = """{"id":3,"songId":"tr-1","count":2}"""))
+        val report = actions.report(song)!!.getOrThrow()
+        assertTrue(actions.isReported(song))
+        // Taken back, but reported elsewhere meanwhile: the server still has it open.
+        server.enqueue(MockResponse(code = 204))
+        server.enqueue(MockResponse(body = """{"id":"tr-1","title":"One","artist":"A","albumId":"al-1","album":"B","albumArtist":"A","suffix":"m4a","reported":true}"""))
+        assertNull(actions.withdrawAll(listOf(report)))
+        assertTrue(actions.isReported(song))
     }
 }
