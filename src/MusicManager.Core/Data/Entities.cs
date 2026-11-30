@@ -409,6 +409,12 @@ public sealed class DuplicateMatch
 
     /// <summary>What the audio comparison found, in words; set when it ran (also when it could not compare).</summary>
     public string? AudioCheck { get; set; }
+
+    /// <summary>
+    /// The audio comparison used the new file converted to the library format (M4A/AAC), like it would be filed. Comparisons
+    /// of the original file (before this was done) are run once more.
+    /// </summary>
+    public bool ComparedAsFiled { get; set; }
 }
 
 /// <summary>A group of library files marked as "not a duplicate" in the library check.</summary>
