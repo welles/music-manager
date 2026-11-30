@@ -69,7 +69,8 @@
             {
                 @if (row.MusicBrainz is { } c)
                 {
-                    var selected = c.Key == _file.SelectedCandidateKey;
+                    // A file filed with external or manual tags does not carry the tags of the candidate the pipeline had picked.
+                    var selected = c.Key == _file.SelectedCandidateKey && !_file.ManuallyTagged;
                     <div class="candidate @(selected ? "candidate-selected" : "")">
                         <div class="candidate-head">
                             <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="Color.Primary" Class="ma-0">MusicBrainz</MudChip>

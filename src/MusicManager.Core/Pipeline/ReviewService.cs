@@ -93,7 +93,17 @@ public sealed class ReviewService(
         file.ManualCoverFile = null;
         await DownloadCoverAsync(file, match, ct);
         MatchingPipeline.AddEvent(file, $"Tags aus {MatchingPipeline.SourceName(match.Source)} übernommen: {match.Title} ({match.Album})");
-        await pipeline.RefileAsync(file, current, ct);
+        try
+        {
+            await pipeline.RefileAsync(file, current, ct);
+        }
+        catch
+        {
+            // Not rebooked: the downloaded cover is not needed.
+            if (file.ManualCoverFile != null) File.Delete(file.ManualCoverFile);
+            throw;
+        }
+
         await db.SaveChangesAsync(CancellationToken.None);
         notifier.Notify();
     }

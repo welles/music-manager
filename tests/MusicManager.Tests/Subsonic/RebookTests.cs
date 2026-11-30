@@ -43,8 +43,8 @@ public class RebookTests
         return file.Id;
     }
 
-    private static ExternalMatch Match(string album) =>
-        new() { Source = "deezer", Id = album, Title = "S", Artists = ["A"], Album = album, Score = 1 };
+    private static ExternalMatch Match(string album, int? trackNumber = null) =>
+        new() { Source = "deezer", Id = album, Title = "S", Artists = ["A"], Album = album, TrackNumber = trackNumber, Score = 1 };
 
     [Fact]
     public async Task TheLibraryFileGetsTheNewTagsAndPathAndKeepsItsSongId()
@@ -80,6 +80,53 @@ public class RebookTests
         Assert.Equal("deezer", file.ExternalSource);
         Assert.Equal(DecisionSource.External, file.Decision);
         Assert.Contains(await db.Events.Where(e => e.TrackFileId == id).Select(e => e.Message).ToListAsync(), m => m.StartsWith("Umgebucht"));
+    }
+
+    [Fact]
+    public async Task ARebookAtTheSamePathKeepsCoverFingerprintAndMarkers()
+    {
+        using var app = new SubsonicTestHost();
+        await OfflineAsync(app);
+        var path = Path.Combine("A", "Old", "A - S.m4a");
+        var full = app.AddFile(path, Tags("Old"));
+        await app.ScanAsync();
+        var old = (await app.EntryAsync(path))!;
+        await using (var db = await app.Get<IDbContextFactory<AppDbContext>>().CreateDbContextAsync())
+        {
+            await db.Library.Where(e => e.Id == old.Id).ExecuteUpdateAsync(s => s.SetProperty(e => e.Fingerprint, "AQAAAA=="));
+        }
+
+        var markers = TagIo.ReadMarkers(full);
+        // Same album and title from another source: the path stays the same, the tags are written anew.
+        var id = await FiledAsync(app, path, Match("Old", trackNumber: 7));
+
+        await app.Get<ReviewService>().RebookExternalAsync(id, "deezer:Old");
+
+        Assert.Equal(7, TagIo.Read(full).TrackNumber);
+        Assert.Equal(markers, TagIo.ReadMarkers(full));
+        var entry = (await app.EntryAsync(path))!;
+        Assert.Equal(old.SongId, entry.SongId);
+        Assert.Equal("AQAAAA==", entry.Fingerprint);
+        await using var check = await app.Get<IDbContextFactory<AppDbContext>>().CreateDbContextAsync();
+        var messages = await check.Events.Where(e => e.TrackFileId == id).Select(e => e.Message).ToListAsync();
+        Assert.Contains(messages, m => m.StartsWith("Umgebucht, Tags neu geschrieben"));
+        Assert.Contains(messages, m => m.Contains("bisherige Cover"));
+    }
+
+    [Fact]
+    public async Task AnotherSongAtTheTargetPathIsNotTakenForTheFiledOne()
+    {
+        using var app = new SubsonicTestHost();
+        await OfflineAsync(app);
+        var path = Path.Combine("A", "Old", "A - S.m4a");
+        app.AddFile(path, Tags("Other album", "Other title"));
+        await app.ScanAsync();
+        var id = await FiledAsync(app, path, Match("New"));
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => app.Get<ReviewService>().RebookExternalAsync(id, "deezer:New"));
+
+        Assert.Contains("nicht mehr in der Bibliothek", ex.Message);
+        Assert.Equal("Other album", TagIo.Read(Path.Combine(app.LibraryRoot, path)).Album);
     }
 
     [Fact]
