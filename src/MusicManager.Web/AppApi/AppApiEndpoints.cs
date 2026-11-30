@@ -32,7 +32,7 @@ public static class AppApiEndpoints
     {
         var api = app.MapGroup("/api/v1").AddEndpointFilter(Authenticate).DisableAntiforgery().ExcludeFromDescription();
 
-        api.MapGet("/info", (AppRelease release) => Json(new InfoDto(ApiVersion, SubsonicEndpoints.ServerVersion, release.Get())));
+        api.MapGet("/info", (AppRelease release) => Json(new InfoDto(ApiVersion, AppVersion.Display, release.Get())));
 
         api.MapGet("/artists", async (MediaCatalog catalog, UserDataStore users, SongReportService reports, CancellationToken ct) =>
         {

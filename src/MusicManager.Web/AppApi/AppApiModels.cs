@@ -92,6 +92,7 @@ public sealed record SearchResultDto(List<ArtistDto> Artists, List<AlbumDto> Alb
 /// <summary>The app version the server brings along (built from the same commit as the server).</summary>
 public sealed record AppReleaseDto(int VersionCode, string VersionName, long Size);
 
+/// <param name="ServerVersion">The commit the server was built from, as in the web app's bar ("sha-4d54262 · 30.11.2026 18:05"), or "dev".</param>
 public sealed record InfoDto(int ApiVersion, string ServerVersion, AppReleaseDto? App);
 
 public sealed record ReportRequest(string? Note);

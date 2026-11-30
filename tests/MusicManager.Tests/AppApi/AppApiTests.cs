@@ -59,6 +59,8 @@ public class AppApiTests
 
         var info = await GetAsync(Client(app), "/api/v1/info");
         Assert.Equal(1, info.GetProperty("apiVersion").GetInt32());
+        // The commit the server was built from; a local build (as in the tests) is "dev".
+        Assert.Equal("dev", info.GetProperty("serverVersion").GetString());
         // No APK in this build: no app version.
         Assert.False(info.TryGetProperty("app", out _));
     }
