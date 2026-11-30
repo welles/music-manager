@@ -48,6 +48,7 @@ import dev.welles.musicmanager.core.api.RecentFile
 import dev.welles.musicmanager.feature.library.LoadContent
 import dev.welles.musicmanager.feature.library.rememberLoad
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
@@ -92,6 +93,7 @@ fun OverviewScreen(
     onOpenSettings: () -> Unit,
     onOpenSpotify: () -> Unit,
     onOpenLibrary: () -> Unit,
+    onOpenMaintenance: () -> Unit,
 ) {
     val model = rememberLoad("overview") { api.overview() }
     var scanning by remember { mutableStateOf(false) }
@@ -121,7 +123,7 @@ fun OverviewScreen(
             PullToRefreshBox(refreshing, onRefresh = model::refresh, modifier = Modifier.fillMaxSize()) {
                 OverviewContent(
                     overview, scanning, ::scan, onOpenStatistics, onOpenReports, onOpenReview, onOpenFile, onOpenDuplicates, onOpenFiles,
-                    onOpenTrash, onOpenRules, onOpenSettings, onOpenSpotify, onOpenLibrary,
+                    onOpenTrash, onOpenRules, onOpenSettings, onOpenSpotify, onOpenLibrary, onOpenMaintenance,
                 )
             }
         }
@@ -144,6 +146,7 @@ private fun OverviewContent(
     onOpenSettings: () -> Unit,
     onOpenSpotify: () -> Unit,
     onOpenLibrary: () -> Unit,
+    onOpenMaintenance: () -> Unit,
 ) {
     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         items(overview.warnings) { warning ->
@@ -205,6 +208,9 @@ private fun OverviewContent(
         }
         item {
             NavCard("Einstellungen", "Eingang, Erkennung, Metadaten, Genres, KI", Icons.Default.Tune, onOpenSettings)
+        }
+        item {
+            NavCard("Wartung", "Album-Cover, Bilder zuschneiden, Lautstärke messen", Icons.Default.Build, onOpenMaintenance)
         }
         item {
             NavCard("Statistik", "Wiedergaben, Übersprungenes, Hörzeit", Icons.Default.Insights, onOpenStatistics)
