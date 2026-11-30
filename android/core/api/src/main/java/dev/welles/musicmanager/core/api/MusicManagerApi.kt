@@ -146,6 +146,11 @@ class MusicManagerApi(private val client: OkHttpClient, private val config: () -
         send(Request.Builder().url(url("library/retag")).post(body(RetagBody(songIds = songIds, discardOutsideEdits = discardOutsideEdits))).build())
     }
 
+    /** Starts the preview of all library files of [problem] that match [query], as the library page lists them (without its cap). */
+    suspend fun previewRetagProblem(problem: String, query: String?) {
+        send(Request.Builder().url(url("library/retag")).post(body(RetagBody(discardOutsideEdits = false, problem = problem, q = query))).build())
+    }
+
     /** Builds the preview of these library files again, e.g. discarding their outside edits. */
     suspend fun previewRetagFiles(entryIds: List<Int>, discardOutsideEdits: Boolean) {
         send(Request.Builder().url(url("library/retag")).post(body(RetagBody(entryIds = entryIds, discardOutsideEdits = discardOutsideEdits))).build())

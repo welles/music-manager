@@ -611,7 +611,13 @@ internal data class EditRowBody(val entryId: Int, val track: Int?, val title: St
 internal data class EditBody(val rows: List<EditRowBody>, val album: String?, val albumArtists: String?, val date: String?, val genres: String?)
 
 @Serializable
-internal data class RetagBody(val songIds: List<String> = emptyList(), val entryIds: List<Int> = emptyList(), val discardOutsideEdits: Boolean)
+internal data class RetagBody(
+    val songIds: List<String> = emptyList(),
+    val entryIds: List<Int> = emptyList(),
+    val discardOutsideEdits: Boolean,
+    val problem: String? = null,
+    val q: String? = null,
+)
 
 @Serializable
 internal data class RetagApplyBody(val entryIds: List<Int>, val movePaths: Boolean, val generation: Int)
