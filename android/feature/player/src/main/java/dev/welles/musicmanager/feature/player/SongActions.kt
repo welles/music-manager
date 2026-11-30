@@ -39,6 +39,9 @@ class SongActions(private val api: MusicManagerApi) {
 
     fun isReported(song: Song): Boolean = _reported.value[song.id] ?: song.reported
 
+    /** A report was settled or opened again elsewhere in the app (the "Meldungen" page): the flag follows. */
+    fun markReported(songId: String, reported: Boolean) = _reported.update { it + (songId to reported) }
+
     /** Songs whose report is on its way: a second tap meanwhile must not report them twice. */
     private val reporting = mutableSetOf<String>()
 

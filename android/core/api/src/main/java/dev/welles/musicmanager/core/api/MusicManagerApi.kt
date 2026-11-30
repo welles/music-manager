@@ -94,6 +94,23 @@ class MusicManagerApi(private val client: OkHttpClient, private val config: () -
     /** Listening statistics of the last [days] days (7, 30, 365), or of all time when null. */
     suspend fun statistics(days: Int?): Statistics = get("statistics", "days" to days)
 
+    /** The open reports and the last done ones. */
+    suspend fun reports(): List<ReportItem> = get("reports")
+
+    /** Changes a report: a note ("" removes it) and/or done or open again. */
+    suspend fun updateReport(id: Int, note: String? = null, resolved: Boolean? = null) {
+        send(Request.Builder().url(url("reports/$id")).patch(body(ReportChange(note, resolved))).build())
+    }
+
+    /** Deletes a report altogether (not just the last time it was reported). */
+    suspend fun deleteReport(id: Int) {
+        send(Request.Builder().url(url("reports/$id/all")).delete().build())
+    }
+
+    /** Moves songs of the library to the trash. */
+    suspend fun trashSongs(songIds: List<String>): TrashResult =
+        decode(send(Request.Builder().url(url("library/trash")).post(body(TrashBody(songIds))).build()))
+
     suspend fun setFavorite(id: String, starred: Boolean) {
         send(Request.Builder().url(url("favorites/$id")).apply { if (starred) put(EMPTY) else delete() }.build())
     }

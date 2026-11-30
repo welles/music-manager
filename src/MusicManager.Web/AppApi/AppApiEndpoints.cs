@@ -196,6 +196,7 @@ public static class AppApiEndpoints
 
         // Overview and statistics of the management part.
         api.MapAppAdmin(value => Json(value));
+        api.MapAppReports();
 
         // The APK the app updates itself with.
         api.MapGet("/app/apk", (AppRelease release) => ApkResult(release));
@@ -238,7 +239,7 @@ public static class AppApiEndpoints
     private static string Client(HttpContext http) =>
         http.Request.Headers[ClientHeader].ToString() is { Length: > 0 } name ? name : DefaultClient;
 
-    private static IResult Error(int status, string message) => Results.Json(new ErrorDto(message), JsonOptions, statusCode: status);
+    internal static IResult Error(int status, string message) => Results.Json(new ErrorDto(message), JsonOptions, statusCode: status);
 
     /// <summary>The app API's JSON: camelCase, absent values left out. Only here, other endpoints keep their shape.</summary>
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
@@ -246,7 +247,7 @@ public static class AppApiEndpoints
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     };
 
-    private static IResult Json<T>(T value) => Results.Json(value, JsonOptions);
+    internal static IResult Json<T>(T value) => Results.Json(value, JsonOptions);
 
     /// <summary>Longest note a report keeps.</summary>
     private const int MaxNote = 2000;
@@ -255,7 +256,7 @@ public static class AppApiEndpoints
     private static bool Exists(CatalogSnapshot catalog, string id) =>
         CatalogIds.IsItem(id) && (catalog.Song(id) != null || catalog.Album(id) != null || catalog.Artist(id) != null);
 
-    private static IResult NotFound(string what) => Error(StatusCodes.Status404NotFound, $"{what} not found");
+    internal static IResult NotFound(string what) => Error(StatusCodes.Status404NotFound, $"{what} not found");
 
     /// <summary>Albums in the requested order: alphabetical (by artist, the catalog order), name, newest, recent, frequent, starred, random.</summary>
     private static IEnumerable<CatalogAlbum>? SortAlbums(IReadOnlyList<CatalogAlbum> albums, UserDataSnapshot user, string sort)

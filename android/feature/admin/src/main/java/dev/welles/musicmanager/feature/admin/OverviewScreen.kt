@@ -12,6 +12,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Card
@@ -31,6 +32,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -49,7 +51,12 @@ import dev.welles.musicmanager.feature.library.rememberLoad
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun OverviewScreen(api: MusicManagerApi, actions: @Composable RowScope.() -> Unit, onOpenStatistics: () -> Unit) {
+fun OverviewScreen(
+    api: MusicManagerApi,
+    actions: @Composable RowScope.() -> Unit,
+    onOpenStatistics: () -> Unit,
+    onOpenReports: () -> Unit,
+) {
     val model = rememberLoad("overview") { api.overview() }
     val refreshing by model.refreshing.collectAsStateWithLifecycle()
     // Back on the tab (or in the app) after a while: the counts are loaded again, they change all the time.
@@ -60,14 +67,14 @@ fun OverviewScreen(api: MusicManagerApi, actions: @Composable RowScope.() -> Uni
     Scaffold(topBar = { TopAppBar(title = { Text("Verwaltung") }, actions = actions) }, contentWindowInsets = WindowInsets(0)) { padding ->
         LoadContent(model, Modifier.padding(padding).fillMaxSize()) { overview ->
             PullToRefreshBox(refreshing, onRefresh = model::refresh, modifier = Modifier.fillMaxSize()) {
-                OverviewContent(overview, onOpenStatistics)
+                OverviewContent(overview, onOpenStatistics, onOpenReports)
             }
         }
     }
 }
 
 @Composable
-private fun OverviewContent(overview: Overview, onOpenStatistics: () -> Unit) {
+private fun OverviewContent(overview: Overview, onOpenStatistics: () -> Unit, onOpenReports: () -> Unit) {
     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         items(overview.warnings) { warning ->
             Card(
@@ -88,22 +95,10 @@ private fun OverviewContent(overview: Overview, onOpenStatistics: () -> Unit) {
             )
         }
         item {
-            OutlinedCard(onClick = onOpenStatistics, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-                ListItem(
-                    headlineContent = { Text("Statistik") },
-                    supportingContent = { Text("Wiedergaben, Übersprungenes, Hörzeit") },
-                    leadingContent = { Icon(Icons.Default.Insights, null) },
-                    trailingContent = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null) },
-                )
-            }
+            NavCard("Meldungen", reportsLine(overview.openReports), Icons.Default.Flag, onOpenReports)
         }
-        if (overview.openReports > 0) {
-            item {
-                Text(
-                    "${overview.openReports} offene ${if (overview.openReports == 1) "Meldung" else "Meldungen"}",
-                    Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodyMedium,
-                )
-            }
+        item {
+            NavCard("Statistik", "Wiedergaben, Übersprungenes, Hörzeit", Icons.Default.Insights, onOpenStatistics)
         }
         item {
             Text("Zuletzt bearbeitet", Modifier.padding(start = 16.dp, top = 8.dp), style = MaterialTheme.typography.titleMedium)
@@ -138,6 +133,25 @@ private fun Tiles(tiles: List<OverviewTile>) {
                 repeat(TILES_PER_ROW - row.size) { Column(Modifier.weight(1f)) {} }
             }
         }
+    }
+}
+
+private fun reportsLine(open: Int) = when (open) {
+    0 -> "Keine offenen Meldungen"
+    1 -> "1 offene Meldung"
+    else -> "$open offene Meldungen"
+}
+
+/** A management page reached from the overview. */
+@Composable
+internal fun NavCard(title: String, subtitle: String, icon: ImageVector, onClick: () -> Unit) {
+    OutlinedCard(onClick = onClick, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+        ListItem(
+            headlineContent = { Text(title) },
+            supportingContent = { Text(subtitle) },
+            leadingContent = { Icon(icon, null) },
+            trailingContent = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null) },
+        )
     }
 }
 

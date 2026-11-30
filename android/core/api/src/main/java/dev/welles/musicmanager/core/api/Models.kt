@@ -188,3 +188,27 @@ data class Statistics(
     val entries: List<StatsEntry> = emptyList(),
     val firstEvent: String? = null,
 )
+
+/** A report on the "Meldungen" page; [song] is null when the song is no longer in the library. */
+@Serializable
+data class ReportItem(
+    val id: Int,
+    val songId: String,
+    val title: String? = null,
+    val artist: String? = null,
+    val count: Int = 1,
+    val note: String? = null,
+    val reportedAt: String,
+    val lastReportedAt: String,
+    val resolvedAt: String? = null,
+    val song: Song? = null,
+)
+
+@Serializable
+data class TrashResult(val moved: Int, val errors: List<String> = emptyList())
+
+@Serializable
+internal data class ReportChange(val note: String? = null, val resolved: Boolean? = null)
+
+@Serializable
+internal data class TrashBody(val songIds: List<String>)
