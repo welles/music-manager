@@ -62,9 +62,11 @@ class ConnectionMonitor(
         }
     }
 
+    /** Stops pinging; the reading becomes unknown, as an old one would claim a connection nobody checks. */
     fun stop() {
         job?.cancel()
         job = null
+        state.value = Reading(Connection.Unknown, null)
     }
 
     /** One ping now (also on a tap on the display). */

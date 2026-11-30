@@ -24,6 +24,8 @@ class ConnectionMonitorTest {
         assertEquals(Connection.Offline, monitor.check())
         assertEquals(Connection.Offline, monitor.reading.value.connection)
         assertNull(monitor.reading.value.pingMs)
+        monitor.stop()
+        assertEquals(Connection.Unknown, monitor.reading.value.connection)
     }
 
     @Test
