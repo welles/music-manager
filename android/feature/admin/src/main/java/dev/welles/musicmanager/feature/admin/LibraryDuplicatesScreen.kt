@@ -147,7 +147,8 @@ fun LibraryDuplicatesScreen(
                 }
                 items(c.groups, key = { it.key }) { group ->
                     GroupCard(
-                        group, api, httpClient, onPauseMusic, enabled = !busy, listening = listening == group.key,
+                        // While a check runs, its result replaces these groups: no decisions on the old ones.
+                        group, api, httpClient, onPauseMusic, enabled = !busy && !c.running, listening = listening == group.key,
                         onListen = { listening = if (listening == group.key) null else group.key },
                         onKeep = { keep ->
                             val others = group.entries.filter { it.entryId != keep.entryId }.joinToString(", ") { it.relativePath }
