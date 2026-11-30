@@ -126,6 +126,8 @@ public static class AppRetagEndpoints
             }
 
             entryIds = entryIds.Distinct().ToList();
+            if (entryIds.Count == 0 && !string.IsNullOrWhiteSpace(body.Problem))
+                return AppApiEndpoints.Error(StatusCodes.Status409Conflict, "Keine Dateien (mehr) mit diesem Problem.");
             if (entryIds.Count == 0) return AppApiEndpoints.Error(StatusCodes.Status400BadRequest, "songIds or entryIds of library songs are required");
             return await retag.StartPreviewAsync(entryIds, null, body.DiscardOutsideEdits)
                 ? Results.Accepted()
