@@ -60,11 +60,26 @@ class SongActionsTest {
 
     @Test
     fun aSecondTapWhileReportingIsIgnored() = runTest {
-        server.enqueue(MockResponse.Builder().body("""{"id":1,"songId":"tr-1","count":1}""").headersDelay(300, java.util.concurrent.TimeUnit.MILLISECONDS).build())
+        server.enqueue(
+            MockResponse.Builder().body("""{"id":1,"songId":"tr-1","count":1}""").headersDelay(2, java.util.concurrent.TimeUnit.SECONDS).build(),
+        )
         val first = async(kotlinx.coroutines.Dispatchers.IO) { actions.report(song) }
-        Thread.sleep(100)
+        // The first request has reached the server and waits for its answer.
+        while (server.requestCount == 0) Thread.sleep(10)
         assertNull(actions.report(song))
         assertTrue(first.await()!!.isSuccess)
         assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun undoTakesBackEveryReportOfItsSnackbar() = runTest {
+        server.enqueue(MockResponse(code = 204))
+        server.enqueue(MockResponse(code = 204))
+        actions.keepForUndo(dev.welles.musicmanager.core.api.Report(1, "tr-1", 1))
+        actions.keepForUndo(dev.welles.musicmanager.core.api.Report(1, "tr-1", 2))
+        assertNull(actions.withdrawAll("tr-1"))
+        assertEquals(2, server.requestCount)
+        assertNull("nothing left to take back", actions.withdrawAll("tr-1"))
+        assertEquals(2, server.requestCount)
     }
 }
