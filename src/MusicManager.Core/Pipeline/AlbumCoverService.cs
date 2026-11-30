@@ -124,21 +124,53 @@ public sealed class AlbumCoverService(
     }
 
     /// <summary>
-    /// Call before a song gets a new cover while staying in its folder (it now belongs to another release): when it is
-    /// the only file there apart from cover files, those go to the trash, so the new cover can be written.
+    /// For a song that stays in its folder but belongs to another release now: when it is the only file there apart from
+    /// cover files, the folder cover is replaced by the new release's (<paramref name="image"/> in its original size, else
+    /// from the Cover Art Archive). The old cover only goes to the trash once the new one is ready; when the folder has no
+    /// cover, it is written as for a newly filed song. Never throws.
     /// </summary>
-    public void TrashCoversOfOnlySong(string relativePath)
+    public async Task ReplaceForOnlySongAsync(string relativePath, byte[]? image, string? mbReleaseId, string? mbReleaseGroupId,
+        CancellationToken ct)
     {
-        var folder = Path.GetDirectoryName(relativePath);
-        if (string.IsNullOrEmpty(folder)) return;
-        var dir = storage.LibraryPath(folder);
-        if (!Directory.Exists(dir)) return;
-        var song = storage.LibraryPath(relativePath);
-        var others = Directory.GetFileSystemEntries(dir).Where(f => f != song).ToArray();
-        if (others.Length == 0 || others.Any(f => Directory.Exists(f) || !IsCoverFile(Path.GetFileName(f)))) return;
+        try
+        {
+            if (!(await settingsService.GetAsync(ct)).WriteCoverJpg) return;
+            var folder = Path.GetDirectoryName(relativePath);
+            if (string.IsNullOrEmpty(folder) || (image == null && mbReleaseId == null)) return;
+            var dir = storage.LibraryPath(folder);
+            if (!Directory.Exists(dir)) return;
+            var songFile = storage.LibraryPath(relativePath);
+            var others = Directory.GetFileSystemEntries(dir).Where(f => f != songFile).ToArray();
+            if (others.Any(f => Directory.Exists(f) || !IsCoverFile(Path.GetFileName(f)))) return;
+            if (others.Length == 0)
+            {
+                await EnsureForSongAsync(relativePath, image, mbReleaseId, mbReleaseGroupId, ct);
+                return;
+            }
 
-        foreach (var file in others) TrashCover(file);
-        logger.LogInformation("Cover of {Folder} moved to the trash for the new cover of {Song}", folder, relativePath);
+            var song = (await catalog.GetAsync(ct)).Songs.FirstOrDefault(s => s.RelativePath == relativePath);
+            if (song?.Album.Folder != folder) return;
+
+            byte[]? jpeg;
+            if (image != null)
+            {
+                jpeg = await PrepareAsync(image, resize: true, ct);
+            }
+            else
+            {
+                var cover = await coverArt.GetFrontAsync(mbReleaseId!, mbReleaseGroupId, Size, ct);
+                jpeg = cover == null ? null : await PrepareAsync(cover.Data, resize: !IsJpeg(cover.Data), ct);
+            }
+
+            if (jpeg == null) return;
+            foreach (var file in others) TrashCover(file);
+            logger.LogInformation("Cover of {Folder} moved to the trash for the new cover of {Song}", folder, relativePath);
+            await StoreAsync(folder, jpeg, ct);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, "Replacing the folder cover for {Path} failed", relativePath);
+        }
     }
 
     /// <summary>The entries of a folder when they are all cover files; null when it is empty or holds anything else.</summary>
@@ -278,10 +310,18 @@ public sealed class AlbumCoverService(
     {
         var folder = storage.LibraryPath(relativeFolder);
         if (!Directory.Exists(folder) || Find(folder) != null) return false;
-        // A JPEG of the right size is only re-encoded when it is not square; one ffprobe cannot read stays as it is.
-        var jpeg = resize ? await audio.ResizeImageAsync(image, Size, ct) : await audio.SquareImageAsync(image, Size, ct) ?? image;
-        if (jpeg == null) return false;
+        var jpeg = await PrepareAsync(image, resize, ct);
+        return jpeg != null && await StoreAsync(relativeFolder, jpeg, ct);
+    }
 
+    // A JPEG of the right size is only re-encoded when it is not square; one ffprobe cannot read stays as it is.
+    private async Task<byte[]?> PrepareAsync(byte[] image, bool resize, CancellationToken ct) =>
+        resize ? await audio.ResizeImageAsync(image, Size, ct) : await audio.SquareImageAsync(image, Size, ct) ?? image;
+
+    private async Task<bool> StoreAsync(string relativeFolder, byte[] jpeg, CancellationToken ct)
+    {
+        var folder = storage.LibraryPath(relativeFolder);
+        if (!Directory.Exists(folder) || Find(folder) != null) return false;
         var target = Path.Combine(folder, FileName);
         var tmp = $"{target}.{Guid.NewGuid():N}.tmp";
         try
