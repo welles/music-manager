@@ -27,6 +27,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -110,6 +112,8 @@ private fun MainScreen(container: AppContainer, onOpenSetup: () -> Unit) {
     val nav = rememberNavController()
     val snackbar = remember { SnackbarHostState() }
     var playerOpen by rememberSaveable { mutableStateOf(false) }
+    // Counts the openings: each one gets a fresh player screen, even while the last one is still sliding out.
+    var openings by rememberSaveable { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
     val context = remember(nav) {
         LibraryContext(
@@ -131,7 +135,7 @@ private fun MainScreen(container: AppContainer, onOpenSetup: () -> Unit) {
         Scaffold(
             bottomBar = {
                 Column {
-                    MiniPlayer(container.player, container.api, onOpen = { playerOpen = true })
+                    MiniPlayer(container.player, container.api, onOpen = { openings++; playerOpen = true })
                     BottomBar(nav)
                 }
             },
@@ -152,6 +156,7 @@ private fun MainScreen(container: AppContainer, onOpenSetup: () -> Unit) {
 
         AnimatedVisibility(playerOpen, enter = slideInVertically { it }, exit = slideOutVertically { it }) {
             BackHandler { playerOpen = false }
+            key(openings) {
             NowPlayingScreen(
                 container.player, container.api, snackbar,
                 onClose = { playerOpen = false },
@@ -159,6 +164,7 @@ private fun MainScreen(container: AppContainer, onOpenSetup: () -> Unit) {
                 onOpenArtist = context.openArtist,
                 actionScope = scope,
             )
+            }
         }
 
         // Above the player too, so "Gemeldet · Rückgängig" shows wherever the report was made.
