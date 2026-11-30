@@ -484,3 +484,5 @@ $RECYCLE.BIN/
 # Local runtime data
 /data/
 /dev-data/
+/android-dist/*
+!/android-dist/.gitkeep

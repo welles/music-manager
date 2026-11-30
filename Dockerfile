@@ -21,6 +21,8 @@ RUN apt-get update \
 
 WORKDIR /app
 COPY --from=build /app .
+# The Android app of the same commit (CI puts it into android-dist/; empty in a local build), see /api/v1/app/apk.
+COPY android-dist/ /app/android/
 
 ENV ASPNETCORE_HTTP_PORTS=8080 \
     MusicManager__InboxPath=/inbox \
