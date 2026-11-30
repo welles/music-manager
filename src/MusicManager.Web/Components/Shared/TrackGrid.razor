@@ -216,7 +216,8 @@
         var what = SongTrash.Names(_selected.Select(t => (t.Title, t.RelativePath)).ToList());
         var moved = await SongTrash.ConfirmAndMoveAsync(Dialogs, Snackbar, LibraryTrash, _selected.Select(t => t.Id).ToList(), what);
         _trashed.UnionWith(moved);
-        _selected.RemoveWhere(t => _trashed.Contains(t.Id));
+        // The page loads new track objects afterwards; a selection of the old ones would no longer show as ticked.
+        if (moved.Count > 0) _selected.Clear();
         if (moved.Count > 0) await OnTrashed.InvokeAsync(moved);
     }
 }
