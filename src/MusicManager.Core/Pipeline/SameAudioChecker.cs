@@ -183,11 +183,14 @@ public sealed class SameAudioChecker(
     /// section that sounds different, same length), from the same release, and not of better quality – a lossless or
     /// clearly higher-bitrate copy waits in the duplicate view, where "keep new" can replace the library file with it.
     /// <paramref name="filed"/> is the new file as it would be filed (converted to the library format): its quality counts,
-    /// not the one of the original – a FLAC or MP3 320 becomes the same AAC as the library file.
+    /// not the one of the original – a FLAC or MP3 320 becomes the same AAC as the library file. A lossy original caps it:
+    /// an MP3 128 re-encoded at 256 kbps is no better than an AAC 160.
     /// </summary>
-    public static DuplicateMatch? IdenticalMatch(TrackFile f, AudioInfo? filed = null)
+    public static DuplicateMatch? IdenticalMatch(TrackFile f, AudioInfo filed)
     {
-        var (codec, kbps) = filed != null ? (filed.Codec, filed.BitrateKbps) : (f.Codec, f.BitrateKbps);
+        var codec = filed.Codec;
+        var kbps = IsLossless(f.Codec) || f.BitrateKbps is not { } source ? filed.BitrateKbps
+            : filed.BitrateKbps is { } converted ? Math.Min(source, converted) : source;
         return f.Duplicates.Where(d => d is { Kind: DuplicateKind.Duplicate, SameAudio: true, AudioSimilarity: { } s } && Percent(s) >= 100
                                        && IsSameRelease(f, d) && !IsBetterQuality(codec, kbps, d))
             .MaxBy(d => d.AudioSimilarity);
