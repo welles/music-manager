@@ -289,8 +289,12 @@ data class ReviewFile(
     val externalMatches: Int = 0,
 )
 
+/** The batch the app started last: running, or what it did. */
 @Serializable
-data class ReviewQueue(val files: List<ReviewFile> = emptyList(), val perfect: Map<String, Int> = emptyMap())
+data class BatchState(val what: String, val running: Boolean, val files: Int = 0, val problems: List<String> = emptyList(), val at: String)
+
+@Serializable
+data class ReviewQueue(val files: List<ReviewFile> = emptyList(), val perfect: Map<String, Int> = emptyMap(), val batch: BatchState? = null)
 
 @Serializable
 data class FileEvent(val at: String, val level: String, val message: String)

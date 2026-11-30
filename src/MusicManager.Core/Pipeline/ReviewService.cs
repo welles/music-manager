@@ -265,6 +265,14 @@ public sealed class ReviewService(
                 await using var db = await dbFactory.CreateDbContextAsync(ct);
                 var file = await db.Files.FirstOrDefaultAsync(f => f.Id == fileIds[i], ct);
                 if (file == null) continue;
+                // Decided meanwhile (by another batch, the web or the app): it must not be approved again, or a filed
+                // song would be written once more from a file that is no longer in the inbox.
+                if (!OpenStatuses.Contains(file.Status))
+                {
+                    problems.Add($"{file.FileName}: wartet nicht mehr auf eine Entscheidung");
+                    continue;
+                }
+
                 var match = pick(file);
                 if (match == null)
                 {

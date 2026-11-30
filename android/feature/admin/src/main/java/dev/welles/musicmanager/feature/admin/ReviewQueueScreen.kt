@@ -42,7 +42,6 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -96,19 +95,20 @@ fun ReviewQueueScreen(
     var statuses by rememberSaveable { mutableStateOf(setOfNotNull(initialStatus)) }
     var selected by rememberSaveable { mutableStateOf(emptySet<Int>()) }
     var busy by remember { mutableStateOf(false) }
-    // Set when a batch started on the server: the list is loaded again every few seconds for a while.
-    var follow by remember { mutableIntStateOf(0) }
+
     var confirm by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
     var searchFor by remember { mutableStateOf<List<ReviewFile>?>(null) }
     LifecycleResumeEffect(model) {
         model.refresh()
         onPauseOrDispose {}
     }
-    LaunchedEffect(follow) {
-        if (follow == 0) return@LaunchedEffect
-        repeat(FOLLOW_TIMES) {
+    // While a batch runs on the server, the list is loaded again every few seconds (not after a failed load: that would
+    // show the spinner each time).
+    val running = queue?.batch?.running == true
+    LaunchedEffect(running) {
+        while (running) {
             delay(FOLLOW_MS)
-            model.refresh()
+            if (model.state.value is Load.Done) model.refresh()
         }
     }
 
@@ -135,10 +135,8 @@ fun ReviewQueueScreen(
         }
     }
 
-    fun started(files: Int, what: String): String {
-        follow++
-        return (if (files > 0) "$files Datei(en): $what" else what) + " – läuft auf dem Server, die Liste folgt"
-    }
+    fun started(files: Int, what: String): String =
+        (if (files > 0) "$files Datei(en): $what" else what) + " – läuft auf dem Server"
 
     Scaffold(
         topBar = {
@@ -165,7 +163,7 @@ fun ReviewQueueScreen(
                     val withMatches = selectedFiles.filter { it.externalMatches > 0 }
                     IconButton(
                         onClick = { run { started(api.applyExternal(withMatches.map { it.id }).files, "besten Vorschlag übernehmen") } },
-                        enabled = !busy && withMatches.isNotEmpty(),
+                        enabled = !busy && !running && withMatches.isNotEmpty(),
                     ) { Icon(Icons.Default.TravelExplore, "Besten Vorschlag übernehmen") }
                     IconButton(enabled = !busy, onClick = {
                         val ids = selectedFiles.map { it.id }
@@ -200,13 +198,14 @@ fun ReviewQueueScreen(
                             }
                         }
                     }
+                    q.batch?.let { batch -> item { BatchCard(batch) } }
                     if (q.perfect.values.any { it > 0 }) {
                         item {
                             Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 perfectSources.forEach { (source, name) ->
                                     val count = q.perfect[source] ?: 0
                                     OutlinedButton(
-                                        enabled = count > 0 && !busy,
+                                        enabled = count > 0 && !busy && !running,
                                         onClick = {
                                             confirm = "$count Datei(en) ohne MusicBrainz-Fund mit den Tags und dem Cover ihres 100-%-Treffers von $name einsortieren?" to {
                                                 run { started(api.applyPerfect(source).files, "100-%-Treffer von $name übernehmen") }
@@ -321,4 +320,30 @@ private fun bestChoice(file: ReviewFile): String {
 }
 
 private const val FOLLOW_MS = 4_000L
-private const val FOLLOW_TIMES = 15
+
+/** The batch that runs (with a bar), or the last one with what went wrong. */
+@Composable
+private fun BatchCard(batch: dev.welles.musicmanager.core.api.BatchState) {
+    androidx.compose.material3.OutlinedCard(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            val files = if (batch.files > 0) " (${batch.files} Datei(en))" else ""
+            if (batch.running) {
+                Text("Läuft: ${batch.what}$files", style = MaterialTheme.typography.bodyMedium)
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+            } else {
+                Text(
+                    "Fertig ${formatTime(batch.at)}: ${batch.what}$files" + if (batch.problems.isEmpty()) " – ohne Probleme" else "",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                batch.problems.take(MAX_PROBLEMS).forEach {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
+                if (batch.problems.size > MAX_PROBLEMS) {
+                    Text("… und ${batch.problems.size - MAX_PROBLEMS} weitere", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+    }
+}
+
+private const val MAX_PROBLEMS = 5
