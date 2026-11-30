@@ -121,3 +121,70 @@ internal data class PlayBody(val songId: String, @SerialName("event") val event:
 
 @Serializable
 internal data class ErrorBody(val error: String)
+
+// Management part: overview and statistics (read-only, like the web app's pages).
+
+/** Files in one stage of the pipeline. [tone]: neutral, info, warning, error, success. */
+@Serializable
+data class OverviewTile(val key: String, val label: String, val count: Int, val tone: String)
+
+@Serializable
+data class LibraryStatus(val files: Int, val fingerprinted: Int, val fingerprintPending: Int, val scanning: Boolean = false)
+
+@Serializable
+data class RecentFile(
+    val id: Int,
+    val title: String,
+    val artist: String? = null,
+    val album: String? = null,
+    val fileName: String,
+    val status: String,
+    val statusLabel: String,
+    val statusReason: String? = null,
+    val updatedAt: String,
+)
+
+@Serializable
+data class Overview(
+    val tiles: List<OverviewTile> = emptyList(),
+    val queue: Int = 0,
+    val lastScan: String? = null,
+    val library: LibraryStatus? = null,
+    val openReports: Int = 0,
+    val warnings: List<String> = emptyList(),
+    val recent: List<RecentFile> = emptyList(),
+)
+
+@Serializable
+data class StatsBucket(val start: String, val plays: Int, val skips: Int)
+
+@Serializable
+data class StatsSong(val songId: String, val title: String? = null, val artist: String? = null, val plays: Int = 0, val skips: Int = 0)
+
+@Serializable
+data class StatsArtist(val name: String, val plays: Int = 0, val skips: Int = 0)
+
+/** [kind]: played, skipped, playing, starred, unstarred, reported. */
+@Serializable
+data class StatsEntry(val at: String, val songId: String, val kind: String, val title: String? = null, val artist: String? = null, val client: String? = null)
+
+@Serializable
+data class Statistics(
+    val plays: Int = 0,
+    val skips: Int = 0,
+    val skipRate: Double? = null,
+    val listeningSeconds: Long = 0,
+    val songs: Int = 0,
+    val starred: Int = 0,
+    val reported: Int = 0,
+    val hasStarts: Boolean = false,
+    val days: Int = 1,
+    /** day, week or month. */
+    val bucketSize: String = "day",
+    val buckets: List<StatsBucket> = emptyList(),
+    val topPlayed: List<StatsSong> = emptyList(),
+    val topSkipped: List<StatsSong> = emptyList(),
+    val topArtists: List<StatsArtist> = emptyList(),
+    val entries: List<StatsEntry> = emptyList(),
+    val firstEvent: String? = null,
+)

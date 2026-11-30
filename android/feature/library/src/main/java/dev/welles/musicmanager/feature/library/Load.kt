@@ -40,6 +40,26 @@ class LoadViewModel<T>(private val load: suspend () -> T) : ViewModel() {
         reload()
     }
 
+    private val _refreshing = MutableStateFlow(false)
+
+    /** A refresh is under way while the old data stays shown (pull to refresh). */
+    val refreshing: StateFlow<Boolean> = _refreshing.asStateFlow()
+
+    /** Loads again but keeps showing what is there until the new data arrives; an error then replaces it. */
+    fun refresh() {
+        if (_state.value !is Load.Done) return reload()
+        viewModelScope.launch {
+            _refreshing.value = true
+            try {
+                _state.value = Load.Done(load())
+            } catch (e: ApiException) {
+                _state.value = Load.Failed(e.message ?: "Fehler")
+            } finally {
+                _refreshing.value = false
+            }
+        }
+    }
+
     fun reload() {
         viewModelScope.launch {
             _state.value = Load.Loading

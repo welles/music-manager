@@ -88,6 +88,12 @@ class MusicManagerApi(private val client: OkHttpClient, private val config: () -
     suspend fun playlists(): List<Playlist> = get("playlists")
     suspend fun playlist(id: String): Playlist = get("playlists/$id")
 
+    /** What the web app's overview shows: files per stage, queue, library, the latest files. */
+    suspend fun overview(): Overview = get("overview")
+
+    /** Listening statistics of the last [days] days (7, 30, 365), or of all time when null. */
+    suspend fun statistics(days: Int?): Statistics = get("statistics", "days" to days)
+
     suspend fun setFavorite(id: String, starred: Boolean) {
         send(Request.Builder().url(url("favorites/$id")).apply { if (starred) put(EMPTY) else delete() }.build())
     }
