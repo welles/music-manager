@@ -19,7 +19,7 @@ public static class AppSettingsEndpoints
 {
     private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web)
     {
-        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },
+        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase, allowIntegerValues: false) },
     };
 
     public static void MapAppSettings(this RouteGroupBuilder api)
@@ -36,12 +36,17 @@ public static class AppSettingsEndpoints
                 !string.IsNullOrWhiteSpace(o.AcoustIdApiKey)));
         });
 
+        // Only the fields sent change: they are merged into the settings as stored now (objects field by field, lists
+        // and values whole), so a page opened long ago does not undo what was changed elsewhere meanwhile.
         api.MapPut("/settings", async (JsonObject body, SettingsService settings, CancellationToken ct) =>
         {
+            if (HasNull(body)) return AppApiEndpoints.Error(StatusCodes.Status400BadRequest, "Einstellungen dürfen nicht leer (null) sein.");
+            var merged = (JsonObject)JsonSerializer.SerializeToNode(await settings.GetCopyAsync(ct), Options)!;
+            Merge(merged, body);
             AppSettings? changed;
             try
             {
-                changed = body.Deserialize<AppSettings>(Options);
+                changed = merged.Deserialize<AppSettings>(Options);
             }
             catch (JsonException e)
             {
@@ -53,6 +58,24 @@ public static class AppSettingsEndpoints
             await settings.SaveAsync(changed, ct);
             return Results.Json(JsonSerializer.SerializeToNode(await settings.GetCopyAsync(ct), Options), Options);
         });
+    }
+
+    private static bool HasNull(JsonNode? node) => node switch
+    {
+        null => true,
+        JsonObject o => o.Any(p => HasNull(p.Value)),
+        JsonArray a => a.Any(HasNull),
+        _ => false,
+    };
+
+    /// <summary>Puts [changes] into [target]: an object into the object of the same name, anything else in place.</summary>
+    private static void Merge(JsonObject target, JsonObject changes)
+    {
+        foreach (var (key, value) in changes.ToList())
+        {
+            if (value is JsonObject inner && target[key] is JsonObject existing) Merge(existing, inner);
+            else target[key] = value!.DeepClone();
+        }
     }
 
     /// <summary>The limits of the web page's fields; the first one broken, in its words.</summary>

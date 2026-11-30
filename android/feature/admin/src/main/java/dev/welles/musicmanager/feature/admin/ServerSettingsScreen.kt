@@ -45,6 +45,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.welles.musicmanager.core.api.ApiException
 import dev.welles.musicmanager.core.api.MusicManagerApi
@@ -84,13 +85,20 @@ fun ServerSettingsScreen(
     val edits = viewModel<SettingsEdits>(key = "server-settings-edits")
     var open by rememberSaveable { mutableStateOf(listOf(settingSections.first().title)) }
     var leaving by remember { mutableStateOf(false) }
-    val changed = edits.settings != null && (edits.settings != edits.saved || edits.errors.isNotEmpty())
+    val pending = edits.settings?.let { current -> edits.saved?.let { changes(it, current) } }
+    val changed = (pending?.isNotEmpty() == true) || edits.errors.isNotEmpty()
+    // Back on the page without changes: load again, the settings may have been changed elsewhere meanwhile.
+    LifecycleResumeEffect(model) {
+        if (!changed) model.refresh()
+        onPauseOrDispose {}
+    }
 
     fun back() = if (changed) leaving = true else onBack()
     BackHandler(enabled = changed) { leaving = true }
 
     fun save() {
         val current = edits.settings ?: return
+        val base = edits.saved ?: return
         if (edits.errors.isNotEmpty()) {
             scope.launch { snackbar.showSnackbar("Bitte erst die markierten Felder korrigieren.") }
             return
@@ -99,7 +107,8 @@ fun ServerSettingsScreen(
         edits.busy = true
         scope.launch {
             try {
-                val stored = api.saveSettings(current)
+                // Only what changed: the server puts it into what it has now.
+                val stored = api.saveSettings(changes(base, current))
                 edits.settings = stored
                 edits.saved = stored
                 edits.texts.clear()
@@ -128,7 +137,8 @@ fun ServerSettingsScreen(
         LoadContent(model, Modifier.padding(padding).fillMaxSize()) { loaded ->
             // The loaded settings are the start; from then on the edited ones count.
             LaunchedEffect(loaded) {
-                if (edits.settings == null) {
+                // The start, and a reload while nothing is changed.
+                if (edits.settings == null || !changed) {
                     edits.settings = loaded.settings
                     edits.saved = loaded.settings
                 }
