@@ -930,7 +930,22 @@ public sealed partial class MatchingPipeline(
         }
 
         TagIo.WriteM4a(path, file.FinalTags, cover.Embedded, SourceFor(file), await settingsService.GetRulesVersionAsync(ct));
-        if (moves) Storage.MovePreservingTime(path, storage.LibraryPath(to));
+        if (moves)
+        {
+            try
+            {
+                Storage.MovePreservingTime(path, storage.LibraryPath(to));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // The tags are written already: the file stays where it is, and that is saved, so it can be found again.
+                logger.LogWarning(ex, "Moving rebooked {From} to {To} failed", fromRelativePath, to);
+                AddEvent(file, $"Tags geschrieben, aber nicht verschoben ({to}): {ex.Message}", EventLevel.Warning);
+                file.TargetPath = to = fromRelativePath;
+                moves = false;
+            }
+        }
+
         AddEvent(file, moves ? $"Umgebucht: {fromRelativePath} → {to}" : $"Umgebucht, Tags neu geschrieben: {to}");
 
         // The file has been changed already: clean-up and index must not fail the rebook (the caller has to save the new
@@ -965,9 +980,13 @@ public sealed partial class MatchingPipeline(
     {
         if (file.ManuallyTagged && file.ManualCoverFile != null && File.Exists(file.ManualCoverFile))
         {
-            file.CoverSource = "Upload";
             var upload = await File.ReadAllBytesAsync(file.ManualCoverFile, ct);
-            return new FileCover(await audio.ResizeImageAsync(upload, settings.CoverSize, ct), upload);
+            // An image that cannot be read (an error page instead of a picture) must not remove the cover the file has.
+            if (await audio.ResizeImageAsync(upload, settings.CoverSize, ct) is { } resized)
+            {
+                file.CoverSource = "Upload";
+                return new FileCover(resized, upload);
+            }
         }
 
         if (!file.ManuallyTagged && file.FinalTags?.MbReleaseId != null)
