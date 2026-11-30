@@ -22,7 +22,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -40,6 +39,7 @@ import dev.welles.musicmanager.core.ui.formatDuration
 import dev.welles.musicmanager.feature.player.PlayerConnection
 import dev.welles.musicmanager.feature.player.ui.ReportDialog
 import dev.welles.musicmanager.feature.player.ui.reportWithUndo
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
 /** What the library screens need to play songs and to move around. */
@@ -50,6 +50,8 @@ class LibraryContext(
     val openArtist: (String) -> Unit,
     val openPlaylist: (String) -> Unit,
     val snackbar: SnackbarHostState,
+    /** Lives with the main screen: a report from a row keeps its "Rückgängig" when the row scrolls away. */
+    val scope: CoroutineScope,
 ) {
     fun cover(coverId: String?, size: Int) = api.coverUrlOrNull(coverId, size)
 }
@@ -62,7 +64,6 @@ class LibraryContext(
 fun SongRow(song: Song, context: LibraryContext, onClick: () -> Unit, number: Int? = null, playing: Boolean = false) {
     var menu by remember { mutableStateOf(false) }
     var report by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
     val favorites by context.player.favorites.collectAsStateWithLifecycle()
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 16.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically) {
@@ -97,7 +98,7 @@ fun SongRow(song: Song, context: LibraryContext, onClick: () -> Unit, number: In
         if (report) {
             ReportDialog(song, onDismiss = { report = false }) { note ->
                 report = false
-                scope.launch { reportWithUndo(context.player.actions, song, note, context.snackbar) }
+                context.scope.launch { reportWithUndo(context.player.actions, song, note, context.snackbar) }
             }
         }
     }

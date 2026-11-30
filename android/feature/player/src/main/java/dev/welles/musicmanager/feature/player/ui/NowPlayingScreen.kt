@@ -60,6 +60,7 @@ import dev.welles.musicmanager.core.api.Song
 import dev.welles.musicmanager.core.ui.Cover
 import dev.welles.musicmanager.core.ui.formatDuration
 import dev.welles.musicmanager.feature.player.PlayerConnection
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
 /** The player in full: cover, song, position and the usual controls, the report button, the favorite heart and the queue. */
@@ -72,6 +73,8 @@ fun NowPlayingScreen(
     onClose: () -> Unit,
     onOpenAlbum: (String) -> Unit,
     onOpenArtist: (String) -> Unit,
+    /** Outlives this screen: reports and their "Rückgängig" go on when the player is closed. */
+    actionScope: CoroutineScope,
 ) {
     val state by connection.state.collectAsStateWithLifecycle()
     val favorites by connection.favorites.collectAsStateWithLifecycle()
@@ -115,7 +118,7 @@ fun NowPlayingScreen(
                     modifier = Modifier.clickable { onOpenAlbum(song.albumId) },
                 )
             }
-            ReportButton(song, connection.actions, snackbar)
+            ReportButton(song, connection.actions, snackbar, actionScope)
             IconButton(onClick = {
                 scope.launch { connection.setFavorite(song, !starred)?.let { snackbar.showSnackbar(it) } }
             }) {

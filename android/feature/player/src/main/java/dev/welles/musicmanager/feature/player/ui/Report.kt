@@ -13,6 +13,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
@@ -22,7 +23,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -31,11 +31,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.onLongClick
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.welles.musicmanager.core.api.Song
 import dev.welles.musicmanager.feature.player.SongActions
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
 /**
@@ -43,41 +42,45 @@ import kotlinx.coroutines.launch
  * a wrong tap is undone right there.
  */
 suspend fun reportWithUndo(actions: SongActions, song: Song, note: String?, snackbar: SnackbarHostState) {
-    actions.report(song, note).fold(
+    val result = actions.report(song, note) ?: return // a report of this song is already on its way
+    // The newest message counts: an older one still waiting would only show up after it.
+    snackbar.currentSnackbarData?.dismiss()
+    result.fold(
         onSuccess = { report ->
             val text = if (note.isNullOrBlank()) "Gemeldet: ${song.title}" else "Gemeldet mit Notiz: ${song.title}"
-            if (snackbar.showSnackbar(text, actionLabel = "Rückgängig", withDismissAction = true) == SnackbarResult.ActionPerformed) {
-                snackbar.showSnackbar(actions.withdraw(report) ?: "Meldung zurückgenommen")
-            }
+            val answer = snackbar.showSnackbar(text, actionLabel = "Rückgängig", withDismissAction = true, duration = SnackbarDuration.Long)
+            if (answer == SnackbarResult.ActionPerformed) snackbar.showSnackbar(actions.withdraw(report) ?: "Meldung zurückgenommen")
         },
         onFailure = { snackbar.showSnackbar("Nicht gemeldet: ${it.message}") },
     )
 }
 
-/** The report button of the player: a tap reports the song, a long press asks for a note first. */
+/**
+ * The report button of the player: a tap reports the song, a long press asks for a note first. [scope] must outlive
+ * the player screen (the snackbar with "Rückgängig" stays when the player is closed).
+ */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun ReportButton(song: Song, actions: SongActions, snackbar: SnackbarHostState) {
-    val scope = rememberCoroutineScope()
-    var askNote by remember { mutableStateOf(false) }
+fun ReportButton(song: Song, actions: SongActions, snackbar: SnackbarHostState, scope: CoroutineScope) {
+    // The song the dialog was opened for: the player may go on to the next one while the note is typed.
+    var noteFor by remember { mutableStateOf<Song?>(null) }
     Box(
         Modifier.size(48.dp).clip(CircleShape)
             .combinedClickable(
                 role = Role.Button,
                 onClickLabel = "Melden",
                 onLongClickLabel = "Mit Notiz melden",
-                onLongClick = { askNote = true },
+                onLongClick = { noteFor = song },
                 onClick = { scope.launch { reportWithUndo(actions, song, null, snackbar) } },
-            )
-            .semantics { onLongClick("Mit Notiz melden") { askNote = true; true } },
+            ),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(Icons.Outlined.Flag, "Melden (lange drücken für eine Notiz)", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Icon(Icons.Outlined.Flag, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
-    if (askNote) {
-        ReportDialog(song, onDismiss = { askNote = false }) { note ->
-            askNote = false
-            scope.launch { reportWithUndo(actions, song, note, snackbar) }
+    noteFor?.let { target ->
+        ReportDialog(target, onDismiss = { noteFor = null }) { note ->
+            noteFor = null
+            scope.launch { reportWithUndo(actions, target, note, snackbar) }
         }
     }
 }
@@ -87,7 +90,6 @@ fun ReportButton(song: Song, actions: SongActions, snackbar: SnackbarHostState) 
 fun ReportDialog(song: Song, onDismiss: () -> Unit, onReport: (String?) -> Unit) {
     var note by rememberSaveable { mutableStateOf("") }
     val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focus.requestFocus() }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("„${song.title}“ melden") },
@@ -98,6 +100,7 @@ fun ReportDialog(song: Song, onDismiss: () -> Unit, onReport: (String?) -> Unit)
                     note, { if (it.length <= MAX_NOTE) note = it }, Modifier.fillMaxWidth().focusRequester(focus),
                     label = { Text("Notiz (optional)") }, placeholder = { Text("z. B. Knackser bei 1:20") }, minLines = 2,
                 )
+                LaunchedEffect(Unit) { focus.requestFocus() }
             }
         },
         confirmButton = { TextButton(onClick = { onReport(note.trim().ifEmpty { null }) }) { Text("Melden") } },

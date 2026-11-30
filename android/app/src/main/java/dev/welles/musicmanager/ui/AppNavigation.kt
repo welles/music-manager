@@ -29,6 +29,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -109,6 +110,7 @@ private fun MainScreen(container: AppContainer, onOpenSetup: () -> Unit) {
     val nav = rememberNavController()
     val snackbar = remember { SnackbarHostState() }
     var playerOpen by rememberSaveable { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     val context = remember(nav) {
         LibraryContext(
             container.api, container.player,
@@ -116,6 +118,7 @@ private fun MainScreen(container: AppContainer, onOpenSetup: () -> Unit) {
             openArtist = { playerOpen = false; nav.navigate("artist/$it") },
             openPlaylist = { nav.navigate("playlist/$it") },
             snackbar = snackbar,
+            scope = scope,
         )
     }
     val settingsAction: @Composable RowScope.() -> Unit = {
@@ -154,6 +157,7 @@ private fun MainScreen(container: AppContainer, onOpenSetup: () -> Unit) {
                 onClose = { playerOpen = false },
                 onOpenAlbum = context.openAlbum,
                 onOpenArtist = context.openArtist,
+                actionScope = scope,
             )
         }
 
