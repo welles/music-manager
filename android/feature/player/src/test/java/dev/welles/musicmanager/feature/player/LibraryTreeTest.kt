@@ -35,7 +35,7 @@ class LibraryTreeTest {
     fun setUp() {
         server.start()
         val config = ServerConfig(server.url("/").toString(), "key", "", "")
-        tree = LibraryTree(MusicManagerApi(OkHttpClient()) { config })
+        tree = LibraryTree(MusicManagerApi(OkHttpClient()) { config }, "dev.welles.musicmanager")
     }
 
     @After
@@ -76,5 +76,22 @@ class LibraryTreeTest {
         val second = (501..520).joinToString(",") { """{"id":"al-$it","name":"N$it","artist":"A"}""" }
         serve(mapOf("albums?sort=alphabetical&offset=0" to "[$first]", "albums?sort=alphabetical&offset=500" to "[$second]"))
         assertEquals(520, tree.children(LibraryTree.ALBUMS, 0, Int.MAX_VALUE).size)
+    }
+
+    @Test
+    fun theButtonsOfAnArtistPlayAllItsAlbumsNewestFirst() = runTest {
+        serve(
+            mapOf(
+                "artists/ar-1" to """{"id":"ar-1","name":"G","albums":[{"id":"al-1","name":"Old","artist":"G","year":2001},""" +
+                    """{"id":"al-2","name":"New","artist":"G","year":2020}]}""",
+                "albums/al-1" to """{"id":"al-1","name":"Old","artist":"G","songs":[${song("tr-1")}]}""",
+                "albums/al-2" to """{"id":"al-2","name":"New","artist":"G","songs":[${song("tr-2", "al-2")},${song("tr-3", "al-2")}]}""",
+                "songs/tr-3" to song("tr-3", "al-2"),
+            ),
+        )
+        assertEquals(listOf("tr-2", "tr-3", "tr-1"), tree.songsOf("artist:ar-1").map { it.id })
+        assertEquals(listOf("tr-2", "tr-3"), tree.songsOf("album:al-2").map { it.id })
+        // A song of a folder is only that song, not its folder.
+        assertEquals(listOf("tr-3"), tree.songsOf("album:al-2|tr-3").map { it.id })
     }
 }

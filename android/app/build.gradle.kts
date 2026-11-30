@@ -78,5 +78,6 @@ dependencies {
     androidTestImplementation(libs.androidx.test.junit)
     androidTestImplementation(libs.junit)
     androidTestImplementation(libs.media3.session)
+    androidTestImplementation(libs.androidx.media.compat)
     androidTestImplementation(libs.kotlinx.coroutines.guava)
 }

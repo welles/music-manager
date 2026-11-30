@@ -61,6 +61,8 @@ class PlaybackService : MediaLibraryService() {
     private val scope = MainScope()
     private var settingsJob: Job? = null
     private var favoritesJob: Job? = null
+    private var connectionJob: Job? = null
+    private lateinit var connection: ConnectionMonitor
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var tree: LibraryTree
 
@@ -101,7 +103,8 @@ class PlaybackService : MediaLibraryService() {
         super.onCreate()
         deps = (application as PlayerHost).playerDependencies
         queueStore = QueueStore.get(this)
-        tree = LibraryTree(deps.api)
+        tree = LibraryTree(deps.api, packageName)
+        connection = ConnectionMonitor(scope, { deps.awaitServer(); deps.api.ping(ConnectionMonitor.TIMEOUT_MS) })
         tracker = PlayTracker(SystemClock::elapsedRealtime, System::currentTimeMillis) { songId, event, at ->
             deps.playReporter.report(songId, event, at)
             // The tracker's state on disk must know about it, or a hard kill would report the play again.
@@ -128,6 +131,7 @@ class PlaybackService : MediaLibraryService() {
         }
         session = MediaLibrarySession.Builder(this, KnownLengthPlayer(player), LibraryCallback())
             .apply { openApp?.let(::setSessionActivity) }
+            .setCommandButtonsForMediaItems(itemButtons())
             // Covers come as content:// URIs of the cover provider (which uses the app's client), so the default data
             // source reads them; plain http still goes through the app's client.
             .setBitmapLoader(
@@ -153,6 +157,8 @@ class PlaybackService : MediaLibraryService() {
         favoritesJob = scope.launch {
             merge(deps.songActions.favorites, deps.songActions.reported).collect { updateButtons() }
         }
+        // The connection display beside the player follows the pings.
+        connectionJob = scope.launch { connection.connection.collect { updateButtons() } }
         scope.launch { restoreQueue() }
         deps.playReporter.flush()
     }
@@ -172,6 +178,8 @@ class PlaybackService : MediaLibraryService() {
         saveQueueNow()
         settingsJob?.cancel()
         favoritesJob?.cancel()
+        connectionJob?.cancel()
+        connection.stop()
         session.release()
         player.release()
         super.onDestroy()
@@ -184,12 +192,47 @@ class PlaybackService : MediaLibraryService() {
         return deps.api.streamUrl(songId, quality.format, quality.kbps).toString().toUri()
     }
 
-    /** Heart and report button beside the usual controls (notification, lock screen, later the car). */
+    /**
+     * The buttons of an entry in the car's lists (custom browse actions): play it, shuffle it, play it next or add it
+     * to the queue. Which ones an entry has, its metadata says ([LibraryTree]).
+     */
+    private fun itemButtons(): List<CommandButton> = listOf(
+        itemButton(LibraryTree.ACTION_PLAY, "Abspielen", CommandButton.ICON_PLAY, R.drawable.action_play),
+        itemButton(LibraryTree.ACTION_SHUFFLE, "Zufällig abspielen", CommandButton.ICON_SHUFFLE_ON, R.drawable.action_shuffle),
+        itemButton(LibraryTree.ACTION_PLAY_NEXT, "Als Nächstes", CommandButton.ICON_QUEUE_NEXT, R.drawable.action_play_next),
+        itemButton(LibraryTree.ACTION_QUEUE, "Zur Warteschlange", CommandButton.ICON_QUEUE_ADD, R.drawable.action_queue),
+    )
+
+    private fun itemButton(action: String, name: String, icon: Int, drawable: Int) = CommandButton.Builder(icon)
+        .setDisplayName(name)
+        .setSessionCommand(SessionCommand(action, Bundle.EMPTY))
+        // The car loads the icon by its URI.
+        .setIconUri(LibraryTree.resourceUri(packageName, drawable))
+        .build()
+
+    /**
+     * Connection display, heart and report button beside the usual controls (notification, lock screen, car). The
+     * display shows how fast the server answers, so a dead zone is visible before the music stops.
+     */
     private fun buttons(): List<CommandButton> {
         val song = SongItems.song(player.currentMediaItem)
         val starred = song != null && deps.songActions.isFavorite(song)
         val reported = song != null && deps.songActions.isReported(song)
+        val state = if (::connection.isInitialized) connection.connection.value else Connection.Unknown
+        val ping = if (::connection.isInitialized) connection.lastPingMs else null
         return listOf(
+            CommandButton.Builder(CommandButton.ICON_SIGNAL)
+                .setCustomIconResId(
+                    when (state) {
+                        Connection.Good, Connection.Unknown -> R.drawable.signal_good
+                        Connection.Fair -> R.drawable.signal_fair
+                        Connection.Weak -> R.drawable.signal_weak
+                        Connection.Offline -> R.drawable.signal_off
+                    },
+                )
+                .setDisplayName(ping?.let { "${state.label} ($it ms)" } ?: state.label)
+                .setSessionCommand(CONNECTION)
+                .build(),
             CommandButton.Builder(if (starred) CommandButton.ICON_HEART_FILLED else CommandButton.ICON_HEART_UNFILLED)
                 .setDisplayName(if (starred) "Aus Favoriten entfernen" else "Zu Favoriten")
                 .setSessionCommand(FAVORITE)
@@ -305,6 +348,11 @@ class PlaybackService : MediaLibraryService() {
             }
         }
 
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            // While music is meant to play, also while it waits for data in a dead zone.
+            if (playWhenReady) connection.start() else connection.stop()
+        }
+
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             tracker.onPlaying(isPlaying)
             handler.removeCallbacks(ticker)
@@ -328,6 +376,9 @@ class PlaybackService : MediaLibraryService() {
                 session.isAutomotiveController(controller) || session.isAutoCompanionController(controller)
             val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon()
                 .apply { if (trusted) add(FAVORITE).add(REPORT) }
+                // Playing and queueing, and the connection display: what any controller may do anyway.
+                .apply { ITEM_ACTIONS.forEach { add(SessionCommand(it, Bundle.EMPTY)) } }
+                .add(CONNECTION)
                 .build()
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(commands)
@@ -341,6 +392,11 @@ class PlaybackService : MediaLibraryService() {
             customCommand: SessionCommand,
             args: Bundle,
         ): ListenableFuture<SessionResult> {
+            if (customCommand.customAction in ITEM_ACTIONS) return scope.future { onItemAction(customCommand.customAction, args) }
+            if (customCommand == CONNECTION) {
+                // A tap on the display checks right away.
+                return scope.future { connection.check(); SessionResult(SessionResult.RESULT_SUCCESS) }
+            }
             if (customCommand != FAVORITE && customCommand != REPORT) {
                 return Futures.immediateFuture(SessionResult(SessionError(SessionError.ERROR_NOT_SUPPORTED, "Unknown command")))
             }
@@ -496,6 +552,14 @@ class PlaybackService : MediaLibraryService() {
                 if (songs.isEmpty()) throw IllegalStateException("Nichts gefunden: $query")
                 MediaSession.MediaItemsWithStartPosition(songs.map(SongItems::mediaItem), 0, 0)
             }
+            // "Alle abspielen" / "Zufällig abspielen" at the top of a folder.
+            single != null && playAll(single.mediaId) != null -> {
+                val (folder, shuffle) = playAll(single.mediaId)!!
+                val songs = tree.songsOf(folder).map(SongItems::mediaItem)
+                if (songs.isEmpty()) throw IllegalStateException("Nichts zum Abspielen")
+                player.shuffleModeEnabled = shuffle
+                MediaSession.MediaItemsWithStartPosition(songs, if (shuffle) songs.indices.random() else 0, 0)
+            }
             inFolder != null -> {
                 val (folder, songId) = inFolder
                 val songs = tree.songs(folder)
@@ -510,6 +574,13 @@ class PlaybackService : MediaLibraryService() {
                 MediaSession.MediaItemsWithStartPosition(resolved, startIndex.coerceIn(0, resolved.lastIndex), startPositionMs)
             }
         }
+    }
+
+    /** `playall:<folder>` → (folder, false), `shuffleall:<folder>` → (folder, true); null for anything else. */
+    private fun playAll(mediaId: String): Pair<String, Boolean>? = when {
+        mediaId.startsWith("${LibraryTree.PLAY_ALL}:") -> mediaId.substringAfter(':') to false
+        mediaId.startsWith("${LibraryTree.SHUFFLE_ALL}:") -> mediaId.substringAfter(':') to true
+        else -> null
     }
 
     /**
@@ -529,8 +600,62 @@ class PlaybackService : MediaLibraryService() {
         }
     }
 
+    /**
+     * A button of an entry in the car: the entry's ID comes along in [args]. Playing opens "now playing" in the car;
+     * queueing says what was added.
+     */
+    private suspend fun onItemAction(action: String, args: Bundle): SessionResult {
+        val mediaId = args.getString(BROWSE_ACTION_MEDIA_ID) ?: args.getString(MediaConstants.EXTRA_KEY_MEDIA_ID)
+            ?: return SessionResult(SessionError(SessionError.ERROR_BAD_VALUE, "Kein Eintrag"))
+        return try {
+            deps.awaitServer()
+            when (action) {
+                LibraryTree.ACTION_PLAY, LibraryTree.ACTION_SHUFFLE -> {
+                    val shuffle = action == LibraryTree.ACTION_SHUFFLE
+                    // A song plays like a tap: its folder from that song on.
+                    val toPlay = if (!shuffle && LibraryTree.songInFolder(mediaId) != null) {
+                        itemsToPlay(listOf(MediaItem.Builder().setMediaId(mediaId).build()), 0, 0)
+                    } else {
+                        val songs = tree.songsOf(mediaId).map(SongItems::mediaItem)
+                        if (songs.isEmpty()) return SessionResult(SessionError(SessionError.ERROR_BAD_VALUE, "Nichts zum Abspielen"))
+                        MediaSession.MediaItemsWithStartPosition(songs, if (shuffle) songs.indices.random() else 0, 0)
+                    }
+                    player.shuffleModeEnabled = shuffle
+                    player.setMediaItems(toPlay.mediaItems, toPlay.startIndex, toPlay.startPositionMs)
+                    player.prepare()
+                    player.play()
+                    SessionResult(SessionResult.RESULT_SUCCESS, Bundle().apply { putBoolean(BROWSE_ACTION_SHOW_PLAYING, true) })
+                }
+                else -> {
+                    val songs = tree.songsOf(mediaId).map(SongItems::mediaItem)
+                    if (songs.isEmpty()) return SessionResult(SessionError(SessionError.ERROR_BAD_VALUE, "Nichts gefunden"))
+                    val next = action == LibraryTree.ACTION_PLAY_NEXT
+                    if (player.mediaItemCount == 0) {
+                        player.setMediaItems(songs)
+                        player.prepare()
+                    } else {
+                        player.addMediaItems(if (next) player.currentMediaItemIndex + 1 else player.mediaItemCount, songs)
+                    }
+                    val what = if (songs.size == 1) songs[0].mediaMetadata.title else "${songs.size} Titel"
+                    val message = if (next) "Als Nächstes: $what" else "Zur Warteschlange: $what"
+                    SessionResult(SessionResult.RESULT_SUCCESS, Bundle().apply { putString(BROWSE_ACTION_MESSAGE, message) })
+                }
+            }
+        } catch (e: ApiException) {
+            SessionResult(SessionError(SessionError.ERROR_IO, e.message ?: "Server nicht erreichbar"))
+        }
+    }
+
     private companion object {
         val FAVORITE = SessionCommand("dev.welles.musicmanager.FAVORITE", Bundle.EMPTY)
+        val CONNECTION = SessionCommand("dev.welles.musicmanager.CONNECTION", Bundle.EMPTY)
+        val ITEM_ACTIONS = setOf(LibraryTree.ACTION_PLAY, LibraryTree.ACTION_SHUFFLE, LibraryTree.ACTION_PLAY_NEXT, LibraryTree.ACTION_QUEUE)
+
+        /** `androidx.media.utils.MediaConstants`: the entry of a browse action, and what the car does after it. */
+        const val BROWSE_ACTION_MEDIA_ID = "androidx.media.utils.extras.KEY_CUSTOM_BROWSER_ACTION_MEDIA_ITEM_ID"
+        const val BROWSE_ACTION_SHOW_PLAYING = "androidx.media.utils.extras.KEY_CUSTOM_BROWSER_ACTION_RESULT_SHOW_PLAYING_ITEM"
+        const val BROWSE_ACTION_MESSAGE = "androidx.media.utils.extras.KEY_CUSTOM_BROWSER_ACTION_RESULT_MESSAGE"
+
         val REPORT = SessionCommand("dev.welles.musicmanager.REPORT", Bundle.EMPTY)
 
         /** The system's media controls (they may connect before Media3's own notification controller). */

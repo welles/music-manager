@@ -20,15 +20,27 @@ object SongItems {
     private const val COVER_SIZE = 600
     private val json = Json { ignoreUnknownKeys = true }
 
+    /** `androidx.car.app.mediaextensions.MetadataExtras`: the subtitle and description link to these browse nodes. */
+    const val SUBTITLE_LINK = "androidx.car.app.mediaextensions.KEY_SUBTITLE_LINK_MEDIA_ID"
+    const val DESCRIPTION_LINK = "androidx.car.app.mediaextensions.KEY_DESCRIPTION_LINK_MEDIA_ID"
+
     fun uri(songId: String): Uri = "$SCHEME://song/$songId".toUri()
 
     fun songId(uri: Uri): String? = if (uri.scheme == SCHEME && uri.host == SONG) uri.lastPathSegment else null
 
     fun mediaItem(song: Song): MediaItem {
-        val extras = Bundle().apply { putString(SONG, json.encodeToString(song)) }
+        val extras = Bundle().apply {
+            putString(SONG, json.encodeToString(song))
+            // Android Auto: the artist and album under the title in "now playing" open that artist or album.
+            song.artists.firstOrNull()?.let { putString(SUBTITLE_LINK, LibraryTree.artistId(it.id)) }
+            putString(DESCRIPTION_LINK, LibraryTree.albumId(song.albumId))
+        }
         val metadata = MediaMetadata.Builder()
             .setTitle(song.title)
             .setArtist(song.artist)
+            // The links need these two set explicitly.
+            .setSubtitle(song.artist)
+            .setDescription(song.album)
             .setAlbumTitle(song.album)
             .setAlbumArtist(song.albumArtist)
             .setTrackNumber(song.track)

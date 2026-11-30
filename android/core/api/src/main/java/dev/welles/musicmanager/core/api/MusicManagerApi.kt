@@ -78,6 +78,16 @@ class MusicManagerApi(private val client: OkHttpClient, private val config: () -
     fun apkUrl(): HttpUrl = url("app/apk")
 
     suspend fun info(): ServerInfo = get("info")
+
+    /**
+     * How long the server takes to answer a small request (ms), giving up after [timeoutMs]: for the connection display
+     * in the car, where a dead zone must show quickly, not after the usual timeouts.
+     */
+    suspend fun ping(timeoutMs: Long): Long {
+        val start = System.nanoTime()
+        send(Request.Builder().url(url("info")).build(), timeoutMs)
+        return (System.nanoTime() - start) / 1_000_000
+    }
     suspend fun artists(): List<Artist> = get("artists")
     suspend fun artist(id: String): Artist = get("artists/$id")
     suspend fun albums(sort: AlbumSort, offset: Int = 0, limit: Int = 100): List<Album> =
@@ -214,9 +224,11 @@ class MusicManagerApi(private val client: OkHttpClient, private val config: () -
 
     private inline fun <reified T> body(value: T): RequestBody = json.encodeToString(value).toRequestBody(jsonType)
 
-    private suspend fun send(request: Request): String = withContext(Dispatchers.IO) {
+    private suspend fun send(request: Request, timeoutMs: Long? = null): String = withContext(Dispatchers.IO) {
         val (code, text) = try {
-            client.newCall(request).execute().use { it.code to it.body.string() }
+            val call = client.newCall(request)
+            timeoutMs?.let { call.timeout().timeout(it, java.util.concurrent.TimeUnit.MILLISECONDS) }
+            call.execute().use { it.code to it.body.string() }
         } catch (e: IOException) {
             // Also a connection that breaks while the answer is read.
             throw ApiException("Server nicht erreichbar: ${e.message}", cause = e)
