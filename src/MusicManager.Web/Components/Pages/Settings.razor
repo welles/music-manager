@@ -7,6 +7,7 @@
 @inject ReplayGainService ReplayGains
 @inject IDialogService Dialogs
 @inject PipelineNotifier Notifier
+@inject MusicManager.Web.AppApi.AppRelease AppRelease
 @implements IDisposable
 
 <PageTitle>Einstellungen – Music Manager</PageTitle>
@@ -249,6 +250,27 @@
 
     <MudExpansionPanel Text="Benachrichtigungen">
         <PushSettings />
+    </MudExpansionPanel>
+
+    <MudExpansionPanel Text="Android-App">
+        @if (AppRelease.Get() is { } release)
+        {
+            <MudText Typo="Typo.body2" Class="mb-2">
+                Version @release.VersionName (@release.VersionCode), @(release.Size / 1024 / 1024) MB. Einmal von hier installieren;
+                danach bietet die App neue Versionen selbst an.
+            </MudText>
+            <MudButton Href="/app/music-manager.apk" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Android"
+                       UserAttributes="@(new Dictionary<string, object> { ["download"] = "music-manager.apk" })">
+                APK herunterladen
+            </MudButton>
+        }
+        else
+        {
+            <MudText Typo="Typo.body2">Dieses Image enthält keine App (lokaler Build oder CI ohne Signierschlüssel).</MudText>
+        }
+        <MudText Typo="Typo.body2" Class="mt-2">
+            Die App braucht <span class="mono">MusicManager__AppApiKey</span>@(string.IsNullOrEmpty(Options.Value.AppApiKey) ? " (nicht gesetzt)" : " (gesetzt)").
+        </MudText>
     </MudExpansionPanel>
 
     <MudExpansionPanel Text="Pfade (nur Anzeige, per Umgebungsvariable)">

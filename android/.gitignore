@@ -1,0 +1,12 @@
+.gradle/
+.kotlin/
+build/
+local.properties
+.idea/
+*.iml
+captures/
+*.jks
+*.keystore
+
+# The root .gitignore ignores [Dd]ebug/ (.NET build output); the debug source set is source.
+!app/src/debug/

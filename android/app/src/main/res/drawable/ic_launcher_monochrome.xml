@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Themed icon: the notes only. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <group android:translateX="18" android:translateY="18" android:scaleX="0.140625" android:scaleY="0.140625">
+        <path android:fillColor="#FFFFFF" android:pathData="M168,120 L344,88 L344,136 L168,168 Z" />
+        <path android:fillColor="#FFFFFF" android:pathData="M168,140 h30 v176 h-30 Z" />
+        <path android:fillColor="#FFFFFF" android:pathData="M314,108 h30 v176 h-30 Z" />
+        <group android:pivotX="146" android:pivotY="318" android:rotation="-22">
+            <path android:fillColor="#FFFFFF" android:pathData="M96,318 a50,38 0 1,0 100,0 a50,38 0 1,0 -100,0 Z" />
+        </group>
+        <group android:pivotX="292" android:pivotY="286" android:rotation="-22">
+            <path android:fillColor="#FFFFFF" android:pathData="M242,286 a50,38 0 1,0 100,0 a50,38 0 1,0 -100,0 Z" />
+        </group>
+    </group>
+</vector>

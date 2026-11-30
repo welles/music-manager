@@ -78,6 +78,7 @@ docker compose up -d
 | `MusicManager__YouTubeApiKey`     | YouTube Data API v3 key (optional): YouTube links in the tags become a tag suggestion (needs the AI) |
 | `MusicManager__MusicBrainzServer` | Optional own MusicBrainz mirror                           |
 | `MusicManager__SubsonicApiKey`    | API key for the Subsonic API (optional; without it the API is off) |
+| `MusicManager__AppApiKey`         | API key for the Android app's API `/api/v1` (optional; without it the API is off) |
 | `MusicManager__LastFmApiKey`      | Last.fm API key (optional, https://www.last.fm/api/account/create) – genre fallback |
 | `MusicManager__MusicFabUrl`, `MusicManager__MusicFabApiKey` | MusicFab.Manager (optional, see [MusicFab](#musicfab)) |
 | `MusicManager__TranscodeCacheMb`  | Size limit of the transcode cache in MB (default 2048, 0 = off) |
@@ -155,6 +156,53 @@ The favorite itself is gone again. The **Meldungen** page lists the reports with
 to edit or re-tag it; "Erledigt" closes a report, and reporting the same song again while it is open counts up.
 Only a fresh star counts: unstarring an older favorite is no report. The window is set under Settings → Metadaten
 → "Melden per Favorit (s)" (0 = off). Reports are kept in the database only.
+
+### Android app
+
+`android/` holds the native Android app (Kotlin, Jetpack Compose, Media3; package `dev.welles.musicmanager`,
+Android 17 and later). It is meant to replace Symfonium on the phone and in Android Auto, and later the PWA as the
+native frontend of Music Manager. It talks to its own API under `/api/v1` (below); the OpenSubsonic API stays for
+other players.
+
+There are no app releases: the Docker workflow builds and signs the APK with every image, and the image brings it along
+(`/app/android/music-manager.apk` and `version.json`). App and server therefore always come from the same commit. The
+`versionCode` is the number of commits that changed `android/`, so a server-only change is no new app version. The app
+compares it with its own and offers the update; the first install comes from Settings → Android-App in the web app
+(`/app/music-manager.apk`, behind Cloudflare Access like the web app).
+
+Signing: the release key is kept outside the repository and must never get lost (otherwise the app has to be
+uninstalled once). The workflow takes it from the secrets `ANDROID_KEYSTORE_BASE64` (the `.jks` file in base64),
+`ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`. Without them the app is only built and
+tested, and the image has no APK.
+
+In the app, set the server address, `MusicManager__AppApiKey` and, behind Cloudflare Access, the service token's
+client ID and secret (the same kind of service token as for Symfonium).
+
+Development: Android Studio or `cd android && ./gradlew :app:assembleDebug` (needs the Android SDK, `ANDROID_HOME`);
+unit tests with `./gradlew testDebugUnitTest`. Debug builds install next to the release build
+(`dev.welles.musicmanager.debug`) and may use plain HTTP: run the server with `MusicManager__AppApiKey` set, forward
+its port with `adb reverse tcp:5163 tcp:5163` and enter `http://localhost:5163` in the app.
+
+#### App API (`/api/v1`)
+
+JSON, authenticated with `Authorization: Bearer <MusicManager__AppApiKey>`; errors come as `{"error": "..."}` with an
+HTTP status. IDs are those of the Subsonic API, so favorites, plays and playlists are shared with Symfonium.
+`X-Client-Name` names the client in the play history.
+
+| Call | Purpose |
+|------|---------|
+| `GET info` | API version, server version, the app version the image brings along |
+| `GET artists`, `GET artists/{id}` | Album artists; one with its albums |
+| `GET albums?sort=&offset=&limit=`, `GET albums/{id}` | Albums (`alphabetical`, `name`, `newest`, `recent`, `frequent`, `starred`, `random`); one with its songs |
+| `GET songs/{id}`, `GET search?q=&limit=` | A song; artists, albums and songs matching all words |
+| `GET playlists`, `GET playlists/{id}` | Smart, Spotify and own playlists (`kind`); one with its songs |
+| `GET songs/{id}/stream?format=&maxBitRate=&offset=` | Like Subsonic `stream`: the original with ranges, or transcoded through the same cache |
+| `GET covers/{id}?size=` | Cover of a song, album, artist or playlist |
+| `PUT`/`DELETE favorites/{id}` | Set or remove a favorite (an explicit unstar is never a report) |
+| `POST songs/{id}/report` `{"note": …}` | Report the song (Meldungen page), optional note; returns the report |
+| `DELETE reports/{id}` | Take the last report back ("Rückgängig") |
+| `POST plays` `{"songId", "event": "started"\|"played", "at"}` | A start (now playing) or a play, for play counts and statistics; a start without a play is a skip |
+| `GET app/apk` | The APK the image brings along |
 
 ### Statistics and history
 

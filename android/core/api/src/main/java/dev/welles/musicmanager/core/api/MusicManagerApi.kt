@@ -1,0 +1,135 @@
+package dev.welles.musicmanager.core.api
+
+import java.io.IOException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.Json
+import okhttp3.HttpUrl
+import okhttp3.Interceptor
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
+
+/** A call that failed: no connection ([status] null), or an error answer of the server. */
+class ApiException(message: String, val status: Int? = null, cause: Throwable? = null) : IOException(message, cause)
+
+/**
+ * Adds what every request to Music Manager needs: the app key, the Cloudflare Access service token and the client's
+ * name. Shared by the API, the player's streams and the covers, so they all get through the same way.
+ */
+class AuthInterceptor(private val config: () -> ServerConfig?, private val clientName: String) : Interceptor {
+    override fun intercept(chain: Interceptor.Chain): okhttp3.Response {
+        val c = config() ?: return chain.proceed(chain.request())
+        val base = c.baseUrl
+        val request = chain.request()
+        // Only to our own server: a redirect elsewhere must not carry the keys.
+        if (base == null || request.url.host != base.host) return chain.proceed(request)
+        val builder = request.newBuilder()
+            .header("Authorization", "Bearer ${c.apiKey}")
+            .header(CLIENT_HEADER, clientName)
+        if (c.accessClientId.isNotBlank()) {
+            builder.header("CF-Access-Client-Id", c.accessClientId)
+            builder.header("CF-Access-Client-Secret", c.accessClientSecret)
+        }
+        return chain.proceed(builder.build())
+    }
+
+    companion object {
+        const val CLIENT_HEADER = "X-Client-Name"
+    }
+}
+
+/** The Music Manager app API (`/api/v1`). */
+class MusicManagerApi(private val client: OkHttpClient, private val config: () -> ServerConfig?) {
+    private val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
+    private val jsonType = "application/json".toMediaType()
+
+    private fun base(): HttpUrl =
+        config()?.baseUrl ?: throw ApiException("Kein Server eingerichtet")
+
+    /** URL of an API path, e.g. `songs/tr-1/stream`. */
+    fun url(path: String, vararg query: Pair<String, Any?>): HttpUrl {
+        val builder = base().newBuilder().addPathSegments("api/v1").addPathSegments(path)
+        for ((name, value) in query) if (value != null) builder.addQueryParameter(name, value.toString())
+        return builder.build()
+    }
+
+    /** Stream URL of a song; [maxBitRate] (kbit/s) and [format] ask the server to transcode. */
+    fun streamUrl(songId: String, format: String? = null, maxBitRate: Int? = null): HttpUrl =
+        url("songs/$songId/stream", "format" to format, "maxBitRate" to maxBitRate)
+
+    fun coverUrl(coverId: String, size: Int? = null): HttpUrl = url("covers/$coverId", "size" to size)
+
+    fun apkUrl(): HttpUrl = url("app/apk")
+
+    suspend fun info(): ServerInfo = get("info")
+    suspend fun artists(): List<Artist> = get("artists")
+    suspend fun artist(id: String): Artist = get("artists/$id")
+    suspend fun albums(sort: AlbumSort, offset: Int = 0, limit: Int = 100): List<Album> =
+        get("albums", "sort" to sort.value, "offset" to offset, "limit" to limit)
+    suspend fun album(id: String): Album = get("albums/$id")
+    suspend fun song(id: String): Song = get("songs/$id")
+    suspend fun search(query: String, limit: Int = 50): SearchResult = get("search", "q" to query, "limit" to limit)
+    suspend fun playlists(): List<Playlist> = get("playlists")
+    suspend fun playlist(id: String): Playlist = get("playlists/$id")
+
+    suspend fun setFavorite(id: String, starred: Boolean) {
+        send(Request.Builder().url(url("favorites/$id")).apply { if (starred) put(EMPTY) else delete() }.build())
+    }
+
+    suspend fun report(songId: String, note: String? = null): Report =
+        decode(send(Request.Builder().url(url("songs/$songId/report")).post(body(ReportBody(note?.takeIf { it.isNotBlank() }))).build()))
+
+    suspend fun withdrawReport(reportId: Int) {
+        send(Request.Builder().url(url("reports/$reportId")).delete().build())
+    }
+
+    /** A start or a play of a song; [at] is when it happened (ms since 1970), now if null. */
+    suspend fun play(songId: String, event: PlayEvent, at: Long? = null) {
+        send(Request.Builder().url(url("plays")).post(body(PlayBody(songId, event.value, at))).build())
+    }
+
+    private suspend inline fun <reified T> get(path: String, vararg query: Pair<String, Any?>): T =
+        decode(send(Request.Builder().url(url(path, *query)).build()))
+
+    private inline fun <reified T> decode(text: String): T = try {
+        json.decodeFromString(text)
+    } catch (e: SerializationException) {
+        throw ApiException("Unerwartete Antwort des Servers", cause = e)
+    } catch (e: IllegalArgumentException) {
+        throw ApiException("Unerwartete Antwort des Servers", cause = e)
+    }
+
+    private inline fun <reified T> body(value: T): RequestBody = json.encodeToString(value).toRequestBody(jsonType)
+
+    private suspend fun send(request: Request): String = withContext(Dispatchers.IO) {
+        val response = try {
+            client.newCall(request).execute()
+        } catch (e: IOException) {
+            throw ApiException("Server nicht erreichbar: ${e.message}", cause = e)
+        }
+        response.use {
+            val text = it.body.string()
+            if (!it.isSuccessful) {
+                val message = runCatching { json.decodeFromString<ErrorBody>(text).error }.getOrNull()
+                throw ApiException(message ?: errorText(it.code), it.code)
+            }
+            text
+        }
+    }
+
+    private fun errorText(code: Int) = when (code) {
+        401 -> "API-Schlüssel ungültig"
+        // Cloudflare Access answers with its login page (redirect or 403) when the service token is missing.
+        302, 403 -> "Zugriff verweigert (Cloudflare-Access-Token prüfen)"
+        404 -> "Nicht gefunden"
+        else -> "Serverfehler ($code)"
+    }
+
+    private companion object {
+        val EMPTY = ByteArray(0).toRequestBody(null)
+    }
+}

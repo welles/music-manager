@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The web app's logo (src/MusicManager.Web/wwwroot/icons/icon-foreground.svg) inside the adaptive icon's safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <group android:translateX="18" android:translateY="18" android:scaleX="0.140625" android:scaleY="0.140625">
+        <path android:fillColor="#FFFFFF" android:pathData="M168,120 L344,88 L344,136 L168,168 Z" />
+        <path android:fillColor="#FFFFFF" android:pathData="M168,140 h30 v176 h-30 Z" />
+        <path android:fillColor="#FFFFFF" android:pathData="M314,108 h30 v176 h-30 Z" />
+        <group android:pivotX="146" android:pivotY="318" android:rotation="-22">
+            <path android:fillColor="#FFFFFF" android:pathData="M96,318 a50,38 0 1,0 100,0 a50,38 0 1,0 -100,0 Z" />
+        </group>
+        <group android:pivotX="292" android:pivotY="286" android:rotation="-22">
+            <path android:fillColor="#FFFFFF" android:pathData="M242,286 a50,38 0 1,0 100,0 a50,38 0 1,0 -100,0 Z" />
+        </group>
+        <path android:fillColor="#2FCF8E" android:strokeColor="#594AE2" android:strokeWidth="18"
+            android:pathData="M296,384 a84,84 0 1,0 168,0 a84,84 0 1,0 -168,0 Z" />
+        <path android:fillColor="#00000000" android:strokeColor="#FFFFFF" android:strokeWidth="24" android:strokeLineCap="round"
+            android:strokeLineJoin="round" android:pathData="M338,386 L368,416 L424,358" />
+    </group>
+</vector>
