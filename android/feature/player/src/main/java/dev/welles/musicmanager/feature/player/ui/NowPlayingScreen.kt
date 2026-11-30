@@ -1,5 +1,14 @@
 package dev.welles.musicmanager.feature.player.ui
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.layout.offset
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -40,6 +49,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -87,8 +97,29 @@ fun NowPlayingScreen(
     val scope = rememberCoroutineScope()
     val starred = favorites[song.id] ?: song.starred
 
+    // A surface of its own: the player lies over the app's scaffold, and only a surface gives the text its colour
+    // (otherwise it falls back to black, unreadable in dark mode).
+    // Swiping down closes the player, like the usual players: it follows the finger, and once it is pulled far enough
+    // (or flung) it closes, otherwise it springs back.
+    val drag = remember { Animatable(0f) }
+    var height by remember { mutableIntStateOf(1) }
+    val dragState = rememberDraggableState { delta -> scope.launch { drag.snapTo((drag.value + delta).coerceAtLeast(0f)) } }
+    Surface(
+        Modifier.fillMaxSize()
+            .onSizeChanged { height = it.height }
+            .offset { IntOffset(0, drag.value.roundToInt()) }
+            .draggable(
+                dragState,
+                Orientation.Vertical,
+                onDragStopped = { velocity ->
+                    if (drag.value > height * CLOSE_FRACTION || velocity > CLOSE_VELOCITY) onClose()
+                    else drag.animateTo(0f)
+                },
+            ),
+        color = MaterialTheme.colorScheme.surface,
+    ) {
     Column(
-        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).systemBarsPadding().padding(horizontal = 24.dp),
+        Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -181,12 +212,19 @@ fun NowPlayingScreen(
         Spacer(Modifier.height(16.dp))
     }
 
+    }
     if (showQueue) {
         ModalBottomSheet(onDismissRequest = { showQueue = false }) {
             QueueList(state.queue, state.index, api, onPlay = connection::skipTo, onRemove = connection::removeAt)
         }
     }
 }
+
+/** Pulled down this far (of the screen height), the player closes when let go. */
+private const val CLOSE_FRACTION = 0.25f
+
+/** A downward fling this fast (px/s) closes it from anywhere. */
+private const val CLOSE_VELOCITY = 2500f
 
 @Composable
 private fun toggled(on: Boolean) = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
