@@ -130,13 +130,31 @@ public class PlayHistoryTests
             // Here another song was started in between: the first start stays a skip (and so is the other one).
             Event("tr-2", PlayEventKind.Started, now.AddMinutes(-50), "App"),
             Event("tr-3", PlayEventKind.Started, now.AddMinutes(-40), "App"),
-            Event("tr-2", PlayEventKind.Played, now.AddMinutes(-10), "App"));
+            Event("tr-2", PlayEventKind.Played, now.AddMinutes(-10), "App"),
+            // A late play by another client does not count for this one.
+            Event("tr-3", PlayEventKind.Played, now.AddMinutes(-5), "Other"));
 
         var report = await ReportAsync(app, now);
         Assert.Equal(2, report.Skips);
         Assert.Equal(
-            [(HistoryKind.Played, "tr-2"), (HistoryKind.Skipped, "tr-3"), (HistoryKind.Skipped, "tr-2"), (HistoryKind.Played, "tr-1")],
+            [(HistoryKind.Played, "tr-3"), (HistoryKind.Played, "tr-2"), (HistoryKind.Skipped, "tr-3"), (HistoryKind.Skipped, "tr-2"),
+                (HistoryKind.Played, "tr-1")],
             report.Entries.Select(e => (e.Kind, e.SongId)));
+    }
+
+    [Fact]
+    public async Task APlayJustBeforeARestartBelongsToTheRestart()
+    {
+        using var app = await StartAsync();
+        var now = DateTimeOffset.UtcNow;
+        await SeedAsync(app,
+            // Skipped, then started again much later and heard; its scrobble is stamped a little before that start.
+            Event("tr-1", PlayEventKind.Started, now.AddHours(-3)),
+            Event("tr-1", PlayEventKind.Played, now.AddHours(-1).AddMinutes(-1)),
+            Event("tr-1", PlayEventKind.Started, now.AddHours(-1)));
+
+        var report = await ReportAsync(app, now);
+        Assert.Equal([(HistoryKind.Played, "tr-1"), (HistoryKind.Skipped, "tr-1")], report.Entries.Select(e => (e.Kind, e.SongId)));
     }
 
     [Fact]
