@@ -26,6 +26,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -38,29 +39,32 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavController
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
 import dev.welles.musicmanager.AppContainer
 import dev.welles.musicmanager.core.api.ApiException
+import dev.welles.musicmanager.feature.admin.DuplicateScreen
+import dev.welles.musicmanager.feature.admin.DuplicatesScreen
+import dev.welles.musicmanager.feature.admin.FileScreen
+import dev.welles.musicmanager.feature.admin.FilesScreen
+import dev.welles.musicmanager.feature.admin.ManualTaggingScreen
 import dev.welles.musicmanager.feature.admin.OverviewScreen
 import dev.welles.musicmanager.feature.admin.ReportsScreen
 import dev.welles.musicmanager.feature.admin.ReviewQueueScreen
-import dev.welles.musicmanager.feature.admin.FileScreen
-import dev.welles.musicmanager.feature.admin.FilesScreen
-import dev.welles.musicmanager.feature.admin.TrashScreen
 import dev.welles.musicmanager.feature.admin.RulesScreen
-import dev.welles.musicmanager.feature.admin.ManualTaggingScreen
-import dev.welles.musicmanager.feature.admin.DuplicateScreen
-import dev.welles.musicmanager.feature.admin.DuplicatesScreen
-import androidx.navigation.NavType
-import androidx.navigation.navArgument
 import dev.welles.musicmanager.feature.admin.StatisticsScreen
-import kotlinx.coroutines.launch
+import dev.welles.musicmanager.feature.admin.TrashScreen
 import dev.welles.musicmanager.feature.library.AlbumScreen
 import dev.welles.musicmanager.feature.library.ArtistScreen
 import dev.welles.musicmanager.feature.library.LibraryContext
@@ -72,9 +76,7 @@ import dev.welles.musicmanager.feature.player.ui.MiniPlayer
 import dev.welles.musicmanager.feature.player.ui.NowPlayingScreen
 import dev.welles.musicmanager.feature.update.UpdateBanner
 import kotlinx.coroutines.flow.first
-import androidx.lifecycle.ViewModel
-import androidx.lifecycle.viewModelScope
-import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.launch
 
 private object Routes {
     const val MAIN = "main"
@@ -143,6 +145,11 @@ private fun MainScreen(container: AppContainer, onOpenSetup: () -> Unit) {
     // with its message and its reload, instead of being cancelled with the old activity.
     val actions = viewModel<MainActions>()
     val snackbar = actions.snackbar
+    // An action that leaves its page when done must use this activity's controller, not the one it started with.
+    DisposableEffect(nav) {
+        actions.nav = nav
+        onDispose { if (actions.nav === nav) actions.nav = null }
+    }
     var playerOpen by rememberSaveable { mutableStateOf(false) }
     // Counts the openings: each one gets a fresh player screen, even while the last one is still sliding out.
     var openings by rememberSaveable { mutableIntStateOf(0) }
@@ -230,7 +237,7 @@ private fun MainScreen(container: AppContainer, onOpenSetup: () -> Unit) {
                         onPauseMusic = container.player::pause,
                         onManualTag = { nav.navigate("admin/manual/${entry.arguments!!.getInt("id")}") },
                         onBack = { nav.popBackStack() },
-                        onLeave = { if (nav.currentBackStackEntry === entry) nav.popBackStack() },
+                        onLeave = { actions.leave(entry.id) },
                     )
                 }
                 composable(Routes.MANUAL) { entry ->
@@ -238,7 +245,7 @@ private fun MainScreen(container: AppContainer, onOpenSetup: () -> Unit) {
                     ManualTaggingScreen(
                         container.api, snackbar, scope, ids,
                         onBack = { nav.popBackStack() },
-                        onLeave = { if (nav.currentBackStackEntry === entry) nav.popBackStack() },
+                        onLeave = { actions.leave(entry.id) },
                     )
                 }
                 composable(Routes.DUPLICATES) {
@@ -253,7 +260,7 @@ private fun MainScreen(container: AppContainer, onOpenSetup: () -> Unit) {
                         container.api, container.httpClient, snackbar, scope, fileId = entry.arguments!!.getInt("id"),
                         onPauseMusic = container.player::pause,
                         onBack = { nav.popBackStack() },
-                        onLeave = { if (nav.currentBackStackEntry === entry) nav.popBackStack() },
+                        onLeave = { actions.leave(entry.id) },
                     )
                 }
                 composable(Routes.STATISTICS) {
@@ -335,5 +342,16 @@ private fun BottomBar(nav: NavHostController) {
 /** What the main screen's actions need beyond one activity: they run on, and report, across a rotation. */
 class MainActions : ViewModel() {
     val snackbar = SnackbarHostState()
-}
 
+    /** The navigation of the activity that shows the main screen now; null while there is none. */
+    var nav: NavController? = null
+
+    /**
+     * Leaves the page [entryId] after an action, but only while it is still shown. By ID: after a rotation the page
+     * is a new object of a new controller, with the same ID.
+     */
+    fun leave(entryId: String) {
+        val current = nav ?: return
+        if (current.currentBackStackEntry?.id == entryId) current.popBackStack()
+    }
+}
