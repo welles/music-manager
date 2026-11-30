@@ -73,7 +73,8 @@ public sealed class RetagService(
     public List<RetagPreview> Previews { get; private set; } = [];
 
     /// <summary>Counts the previews started: a client that writes says which preview it saw.</summary>
-    public int Generation { get; private set; }
+    /// <remarks>Starts at a random value, so a restarted server does not count the same numbers again.</remarks>
+    public int Generation { get; private set; } = Random.Shared.Next(1, int.MaxValue / 2);
     public RetagState State => new(_lock.CurrentCount == 0, _phase, _progress, _total);
 
     /// <summary>
