@@ -58,6 +58,64 @@ public sealed class ReviewService(
         notifier.Notify();
     }
 
+    /// <summary>
+    /// Chooses another MusicBrainz candidate for a file that is in the library already: the library file gets the tags
+    /// and cover of the candidate and moves to its new path. Song ID, plays, favorites and playlists stay with it.
+    /// </summary>
+    public async Task RebookCandidateAsync(int fileId, string candidateKey, CancellationToken ct = default)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var file = await db.Files.FirstAsync(f => f.Id == fileId, ct);
+        var candidate = file.Candidates.FirstOrDefault(c => c.Key == candidateKey)
+                        ?? throw new InvalidOperationException("Kandidat nicht gefunden");
+        var current = await FindFiledAsync(file, ct);
+        file.SelectedCandidateKey = candidateKey;
+        file.Decision = DecisionSource.Manual;
+        file.ExternalSource = null;
+        await pipeline.BuildFinalTagsAsync(file, candidate, await settingsService.GetAsync(ct), ct);
+        await pipeline.RefileAsync(file, current, ct);
+        await db.SaveChangesAsync(CancellationToken.None);
+        notifier.Notify();
+    }
+
+    /// <summary>Like <see cref="RebookCandidateAsync"/> with the tags and cover of a Spotify/Deezer/YouTube match.</summary>
+    public async Task RebookExternalAsync(int fileId, string matchKey, CancellationToken ct = default)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var file = await db.Files.FirstAsync(f => f.Id == fileId, ct);
+        var match = file.ExternalMatches.FirstOrDefault(m => m.Key == matchKey)
+                    ?? throw new InvalidOperationException("Vorschlag nicht gefunden");
+        var current = await FindFiledAsync(file, ct);
+        await pipeline.BuildManualTagsAsync(file, ExternalSourceService.ToTagSet(match), ct);
+        file.ExternalSource = match.Source;
+        file.Decision = DecisionSource.External;
+        file.SelectedCandidateKey = null;
+        file.ManualCoverFile = null;
+        await DownloadCoverAsync(file, match, ct);
+        MatchingPipeline.AddEvent(file, $"Tags aus {MatchingPipeline.SourceName(match.Source)} übernommen: {match.Title} ({match.Album})");
+        await pipeline.RefileAsync(file, current, ct);
+        await db.SaveChangesAsync(CancellationToken.None);
+        notifier.Notify();
+    }
+
+    /// <summary>The library path of a filed file; throws when it is not filed or no longer in the library.</summary>
+    private async Task<string> FindFiledAsync(TrackFile file, CancellationToken ct)
+    {
+        if (file.Status != FileStatus.Done) throw new InvalidOperationException("Die Datei ist nicht einsortiert");
+        return await pipeline.FindInLibraryAsync(file, ct)
+               ?? throw new InvalidOperationException($"Die Datei ist nicht mehr in der Bibliothek ({file.TargetPath})");
+    }
+
+    /// <summary>Downloads the cover of an external match as the file's manual cover (if it has one).</summary>
+    private async Task DownloadCoverAsync(TrackFile file, ExternalMatch match, CancellationToken ct)
+    {
+        if (match.CoverUrl == null || await coverArt.DownloadAsync(match.CoverUrl, MatchingPipeline.SourceName(match.Source), ct) is not { } cover)
+            return;
+        Directory.CreateDirectory(Path.Combine(storage.WorkRoot, "covers"));
+        file.ManualCoverFile = Path.Combine(storage.WorkRoot, "covers", $"{Guid.NewGuid():N}.img");
+        await File.WriteAllBytesAsync(file.ManualCoverFile, cover.Data, ct);
+    }
+
     /// <summary>Confirms the tag preview of a file (when automatic filing is disabled).</summary>
     public async Task ApproveAsync(int fileId, CancellationToken ct = default)
     {
@@ -211,12 +269,7 @@ public sealed class ReviewService(
                     await pipeline.BuildManualTagsAsync(file, ExternalSourceService.ToTagSet(match), ct);
                     file.ExternalSource = match.Source;
                     file.Decision = DecisionSource.External;
-                    if (match.CoverUrl != null && await coverArt.DownloadAsync(match.CoverUrl, source, ct) is { } cover)
-                    {
-                        Directory.CreateDirectory(Path.Combine(storage.WorkRoot, "covers"));
-                        file.ManualCoverFile = Path.Combine(storage.WorkRoot, "covers", $"{Guid.NewGuid():N}.img");
-                        await File.WriteAllBytesAsync(file.ManualCoverFile, cover.Data, ct);
-                    }
+                    await DownloadCoverAsync(file, match, ct);
 
                     Approve(file, $"Tags aus {source} übernommen: {match.Title} ({match.Album})");
                     await db.SaveChangesAsync(ct);
