@@ -1008,10 +1008,14 @@ public sealed partial class MatchingPipeline(
             throw new InvalidOperationException("Nur M4A-Dateien können neu getaggt werden");
 
         var to = file.TargetPath;
-        // A copy filed with "keep both" ("… (2).m4a") keeps its numbered name while the other copy is at the plain path.
-        if (file.DuplicateDecision == DuplicateDecision.KeepBoth && to != fromRelativePath && File.Exists(storage.LibraryPath(to))
-            && IsNumberedCopyOf(fromRelativePath, to))
-            file.TargetPath = to = fromRelativePath;
+        // A copy filed with "keep both" ("… (2).m4a") keeps its numbered name while the other copy is at the plain path, and
+        // gets a numbered name of its own where the other copy is already (as when it was filed).
+        if (file.DuplicateDecision == DuplicateDecision.KeepBoth && to != fromRelativePath && File.Exists(storage.LibraryPath(to)))
+        {
+            file.TargetPath = to = IsNumberedCopyOf(fromRelativePath, to)
+                ? fromRelativePath
+                : Path.GetRelativePath(storage.LibraryRoot, Storage.UniquePath(storage.LibraryPath(to)));
+        }
         var moves = to != fromRelativePath;
         if (moves && File.Exists(storage.LibraryPath(to)))
             throw new InvalidOperationException($"Zieldatei existiert bereits: {to}");

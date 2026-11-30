@@ -155,6 +155,30 @@ public class RebookTests
         Assert.Equal(copy, (await db.Files.AsNoTracking().FirstAsync(f => f.Id == id)).TargetPath);
     }
 
+    [Fact]
+    public async Task AKeepBothCopyGetsANumberedNameWhereTheOtherCopyIsAlready()
+    {
+        using var app = new SubsonicTestHost();
+        await OfflineAsync(app);
+        string Lib(params string[] parts) => Path.Combine([app.LibraryRoot, .. parts]);
+        var copy = Path.Combine("A", "Old", "A - S (2).m4a");
+        app.AddFile(Path.Combine("A", "New", "A - S.m4a"), Tags("New"));
+        app.AddFile(copy, Tags("Old"));
+        await app.ScanAsync();
+        var id = await FiledAsync(app, copy, Match("New"));
+        await using (var setup = await app.Get<IDbContextFactory<AppDbContext>>().CreateDbContextAsync())
+        {
+            await setup.Files.Where(f => f.Id == id)
+                .ExecuteUpdateAsync(u => u.SetProperty(f => f.DuplicateDecision, DuplicateDecision.KeepBoth));
+        }
+
+        await app.Get<ReviewService>().RebookExternalAsync(id, "deezer:New");
+
+        var numbered = Path.Combine("A", "New", "A - S (2).m4a");
+        Assert.Equal("New", TagIo.Read(Lib(numbered)).Album);
+        Assert.False(File.Exists(Lib(copy)));
+    }
+
     [Theory]
     [InlineData("A/B/X (2).m4a", "A/B/X.m4a", true)]
     [InlineData("A/B/X (12).m4a", "A/B/X.m4a", true)]
