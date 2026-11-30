@@ -17,6 +17,9 @@ public class DiscardSimilarTests
         DurationSeconds = 200, Codec = codec, BitrateKbps = kbps, Album = "Al",
     };
 
+    /// <summary>The new file as filed: AAC 256 like the library files.</summary>
+    private static readonly Core.Services.AudioInfo Filed = new("aac", 200, 256, false);
+
     private static TrackFile File(params DuplicateMatch[] matches) =>
         new()
         {
@@ -31,11 +34,11 @@ public class DiscardSimilarTests
     [InlineData(1.0, false, false)] // a section or the length differs
     [InlineData(null, null, false)] // not compared
     public void OnlyHundredPercentOfTheSameAudioIsDiscardedAutomatically(double? similarity, bool? same, bool expected) =>
-        Assert.Equal(expected, SameAudioChecker.IdenticalMatch(File(Match(similarity, same))) != null);
+        Assert.Equal(expected, SameAudioChecker.IdenticalMatch(File(Match(similarity, same)), Filed) != null);
 
     [Fact]
     public void AnotherVersionIsNeverDiscardedAutomatically() =>
-        Assert.Null(SameAudioChecker.IdenticalMatch(File(Match(1.0, true, kind: DuplicateKind.OtherVersion))));
+        Assert.Null(SameAudioChecker.IdenticalMatch(File(Match(1.0, true, kind: DuplicateKind.OtherVersion)), Filed));
 
     [Fact]
     public void TheSameRecordingOnAnotherReleaseIsNotDiscardedAutomatically()
@@ -47,7 +50,7 @@ public class DiscardSimilarTests
         var file = File(single);
         file.FinalTags!.MbReleaseId = "album";
 
-        Assert.Null(SameAudioChecker.IdenticalMatch(file));
+        Assert.Null(SameAudioChecker.IdenticalMatch(file, Filed));
         // The button can still take it, if chosen.
         Assert.True(SameAudioChecker.IsAtLeast(file, 98));
     }
@@ -99,18 +102,16 @@ public class DiscardSimilarTests
         Assert.False(SameAudioChecker.IsAtLeast(File(Match(0.999, false, gap: 3)), 98));
 
     [Theory]
-    [InlineData("flac", null, "aac", 256, false)] // lossless copy of a lossy library file
-    [InlineData("aac", 320, "aac", 128, false)] // clearly higher bitrate
+    [InlineData("aac", 320, "aac", 128, false)] // remuxed, clearly higher bitrate
     [InlineData("aac", 260, "aac", 256, true)] // about the same
     [InlineData("mp3", 320, "flac", 900, true)] // the library file is lossless
-    [InlineData("flac", 900, "alac", 800, true)] // both lossless
     public void ABetterCopyIsNotDiscardedAutomatically(string codec, int? kbps, string libraryCodec, int libraryKbps, bool discarded)
     {
         var file = File(Match(1.0, true, codec: libraryCodec, kbps: libraryKbps));
         file.Codec = codec;
         file.BitrateKbps = kbps;
 
-        Assert.Equal(discarded, SameAudioChecker.IdenticalMatch(file) != null);
+        Assert.Equal(discarded, SameAudioChecker.IdenticalMatch(file, new Core.Services.AudioInfo("aac", 200, kbps, false)) != null);
     }
 
     [Theory]
@@ -118,6 +119,8 @@ public class DiscardSimilarTests
     [InlineData("mp3", 320, "aac", 256, "aac", 256, true)] // so does an MP3 320
     [InlineData("flac", null, "aac", 256, "aac", 128, false)] // the library file is a worse AAC
     [InlineData("aac", 320, "aac", 320, "aac", 256, false)] // AAC is only remuxed: still the higher bitrate
+    [InlineData("mp3", 128, "aac", 256, "aac", 160, true)] // re-encoded at 256, but the MP3 128 caps the quality
+    [InlineData("mp3", 320, "aac", 220, "aac", 160, false)] // the encoder missed its target: still clearly better
     public void TheQualityAsFiledDecides(string codec, int? kbps, string filedCodec, int filedKbps, string libraryCodec, int libraryKbps,
         bool discarded)
     {
@@ -228,7 +231,7 @@ public class DiscardSimilarTests
         using var app = new SubsonicTestHost();
         var (file, path) = await AddDuplicateAsync(app, "same", Match(1.0, true));
 
-        Assert.True(app.Get<MatchingPipeline>().DiscardIfIdentical(file, path));
+        Assert.True(app.Get<MatchingPipeline>().DiscardIfIdentical(file, path, Filed));
 
         Assert.Equal(FileStatus.DuplicateDiscarded, file.Status);
         Assert.Equal(DuplicateDecision.KeepExisting, file.DuplicateDecision);
@@ -243,7 +246,7 @@ public class DiscardSimilarTests
         using var app = new SubsonicTestHost();
         var (file, path) = await AddDuplicateAsync(app, "voice", Match(1.0, false, weakest: 0.8));
 
-        Assert.False(app.Get<MatchingPipeline>().DiscardIfIdentical(file, path));
+        Assert.False(app.Get<MatchingPipeline>().DiscardIfIdentical(file, path, Filed));
 
         Assert.Equal(FileStatus.Duplicate, file.Status);
         Assert.True(System.IO.File.Exists(path));

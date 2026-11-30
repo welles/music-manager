@@ -979,7 +979,7 @@ public sealed partial class MatchingPipeline(
     /// trash with the status <see cref="FileStatus.DuplicateDiscarded"/>; the library file stays. True if it was discarded.
     /// <paramref name="filed"/>: the new file converted to the library format, whose quality is compared.
     /// </summary>
-    public bool DiscardIfIdentical(TrackFile file, string source, AudioInfo? filed = null)
+    public bool DiscardIfIdentical(TrackFile file, string source, AudioInfo filed)
     {
         if (SameAudioChecker.IdenticalMatch(file, filed) is not { } identical) return false;
         if (File.Exists(source))
