@@ -20,6 +20,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.ManageSearch
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -68,6 +69,8 @@ fun DuplicatesScreen(
     snackbar: SnackbarHostState,
     scope: CoroutineScope,
     onOpen: (Int) -> Unit,
+    /** The check of the whole library for duplicates (the web page's tab "Bibliothek prüfen"). */
+    onOpenLibrary: () -> Unit,
     onBack: () -> Unit,
 ) {
     val model = rememberLoad("duplicates") { api.duplicates() }
@@ -103,6 +106,7 @@ fun DuplicatesScreen(
                 TopAppBar(
                     title = { Text("Duplikate") },
                     navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Zurück") } },
+                    actions = { IconButton(onClick = onOpenLibrary) { Icon(Icons.Default.ManageSearch, "Bibliothek auf Duplikate prüfen") } },
                 )
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             }
