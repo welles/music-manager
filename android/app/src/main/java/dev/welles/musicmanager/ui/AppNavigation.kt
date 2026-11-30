@@ -1,39 +1,176 @@
 package dev.welles.musicmanager.ui
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.filled.LibraryMusic
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.dp
+import androidx.navigation.NavDestination.Companion.hierarchy
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import dev.welles.musicmanager.AppContainer
+import dev.welles.musicmanager.feature.library.AlbumScreen
+import dev.welles.musicmanager.feature.library.ArtistScreen
+import dev.welles.musicmanager.feature.library.LibraryContext
+import dev.welles.musicmanager.feature.library.LibraryScreen
+import dev.welles.musicmanager.feature.library.PlaylistScreen
+import dev.welles.musicmanager.feature.library.PlaylistsScreen
+import dev.welles.musicmanager.feature.library.SearchScreen
+import dev.welles.musicmanager.feature.player.ui.MiniPlayer
+import dev.welles.musicmanager.feature.player.ui.NowPlayingScreen
+import dev.welles.musicmanager.feature.update.UpdateBanner
 import kotlinx.coroutines.flow.first
 
 private object Routes {
-    const val HOME = "home"
+    const val MAIN = "main"
     const val SETUP = "setup"
+    const val LIBRARY = "library"
+    const val PLAYLISTS = "playlists"
+    const val SEARCH = "search"
+    const val SETTINGS = "settings"
+    const val ALBUM = "album/{id}"
+    const val ARTIST = "artist/{id}"
+    const val PLAYLIST = "playlist/{id}"
 }
 
-/** The start screen; before a server is set up, the setup. */
+/** A tab of the bottom bar. A management tab ("Verwaltung") is meant to join these later. */
+private data class Tab(val route: String, val label: String, val icon: ImageVector)
+
+private val tabs = listOf(
+    Tab(Routes.LIBRARY, "Bibliothek", Icons.Default.LibraryMusic),
+    Tab(Routes.PLAYLISTS, "Playlists", Icons.AutoMirrored.Filled.QueueMusic),
+    Tab(Routes.SEARCH, "Suche", Icons.Default.Search),
+)
+
+/** The app: the setup until a server is set up, then the tabs with the mini player, and the player over them. */
 @Composable
 fun AppNavigation(container: AppContainer) {
     val navController = rememberNavController()
-
-    NavHost(navController, startDestination = Routes.HOME) {
-        composable(Routes.HOME) {
+    NavHost(navController, startDestination = Routes.MAIN) {
+        composable(Routes.MAIN) {
             LaunchedEffect(Unit) {
                 // The saved configuration as loaded from storage (the state flow starts empty).
                 if (container.configStore.config.first()?.isComplete != true) {
-                    navController.navigate(Routes.SETUP) { popUpTo(Routes.HOME) { inclusive = true } }
+                    navController.navigate(Routes.SETUP) { popUpTo(Routes.MAIN) { inclusive = true } }
                 }
             }
-            HomeScreen(container, onOpenSetup = { navController.navigate(Routes.SETUP) })
+            MainScreen(container, onOpenSetup = { navController.navigate(Routes.SETUP) })
         }
         composable(Routes.SETUP) {
             SetupScreen(container, onDone = {
-                if (!navController.popBackStack(Routes.HOME, inclusive = false)) {
-                    navController.navigate(Routes.HOME) { popUpTo(Routes.SETUP) { inclusive = true } }
+                if (!navController.popBackStack(Routes.MAIN, inclusive = false)) {
+                    navController.navigate(Routes.MAIN) { popUpTo(Routes.SETUP) { inclusive = true } }
                 }
             })
+        }
+    }
+}
+
+@Composable
+private fun MainScreen(container: AppContainer, onOpenSetup: () -> Unit) {
+    val nav = rememberNavController()
+    val snackbar = remember { SnackbarHostState() }
+    var playerOpen by rememberSaveable { mutableStateOf(false) }
+    val context = remember(nav) {
+        LibraryContext(
+            container.api, container.player,
+            openAlbum = { playerOpen = false; nav.navigate("album/$it") },
+            openArtist = { playerOpen = false; nav.navigate("artist/$it") },
+            openPlaylist = { nav.navigate("playlist/$it") },
+        )
+    }
+    val settingsAction: @Composable RowScope.() -> Unit = {
+        IconButton(onClick = { nav.navigate(Routes.SETTINGS) }) { Icon(Icons.Default.Settings, "Einstellungen") }
+    }
+
+    LaunchedEffect(Unit) { container.updater.check() }
+
+    Box(Modifier.fillMaxSize()) {
+        Scaffold(
+            bottomBar = {
+                Column {
+                    MiniPlayer(container.player, container.api, onOpen = { playerOpen = true })
+                    BottomBar(nav)
+                }
+            },
+            snackbarHost = { SnackbarHost(snackbar) },
+            contentWindowInsets = WindowInsets(0),
+        ) { padding ->
+            NavHost(nav, startDestination = Routes.LIBRARY, modifier = Modifier.padding(padding)) {
+                composable(Routes.LIBRARY) {
+                    LibraryScreen(context, settingsAction, header = { UpdateBanner(container.updater, Modifier.padding(horizontal = 16.dp)) })
+                }
+                composable(Routes.PLAYLISTS) { PlaylistsScreen(context, settingsAction) }
+                composable(Routes.SEARCH) { SearchScreen(context) }
+                composable(Routes.SETTINGS) { SettingsScreen(container, onOpenSetup, onBack = { nav.popBackStack() }) }
+                composable(Routes.ALBUM) { AlbumScreen(it.arguments?.getString("id")!!, context, onBack = { nav.popBackStack() }) }
+                composable(Routes.ARTIST) { ArtistScreen(it.arguments?.getString("id")!!, context, onBack = { nav.popBackStack() }) }
+                composable(Routes.PLAYLIST) { PlaylistScreen(it.arguments?.getString("id")!!, context, onBack = { nav.popBackStack() }) }
+            }
+        }
+
+        AnimatedVisibility(playerOpen, enter = slideInVertically { it }, exit = slideOutVertically { it }) {
+            BackHandler { playerOpen = false }
+            NowPlayingScreen(
+                container.player, container.api, snackbar,
+                onClose = { playerOpen = false },
+                onOpenAlbum = context.openAlbum,
+                onOpenArtist = context.openArtist,
+            )
+        }
+    }
+}
+
+@Composable
+private fun BottomBar(nav: NavHostController) {
+    val entry by nav.currentBackStackEntryAsState()
+    NavigationBar {
+        tabs.forEach { tab ->
+            val selected = entry?.destination?.hierarchy?.any { it.route == tab.route } == true
+            NavigationBarItem(
+                selected = selected,
+                onClick = {
+                    nav.navigate(tab.route) {
+                        popUpTo(nav.graph.findStartDestination().id) { saveState = true }
+                        launchSingleTop = true
+                        restoreState = true
+                    }
+                },
+                icon = { Icon(tab.icon, null) },
+                label = { Text(tab.label) },
+            )
         }
     }
 }

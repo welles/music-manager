@@ -5,7 +5,16 @@ import dev.welles.musicmanager.core.api.AuthInterceptor
 import dev.welles.musicmanager.core.api.MusicManagerApi
 import dev.welles.musicmanager.core.api.ServerConfig
 import dev.welles.musicmanager.core.api.ServerConfigStore
+import dev.welles.musicmanager.feature.player.PlayerConnection
+import dev.welles.musicmanager.feature.player.PlayerDependencies
+import dev.welles.musicmanager.feature.player.PlayerHost
+import dev.welles.musicmanager.feature.player.PlayerSettingsStore
 import dev.welles.musicmanager.feature.update.Updater
+import coil3.ImageLoader
+import coil3.PlatformContext
+import coil3.SingletonImageLoader
+import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import coil3.request.crossfade
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -15,7 +24,7 @@ import kotlinx.coroutines.flow.stateIn
 import okhttp3.OkHttpClient
 
 /** Everything the screens and the player share, created once (no DI framework needed for one app). */
-class AppContainer(app: Application) {
+class AppContainer(app: Application) : PlayerDependencies {
     val scope = CoroutineScope(SupervisorJob())
     val configStore = ServerConfigStore(app)
 
@@ -23,19 +32,32 @@ class AppContainer(app: Application) {
     val config: StateFlow<ServerConfig?> = configStore.config.stateIn(scope, SharingStarted.Eagerly, null)
 
     /** One client for API, streams and covers: same keys, same connection pool. */
-    val httpClient: OkHttpClient = AuthInterceptor.configure(OkHttpClient.Builder(), { config.value }, "Music Manager Android ${BuildConfig.VERSION_NAME}")
+    override val httpClient: OkHttpClient = AuthInterceptor.configure(OkHttpClient.Builder(), { config.value }, "Music Manager Android ${BuildConfig.VERSION_NAME}")
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .build()
 
-    val api = MusicManagerApi(httpClient) { config.value }
+    override val api = MusicManagerApi(httpClient) { config.value }
+
+    override val playerSettings = PlayerSettingsStore(app)
+
+    /** The screens' connection to the playback service (connected while the app is visible). */
+    val player = PlayerConnection(app, api)
 
     val updater = Updater(app, scope, api, httpClient, BuildConfig.VERSION_CODE, enabled = !BuildConfig.DEBUG).also(Updater::register)
 }
 
-class MusicManagerApp : Application() {
+class MusicManagerApp : Application(), PlayerHost, SingletonImageLoader.Factory {
     lateinit var container: AppContainer
         private set
+
+    override val playerDependencies: PlayerDependencies get() = container
+
+    /** Covers come through the app's client, with the keys and the Cloudflare token. */
+    override fun newImageLoader(context: PlatformContext): ImageLoader = ImageLoader.Builder(context)
+        .components { add(OkHttpNetworkFetcherFactory(callFactory = { container.httpClient })) }
+        .crossfade(true)
+        .build()
 
     override fun onCreate() {
         super.onCreate()

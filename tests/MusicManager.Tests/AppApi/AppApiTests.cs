@@ -196,7 +196,9 @@ public class AppApiTests
         Assert.Equal(HttpStatusCode.PartialContent, (await client.SendAsync(range)).StatusCode);
 
         // The fixture has no cover; a smart playlist has its fixed picture.
-        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/api/v1/covers/{songId}")).StatusCode);
+        var missing = await client.GetAsync($"/api/v1/covers/{songId}");
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+        Assert.True(missing.Headers.CacheControl?.NoStore, "a missing cover must not stay in the app's image cache");
         var cover = await client.GetAsync($"/api/v1/covers/{SmartPlaylists.All.Id}");
         Assert.Equal(HttpStatusCode.OK, cover.StatusCode);
         Assert.Equal("image/png", cover.Content.Headers.ContentType?.MediaType);

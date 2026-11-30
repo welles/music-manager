@@ -123,7 +123,10 @@ public static class AppApiEndpoints
         api.MapGet("/covers/{id}", async (string id, int? size, HttpContext http, MediaCatalog catalog, CancellationToken ct) =>
         {
             DisableStatusPages(http);
-            return await SongMedia.CoverAsync(http, await catalog.GetAsync(ct), id, size) ?? NotFound("Cover");
+            if (await SongMedia.CoverAsync(http, await catalog.GetAsync(ct), id, size) is { } cover) return cover;
+            // Not kept by the app's image cache: the cover may come later (a new album, a cover added in the web app).
+            http.Response.Headers.CacheControl = "no-store";
+            return NotFound("Cover");
         });
 
         api.MapPut("/favorites/{id}", async (string id, HttpContext http, MediaCatalog catalog, UserDataStore users, PlayHistoryService history) =>
