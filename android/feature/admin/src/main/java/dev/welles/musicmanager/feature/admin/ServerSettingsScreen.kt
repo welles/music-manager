@@ -38,6 +38,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -88,8 +89,9 @@ fun ServerSettingsScreen(
     val pending = edits.settings?.let { current -> edits.saved?.let { changes(it, current) } }
     val changed = (pending?.isNotEmpty() == true) || edits.errors.isNotEmpty()
     // Back on the page without changes: load again, the settings may have been changed elsewhere meanwhile.
+    val unchanged by rememberUpdatedState(!changed)
     LifecycleResumeEffect(model) {
-        if (!changed) model.refresh()
+        if (unchanged) model.refresh()
         onPauseOrDispose {}
     }
 
@@ -139,6 +141,8 @@ fun ServerSettingsScreen(
             LaunchedEffect(loaded) {
                 // The start, and a reload while nothing is changed.
                 if (edits.settings == null || !changed) {
+                    // Typed text that came to nothing must not hide the reloaded value.
+                    edits.texts.clear()
                     edits.settings = loaded.settings
                     edits.saved = loaded.settings
                 }
