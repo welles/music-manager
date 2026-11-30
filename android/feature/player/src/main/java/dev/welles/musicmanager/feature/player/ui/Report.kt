@@ -16,6 +16,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.SnackbarVisuals
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -37,22 +38,46 @@ import dev.welles.musicmanager.feature.player.SongActions
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
+/** The snackbar of a report: which song, and whether a newer report of it took over its "Rückgängig". */
+private class ReportVisuals(val songId: String, override val message: String) : SnackbarVisuals {
+    override val actionLabel = "Rückgängig"
+    override val withDismissAction = true
+    override val duration = SnackbarDuration.Long
+
+    @Volatile
+    var replaced = false
+}
+
 /**
  * Reports [song] and offers to take it back. The snackbar is the only confirmation: reporting is quick and harmless,
- * a wrong tap is undone right there.
+ * a wrong tap is undone right there. Reporting the same song again while its snackbar shows takes that snackbar over,
+ * and its "Rückgängig" takes back both.
  */
 suspend fun reportWithUndo(actions: SongActions, song: Song, note: String?, snackbar: SnackbarHostState) {
-    val result = actions.report(song, note) ?: return // a report of this song is already on its way
-    // The newest message counts: an older one still waiting would only show up after it.
-    snackbar.currentSnackbarData?.dismiss()
-    result.fold(
-        onSuccess = { report ->
-            val text = if (note.isNullOrBlank()) "Gemeldet: ${song.title}" else "Gemeldet mit Notiz: ${song.title}"
-            val answer = snackbar.showSnackbar(text, actionLabel = "Rückgängig", withDismissAction = true, duration = SnackbarDuration.Long)
-            if (answer == SnackbarResult.ActionPerformed) snackbar.showSnackbar(actions.withdraw(report) ?: "Meldung zurückgenommen")
-        },
-        onFailure = { snackbar.showSnackbar("Nicht gemeldet: ${it.message}") },
-    )
+    val result = actions.report(song, note)
+    if (result == null) {
+        // A report of this song is still on its way; a note must not vanish silently.
+        if (!note.isNullOrBlank()) snackbar.showSnackbar("Meldung läuft noch – Notiz bitte gleich noch einmal senden")
+        return
+    }
+    val report = result.getOrElse {
+        snackbar.showSnackbar("Nicht gemeldet: ${it.message}")
+        return
+    }
+    actions.keepForUndo(report)
+    val current = snackbar.currentSnackbarData
+    val previous = current?.visuals as? ReportVisuals
+    if (previous?.songId == song.id) {
+        previous.replaced = true
+        current.dismiss()
+    }
+    val text = if (note.isNullOrBlank()) "Gemeldet: ${song.title}" else "Gemeldet mit Notiz: ${song.title}"
+    val visuals = ReportVisuals(song.id, text)
+    when {
+        snackbar.showSnackbar(visuals) == SnackbarResult.ActionPerformed ->
+            snackbar.showSnackbar(actions.withdrawAll(song.id) ?: "Meldung zurückgenommen")
+        !visuals.replaced -> actions.forgetUndo(song.id)
+    }
 }
 
 /**
@@ -75,7 +100,7 @@ fun ReportButton(song: Song, actions: SongActions, snackbar: SnackbarHostState, 
             ),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(Icons.Outlined.Flag, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Icon(Icons.Outlined.Flag, "Melden", tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     noteFor?.let { target ->
         ReportDialog(target, onDismiss = { noteFor = null }) { note ->

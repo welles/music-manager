@@ -296,7 +296,8 @@ class PlaybackService : MediaLibraryService() {
     private inner class LibraryCallback : MediaLibrarySession.Callback {
         override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
             // Heart and report only for this app, its notification and the car: no other app may report or favorite.
-            val trusted = controller.packageName == packageName || session.isMediaNotificationController(controller) ||
+            val trusted = controller.packageName == packageName || controller.packageName == SYSTEM_UI ||
+                session.isMediaNotificationController(controller) ||
                 session.isAutomotiveController(controller) || session.isAutoCompanionController(controller)
             val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon()
                 .apply { if (trusted) add(FAVORITE).add(REPORT) }
@@ -365,6 +366,9 @@ class PlaybackService : MediaLibraryService() {
     private companion object {
         val FAVORITE = SessionCommand("dev.welles.musicmanager.FAVORITE", Bundle.EMPTY)
         val REPORT = SessionCommand("dev.welles.musicmanager.REPORT", Bundle.EMPTY)
+
+        /** The system's media controls (they may connect before Media3's own notification controller). */
+        const val SYSTEM_UI = "com.android.systemui"
 
         const val TICK_MS = 5_000L
         const val SAVE_EVERY_MS = 30_000L
