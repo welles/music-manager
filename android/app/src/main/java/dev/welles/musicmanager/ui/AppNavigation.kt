@@ -63,6 +63,8 @@ import dev.welles.musicmanager.feature.admin.OverviewScreen
 import dev.welles.musicmanager.feature.admin.ReportsScreen
 import dev.welles.musicmanager.feature.admin.ReviewQueueScreen
 import dev.welles.musicmanager.feature.admin.RulesScreen
+import dev.welles.musicmanager.feature.admin.LibraryEditScreen
+import dev.welles.musicmanager.feature.admin.RetagScreen
 import dev.welles.musicmanager.feature.admin.ServerSettingsScreen
 import dev.welles.musicmanager.feature.admin.SpotifyPlaylistScreen
 import dev.welles.musicmanager.feature.admin.SpotifyScreen
@@ -101,6 +103,8 @@ private object Routes {
     const val RULES = "admin/rules"
     const val SERVER_SETTINGS = "admin/settings"
     const val SPOTIFY = "admin/spotify"
+    const val LIBRARY_EDIT = "admin/library/edit/{songIds}"
+    const val RETAG = "admin/library/retag"
     const val SPOTIFY_PLAYLIST = "admin/spotify/{id}?musicFab={musicFab}"
     const val ALBUM = "album/{id}"
     const val ARTIST = "artist/{id}"
@@ -207,6 +211,15 @@ private fun MainScreen(container: AppContainer, onOpenSetup: () -> Unit) {
                         onOpenFiles = { statuses -> nav.navigate("admin/files" + statuses.takeIf { it.isNotEmpty() }?.let { "?status=${it.joinToString(",")}" }.orEmpty()) },
                     )
                 }
+                composable(Routes.LIBRARY_EDIT) { entry ->
+                    LibraryEditScreen(
+                        container.api, snackbar, scope, songIds = entry.arguments?.getString("songIds").orEmpty().split(',').filter(String::isNotBlank),
+                        onBack = { nav.popBackStack() },
+                        // The preview's page takes the place of the form: back from there goes where the edit started.
+                        onPreview = { nav.navigate(Routes.RETAG) { popUpTo(entry.destination.id) { inclusive = true } } },
+                    )
+                }
+                composable(Routes.RETAG) { RetagScreen(container.api, snackbar, scope, onBack = { nav.popBackStack() }) }
                 composable(Routes.SPOTIFY) {
                     SpotifyScreen(
                         container.api, snackbar, scope,
@@ -247,6 +260,17 @@ private fun MainScreen(container: AppContainer, onOpenSetup: () -> Unit) {
                         container.api, snackbar, scope, container.scope,
                         onPlay = { container.player.play(listOf(it)) },
                         onReportedChanged = container.songActions::markReported,
+                        onEdit = { nav.navigate("admin/library/edit/$it") },
+                        onRetag = { songId ->
+                            scope.launch {
+                                try {
+                                    container.api.previewRetag(listOf(songId))
+                                    nav.navigate(Routes.RETAG)
+                                } catch (e: ApiException) {
+                                    snackbar.showSnackbar(e.message ?: "Fehler")
+                                }
+                            }
+                        },
                         onBack = { nav.popBackStack() },
                     )
                 }

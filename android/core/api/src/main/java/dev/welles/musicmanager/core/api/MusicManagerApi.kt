@@ -121,6 +121,30 @@ class MusicManagerApi(private val client: OkHttpClient, private val config: () -
 
     suspend fun settingsKeys(): SettingsKeys = get("settings/keys")
 
+    /** The edit form for these library songs, read from their files. */
+    suspend fun editForm(songIds: List<String>): EditForm = get("library/edit", "songIds" to songIds.joinToString(","))
+
+    /**
+     * Starts the preview of an edit (with the own rules); [album] etc. null: stays per file. Busy with another job:
+     * an [ApiException] with status 409.
+     */
+    suspend fun previewEdit(rows: List<EditRow>, album: String?, albumArtists: String?, date: String?, genres: String?) {
+        val body = EditBody(rows.map { EditRowBody(it.entryId, it.track, it.title, it.artists) }, album, albumArtists, date, genres)
+        send(Request.Builder().url(url("library/edit")).post(body(body)).build())
+    }
+
+    /** Starts the preview of retagging these songs with the current rules. */
+    suspend fun previewRetag(songIds: List<String>, discardOutsideEdits: Boolean = false) {
+        send(Request.Builder().url(url("library/retag")).post(body(RetagBody(songIds, discardOutsideEdits))).build())
+    }
+
+    suspend fun retagState(): RetagState = get("library/retag")
+
+    /** Writes the chosen changes of the preview; with [movePaths] files whose path changes are moved. */
+    suspend fun applyRetag(entryIds: List<Int>, movePaths: Boolean) {
+        send(Request.Builder().url(url("library/retag/apply")).post(body(RetagApplyBody(entryIds, movePaths))).build())
+    }
+
     suspend fun spotify(): SpotifyOverview = get("spotify")
 
     /** The Spotify account's playlists to add; Spotify answers slowly for many, so this waits longer. */

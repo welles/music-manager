@@ -16,6 +16,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.AutoFixHigh
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.PlayArrow
@@ -85,6 +87,10 @@ fun ReportsScreen(
     onPlay: (Song) -> Unit,
     /** The report of a song was settled or opened again: the flag in the player follows. */
     onReportedChanged: (songId: String, reported: Boolean) -> Unit,
+    /** Edits the song's tags ("Bearbeiten"). */
+    onEdit: (songId: String) -> Unit,
+    /** Retags the song with the current rules ("Neu taggen"). */
+    onRetag: (songId: String) -> Unit,
     onBack: () -> Unit,
 ) {
     val model = rememberLoad("reports") { api.reports() }
@@ -149,6 +155,8 @@ fun ReportsScreen(
                                 note = notes.text(report),
                                 onNote = { notes.edit(report, it) },
                                 onPlay = onPlay,
+                                onEdit = onEdit,
+                                onRetag = onRetag,
                                 onResolve = { resolved ->
                                     change(if (resolved) "Erledigt" else "Wieder geöffnet") {
                                         // A note that cannot be saved must not vanish with a settled report.
@@ -192,6 +200,8 @@ private fun ReportCard(
     note: String,
     onNote: (String) -> Unit,
     onPlay: (Song) -> Unit,
+    onEdit: (String) -> Unit,
+    onRetag: (String) -> Unit,
     onResolve: (Boolean) -> Unit,
     onDelete: () -> Unit,
     onTrash: (Song) -> Unit,
@@ -233,6 +243,14 @@ private fun ReportCard(
             )
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (song != null) {
+                    OutlinedButton(onClick = { onEdit(song.id) }) {
+                        Icon(Icons.Default.Edit, null, Modifier.size(ButtonDefaults.IconSize))
+                        Text("Bearbeiten", Modifier.padding(start = 6.dp))
+                    }
+                    OutlinedButton(onClick = { onRetag(song.id) }) {
+                        Icon(Icons.Default.AutoFixHigh, null, Modifier.size(ButtonDefaults.IconSize))
+                        Text("Neu taggen", Modifier.padding(start = 6.dp))
+                    }
                     OutlinedButton(onClick = { confirm = "trash" }) {
                         Icon(Icons.Default.DeleteOutline, null, Modifier.size(ButtonDefaults.IconSize))
                         Text("Papierkorb", Modifier.padding(start = 6.dp))
