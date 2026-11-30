@@ -68,6 +68,7 @@ dependencies {
     implementation(project(":feature:update"))
     implementation(project(":feature:player"))
     implementation(project(":feature:library"))
+    implementation(project(":feature:admin"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.navigation.compose)

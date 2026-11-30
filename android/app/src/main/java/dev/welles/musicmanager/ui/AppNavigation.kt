@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -46,6 +47,10 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import dev.welles.musicmanager.AppContainer
+import dev.welles.musicmanager.core.api.ApiException
+import dev.welles.musicmanager.feature.admin.OverviewScreen
+import dev.welles.musicmanager.feature.admin.StatisticsScreen
+import kotlinx.coroutines.launch
 import dev.welles.musicmanager.feature.library.AlbumScreen
 import dev.welles.musicmanager.feature.library.ArtistScreen
 import dev.welles.musicmanager.feature.library.LibraryContext
@@ -65,18 +70,21 @@ private object Routes {
     const val PLAYLISTS = "playlists"
     const val SEARCH = "search"
     const val SETTINGS = "settings"
+    const val ADMIN = "admin"
+    const val STATISTICS = "admin/statistics"
     const val ALBUM = "album/{id}"
     const val ARTIST = "artist/{id}"
     const val PLAYLIST = "playlist/{id}"
 }
 
-/** A tab of the bottom bar. A management tab ("Verwaltung") is meant to join these later. */
+/** A tab of the bottom bar. The management tab grows with the web app's functions that come to the phone. */
 private data class Tab(val route: String, val label: String, val icon: ImageVector)
 
 private val tabs = listOf(
     Tab(Routes.LIBRARY, "Bibliothek", Icons.Default.LibraryMusic),
     Tab(Routes.PLAYLISTS, "Playlists", Icons.AutoMirrored.Filled.QueueMusic),
     Tab(Routes.SEARCH, "Suche", Icons.Default.Search),
+    Tab(Routes.ADMIN, "Verwaltung", Icons.Default.Dashboard),
 )
 
 /** The app: the setup until a server is set up, then the tabs with the mini player, and the player over them. */
@@ -146,6 +154,24 @@ private fun MainScreen(container: AppContainer, onOpenSetup: () -> Unit) {
                 }
                 composable(Routes.PLAYLISTS) { PlaylistsScreen(context, settingsAction) }
                 composable(Routes.SEARCH) { SearchScreen(context) }
+                composable(Routes.ADMIN) {
+                    OverviewScreen(container.api, settingsAction, onOpenStatistics = { nav.navigate(Routes.STATISTICS) })
+                }
+                composable(Routes.STATISTICS) {
+                    StatisticsScreen(
+                        container.api,
+                        onPlaySong = { id ->
+                            scope.launch {
+                                try {
+                                    container.player.play(listOf(container.api.song(id)))
+                                } catch (e: ApiException) {
+                                    snackbar.showSnackbar(e.message ?: "Titel nicht gefunden")
+                                }
+                            }
+                        },
+                        onBack = { nav.popBackStack() },
+                    )
+                }
                 composable(Routes.SETTINGS) { SettingsScreen(container, onOpenSetup, onBack = { nav.popBackStack() }) }
                 composable(Routes.ALBUM) { AlbumScreen(it.arguments?.getString("id")!!, context, onBack = { nav.popBackStack() }) }
                 composable(Routes.ARTIST) { ArtistScreen(it.arguments?.getString("id")!!, context, onBack = { nav.popBackStack() }) }

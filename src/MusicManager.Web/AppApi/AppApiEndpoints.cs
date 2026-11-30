@@ -194,6 +194,9 @@ public static class AppApiEndpoints
             return Results.NoContent();
         });
 
+        // Overview and statistics of the management part.
+        api.MapAppAdmin(value => Json(value));
+
         // The APK the app updates itself with.
         api.MapGet("/app/apk", (AppRelease release) => ApkResult(release));
     }

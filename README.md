@@ -199,6 +199,9 @@ install, then `adb shell am instrument -w -e class dev.welles.musicmanager.CarBr
 dev.welles.musicmanager.debug.test/androidx.test.runner.AndroidJUnitRunner`). In the Desktop Head Unit it needs the
 Android Auto app from the Play Store (the emulator's stub is not enough).
 
+Management ("Verwaltung" tab): it starts small with the web app's overview and statistics, read-only; the other
+management pages follow one by one.
+
 Statistics: the app reports a start when a song begins to play and a play once it was actually listened to for half
 its length or four minutes, whichever is first (songs under 30 s: 90 %). Only time spent playing counts, not seeking
 or pauses, so skipping an outro after that point still counts as played; a start without a play is a skip (a play
@@ -231,6 +234,8 @@ HTTP status. IDs are those of the Subsonic API, so favorites, plays and playlist
 | `DELETE reports/{id}` | Take the last report back ("Rückgängig") |
 | `POST plays` `{"songId", "event": "started"\|"played", "at"}` | A start (now playing) or a play, for play counts and statistics; a start without a play is a skip |
 | `GET app/apk` | The APK the image brings along |
+| `GET overview` | The management tab's start page: files per stage (as on the web overview), queue, library, warnings, latest files |
+| `GET statistics?days=` | Listening statistics of the last 7, 30 or 365 days (or all): totals, plays and skips per day/week/month, top songs and artists, the latest 300 history entries |
 
 ### Statistics and history
 

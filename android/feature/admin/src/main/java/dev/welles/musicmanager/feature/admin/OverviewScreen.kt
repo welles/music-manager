@@ -1,0 +1,190 @@
+package dev.welles.musicmanager.feature.admin
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Insights
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.welles.musicmanager.core.api.MusicManagerApi
+import dev.welles.musicmanager.core.api.Overview
+import dev.welles.musicmanager.core.api.OverviewTile
+import dev.welles.musicmanager.core.api.RecentFile
+import dev.welles.musicmanager.feature.library.LoadContent
+import dev.welles.musicmanager.feature.library.rememberLoad
+
+/**
+ * The management tab's start page, like the web app's "Übersicht": files per stage, queue and library, warnings, and
+ * the files the pipeline worked on last. Read-only for now; pull down to refresh.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun OverviewScreen(api: MusicManagerApi, actions: @Composable RowScope.() -> Unit, onOpenStatistics: () -> Unit) {
+    val model = rememberLoad("overview") { api.overview() }
+    val refreshing by model.refreshing.collectAsStateWithLifecycle()
+    Scaffold(topBar = { TopAppBar(title = { Text("Verwaltung") }, actions = actions) }, contentWindowInsets = WindowInsets(0)) { padding ->
+        LoadContent(model, Modifier.padding(padding).fillMaxSize()) { overview ->
+            PullToRefreshBox(refreshing, onRefresh = model::refresh, modifier = Modifier.fillMaxSize()) {
+                OverviewContent(overview, onOpenStatistics)
+            }
+        }
+    }
+}
+
+@Composable
+private fun OverviewContent(overview: Overview, onOpenStatistics: () -> Unit) {
+    LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(overview.warnings) { warning ->
+            Card(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+            ) {
+                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Default.Warning, null, tint = MaterialTheme.colorScheme.onErrorContainer)
+                    Text(warning, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onErrorContainer)
+                }
+            }
+        }
+        item { Tiles(overview.tiles) }
+        item {
+            Text(
+                statusLine(overview), Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        item {
+            OutlinedCard(Modifier.fillMaxWidth().padding(horizontal = 16.dp).clickable(onClick = onOpenStatistics)) {
+                ListItem(
+                    headlineContent = { Text("Statistik") },
+                    supportingContent = { Text("Wiedergaben, Übersprungenes, Hörzeit") },
+                    leadingContent = { Icon(Icons.Default.Insights, null) },
+                    trailingContent = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null) },
+                )
+            }
+        }
+        if (overview.openReports > 0) {
+            item {
+                Text(
+                    "${overview.openReports} offene ${if (overview.openReports == 1) "Meldung" else "Meldungen"}",
+                    Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+        }
+        item {
+            Text("Zuletzt bearbeitet", Modifier.padding(start = 16.dp, top = 8.dp), style = MaterialTheme.typography.titleMedium)
+        }
+        if (overview.recent.isEmpty()) {
+            item { Text("Noch nichts bearbeitet.", Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        }
+        items(overview.recent, key = { it.id }) { file ->
+            RecentRow(file)
+            HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+        }
+    }
+}
+
+/** The stages two or three in a row; a count above zero in its tone (green done, orange to check, red errors). */
+@Composable
+private fun Tiles(tiles: List<OverviewTile>) {
+    Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        tiles.chunked(TILES_PER_ROW).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                row.forEach { tile ->
+                    OutlinedCard(Modifier.weight(1f)) {
+                        Column(Modifier.padding(12.dp)) {
+                            Text(
+                                tile.count.toString(), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold,
+                                color = if (tile.count > 0) toneColor(tile.tone) else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(tile.label, style = MaterialTheme.typography.bodySmall, maxLines = 2)
+                        }
+                    }
+                }
+                repeat(TILES_PER_ROW - row.size) { Column(Modifier.weight(1f)) {} }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun toneColor(tone: String): Color = when (tone) {
+    "success" -> MaterialTheme.colorScheme.primary
+    "warning" -> MaterialTheme.colorScheme.tertiary
+    "error" -> MaterialTheme.colorScheme.error
+    "info" -> MaterialTheme.colorScheme.secondary
+    else -> MaterialTheme.colorScheme.onSurface
+}
+
+@Composable
+private fun RecentRow(file: RecentFile) {
+    ListItem(
+        headlineContent = { Text(file.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        supportingContent = {
+            Text(
+                listOfNotNull(file.artist, file.album).joinToString(" · ").ifEmpty { file.fileName },
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+        },
+        trailingContent = {
+            Column(horizontalAlignment = Alignment.End) {
+                Text(file.statusLabel, style = MaterialTheme.typography.labelMedium, color = statusColor(file.status))
+                Text(formatTime(file.updatedAt), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
+    )
+    file.statusReason?.let {
+        Text(it, Modifier.padding(start = 16.dp, bottom = 8.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun statusColor(status: String) = when (status) {
+    "done" -> toneColor("success")
+    "error" -> toneColor("error")
+    "needsReview", "notInMusicBrainz", "duplicate" -> toneColor("warning")
+    "processing", "approved" -> toneColor("info")
+    else -> MaterialTheme.colorScheme.onSurfaceVariant
+}
+
+private fun statusLine(o: Overview): String = buildList {
+    add("Warteschlange: ${o.queue} ${if (o.queue == 1) "Auftrag" else "Aufträge"}")
+    add("Letzter Scan: ${o.lastScan?.let(::formatClock) ?: "–"}")
+    o.library?.let { lib ->
+        add(
+            "Bibliothek: ${lib.files} Dateien, ${lib.fingerprinted} mit Fingerabdruck" +
+                if (lib.fingerprintPending > 0) " (${lib.fingerprintPending} ausstehend)" else "",
+        )
+    }
+}.joinToString(" · ")
+
+private const val TILES_PER_ROW = 3
