@@ -1,5 +1,6 @@
 package dev.welles.musicmanager.feature.admin
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -14,6 +15,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Insights
+import androidx.compose.material.icons.filled.RuleFolder
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -56,6 +58,9 @@ fun OverviewScreen(
     actions: @Composable RowScope.() -> Unit,
     onOpenStatistics: () -> Unit,
     onOpenReports: () -> Unit,
+    /** The review queue, showing files of this status (null: all open ones). */
+    onOpenReview: (String?) -> Unit,
+    onOpenFile: (Int) -> Unit,
 ) {
     val model = rememberLoad("overview") { api.overview() }
     val refreshing by model.refreshing.collectAsStateWithLifecycle()
@@ -67,14 +72,20 @@ fun OverviewScreen(
     Scaffold(topBar = { TopAppBar(title = { Text("Verwaltung") }, actions = actions) }, contentWindowInsets = WindowInsets(0)) { padding ->
         LoadContent(model, Modifier.padding(padding).fillMaxSize()) { overview ->
             PullToRefreshBox(refreshing, onRefresh = model::refresh, modifier = Modifier.fillMaxSize()) {
-                OverviewContent(overview, onOpenStatistics, onOpenReports)
+                OverviewContent(overview, onOpenStatistics, onOpenReports, onOpenReview, onOpenFile)
             }
         }
     }
 }
 
 @Composable
-private fun OverviewContent(overview: Overview, onOpenStatistics: () -> Unit, onOpenReports: () -> Unit) {
+private fun OverviewContent(
+    overview: Overview,
+    onOpenStatistics: () -> Unit,
+    onOpenReports: () -> Unit,
+    onOpenReview: (String?) -> Unit,
+    onOpenFile: (Int) -> Unit,
+) {
     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         items(overview.warnings) { warning ->
             Card(
@@ -87,12 +98,16 @@ private fun OverviewContent(overview: Overview, onOpenStatistics: () -> Unit, on
                 }
             }
         }
-        item { Tiles(overview.tiles) }
+        item { Tiles(overview.tiles, onOpenReview) }
         item {
             Text(
                 statusLine(overview), Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        }
+        item {
+            val open = overview.tiles.filter { it.key in reviewTiles }.sumOf { it.count }
+            NavCard("Prüfwarteschlange", if (open == 1) "1 Datei wartet" else "$open Dateien warten", Icons.Default.RuleFolder) { onOpenReview(null) }
         }
         item {
             NavCard("Meldungen", reportsLine(overview.openReports), Icons.Default.Flag, onOpenReports)
@@ -107,7 +122,7 @@ private fun OverviewContent(overview: Overview, onOpenStatistics: () -> Unit, on
             item { Text("Noch nichts bearbeitet.", Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
         items(overview.recent, key = { it.id }) { file ->
-            RecentRow(file)
+            RecentRow(file) { onOpenFile(file.id) }
             HorizontalDivider(Modifier.padding(horizontal = 16.dp))
         }
     }
@@ -115,12 +130,18 @@ private fun OverviewContent(overview: Overview, onOpenStatistics: () -> Unit, on
 
 /** The stages two or three in a row; a count above zero in its tone (green done, orange to check, red errors). */
 @Composable
-private fun Tiles(tiles: List<OverviewTile>) {
+private fun Tiles(tiles: List<OverviewTile>, onOpenReview: (String?) -> Unit) {
     Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         tiles.chunked(TILES_PER_ROW).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 row.forEach { tile ->
-                    OutlinedCard(Modifier.weight(1f)) {
+                    val status = reviewTiles[tile.key]
+                    // Only the tiles with a page in the app can be tapped; the others look the same, just without a tap.
+                    val card: @Composable (@Composable () -> Unit) -> Unit = { content ->
+                        if (status != null) OutlinedCard(onClick = { onOpenReview(status) }, modifier = Modifier.weight(1f)) { content() }
+                        else OutlinedCard(Modifier.weight(1f)) { content() }
+                    }
+                    card {
                         Column(Modifier.padding(12.dp)) {
                             Text(
                                 tile.count.toString(), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold,
@@ -165,8 +186,9 @@ internal fun toneColor(tone: String): Color = when (tone) {
 }
 
 @Composable
-private fun RecentRow(file: RecentFile) {
+private fun RecentRow(file: RecentFile, onClick: () -> Unit) {
     ListItem(
+        modifier = Modifier.clickable(onClick = onClick),
         headlineContent = { Text(file.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         supportingContent = {
             Text(
@@ -207,3 +229,6 @@ private fun statusLine(o: Overview): String = buildList {
 }.joinToString(" · ")
 
 private const val TILES_PER_ROW = 3
+
+/** Tiles that lead to the review queue, with the status it then shows. */
+private val reviewTiles = mapOf("review" to "needsReview", "notInMusicBrainz" to "notInMusicBrainz", "errors" to "error")

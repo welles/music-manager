@@ -1,0 +1,281 @@
+package dev.welles.musicmanager.feature.admin
+
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DoneAll
+import androidx.compose.material.icons.filled.Replay
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.TravelExplore
+import androidx.compose.material3.BottomAppBar
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.welles.musicmanager.core.api.ApiException
+import dev.welles.musicmanager.core.api.BatchResult
+import dev.welles.musicmanager.core.api.MusicManagerApi
+import dev.welles.musicmanager.core.api.ReviewFile
+import dev.welles.musicmanager.core.api.Tags
+import dev.welles.musicmanager.core.ui.Cover
+import dev.welles.musicmanager.feature.library.LoadContent
+import dev.welles.musicmanager.feature.library.rememberLoad
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+
+private val statusFilters = listOf("needsReview" to "Prüfen", "notInMusicBrainz" to "Nicht in MusicBrainz", "error" to "Fehler")
+
+private val perfectSources = listOf("deezer" to "Deezer", "spotify" to "Spotify")
+
+/**
+ * The review queue ("Prüfwarteschlange"): files that wait for a decision, with their best candidate. A tap opens the
+ * file; a long press selects files for the batch actions (assign a release, take the best match, retry, discard).
+ * The 100 % buttons file every file without a MusicBrainz candidate that has a perfect Deezer or Spotify match.
+ */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+@Composable
+fun ReviewQueueScreen(
+    api: MusicManagerApi,
+    snackbar: SnackbarHostState,
+    /** Lives with the main screen: batch actions finish when the page is left. */
+    scope: CoroutineScope,
+    initialStatus: String?,
+    onOpenFile: (Int) -> Unit,
+    onBack: () -> Unit,
+) {
+    val model = rememberLoad("review") { api.reviewQueue() }
+    val refreshing by model.refreshing.collectAsStateWithLifecycle()
+    var statuses by rememberSaveable { mutableStateOf(setOfNotNull(initialStatus)) }
+    var selected by rememberSaveable { mutableStateOf(emptySet<Int>()) }
+    var confirm by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
+    var searchFor by remember { mutableStateOf<List<ReviewFile>?>(null) }
+    LifecycleResumeEffect(model) {
+        model.refresh()
+        onPauseOrDispose {}
+    }
+
+    fun run(action: suspend () -> String?) {
+        scope.launch {
+            try {
+                action()?.let { scope.launch { snackbar.showSnackbar(it) } }
+                selected = emptySet()
+            } catch (e: ApiException) {
+                scope.launch { snackbar.showSnackbar(e.message ?: "Fehler") }
+            } finally {
+                model.refresh()
+            }
+        }
+    }
+
+    fun summary(result: BatchResult, what: String): String =
+        "${result.done} Datei(en) $what" + if (result.problems.isNotEmpty()) " · ${result.problems.size} Problem(e): ${result.problems.first()}" else ""
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(if (selected.isEmpty()) "Prüfwarteschlange" else "${selected.size} ausgewählt") },
+                navigationIcon = {
+                    if (selected.isEmpty()) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Zurück") }
+                    else IconButton(onClick = { selected = emptySet() }) { Icon(Icons.Default.Close, "Auswahl aufheben") }
+                },
+            )
+        },
+        bottomBar = {
+            if (selected.isNotEmpty()) {
+                BottomAppBar(windowInsets = WindowInsets(0)) {
+                    val files = (model.state.collectAsStateWithLifecycle().value as? dev.welles.musicmanager.feature.library.Load.Done)
+                        ?.value?.files.orEmpty().filter { it.id in selected }
+                    IconButton(onClick = { searchFor = files }) { Icon(Icons.Default.Search, "Release zuweisen") }
+                    IconButton(
+                        onClick = { run { summary(api.applyExternal(selected.toList()), "mit dem besten Vorschlag getaggt") } },
+                        enabled = files.any { it.externalMatches > 0 },
+                    ) { Icon(Icons.Default.TravelExplore, "Besten Vorschlag übernehmen") }
+                    IconButton(onClick = {
+                        run {
+                            selected.forEach { api.retry(it) }
+                            "${selected.size} Datei(en) werden erneut verarbeitet"
+                        }
+                    }) { Icon(Icons.Default.Replay, "Erneut verarbeiten") }
+                    Spacer(Modifier.weight(1f))
+                    IconButton(onClick = {
+                        confirm = "${selected.size} Datei(en) in den Papierkorb verschieben, ohne sie einzusortieren?" to {
+                            run {
+                                selected.forEach { api.discard(it) }
+                                "${selected.size} Datei(en) verworfen"
+                            }
+                        }
+                    }) { Icon(Icons.Default.Delete, "Verwerfen", tint = MaterialTheme.colorScheme.error) }
+                }
+            }
+        },
+        contentWindowInsets = WindowInsets(0),
+    ) { padding ->
+        LoadContent(model, Modifier.padding(padding).fillMaxSize()) { queue ->
+            val shown = if (statuses.isEmpty()) queue.files else queue.files.filter { it.status in statuses }
+            PullToRefreshBox(refreshing, onRefresh = model::refresh, modifier = Modifier.fillMaxSize()) {
+                LazyColumn(Modifier.fillMaxSize()) {
+                    item {
+                        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            statusFilters.forEach { (key, label) ->
+                                val count = queue.files.count { it.status == key }
+                                FilterChip(key in statuses, { statuses = if (key in statuses) statuses - key else statuses + key }, label = { Text("$label ($count)") })
+                            }
+                        }
+                    }
+                    if (queue.perfect.values.any { it > 0 }) {
+                        item {
+                            Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                perfectSources.forEach { (source, name) ->
+                                    val count = queue.perfect[source] ?: 0
+                                    OutlinedButton(
+                                        enabled = count > 0,
+                                        onClick = {
+                                            confirm = "$count Datei(en) ohne MusicBrainz-Fund mit den Tags und dem Cover ihres 100-%-Treffers von $name einsortieren?" to {
+                                                run { summary(api.applyPerfect(source), "mit dem 100-%-Treffer von $name getaggt") }
+                                            }
+                                        },
+                                    ) {
+                                        Icon(Icons.Default.DoneAll, null, Modifier.size(18.dp))
+                                        Text("$name 100 % ($count)", Modifier.padding(start = 6.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (shown.isEmpty()) {
+                        item { Text("Nichts zu prüfen.", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    }
+                    var lastFolder: String? = null
+                    shown.forEach { file ->
+                        if (file.folder != lastFolder) {
+                            lastFolder = file.folder
+                            item(key = "folder-${file.folder}") {
+                                Text(
+                                    file.folder, Modifier.fillMaxWidth().padding(start = 16.dp, top = 12.dp, bottom = 4.dp),
+                                    style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+                        item(key = file.id) {
+                            ReviewRow(
+                                file, api, selected = file.id in selected, selecting = selected.isNotEmpty(),
+                                onClick = { if (selected.isEmpty()) onOpenFile(file.id) else selected = selected.toggle(file.id) },
+                                onLongClick = { selected = selected.toggle(file.id) },
+                            )
+                            HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                        }
+                    }
+                    item { Spacer(Modifier.size(24.dp)) }
+                }
+            }
+        }
+    }
+
+    confirm?.let { (text, action) ->
+        Confirm("Bestätigen", text, "Ausführen", { confirm = null }) { confirm = null; action() }
+    }
+    searchFor?.let { files ->
+        ReleaseSearchSheet(
+            api, files.map { it.id }, initialQuery = releaseQuery(files.first().original),
+            onDismiss = { searchFor = null },
+            onAssign = { releaseId ->
+                searchFor = null
+                run { summary(api.assignRelease(files.map { it.id }, releaseId), "dem Release zugewiesen") }
+            },
+        )
+    }
+}
+
+private fun Set<Int>.toggle(id: Int) = if (id in this) this - id else this + id
+
+/** What to search MusicBrainz for: the album (or title) and its artist. */
+internal fun releaseQuery(tags: Tags?): String =
+    listOfNotNull(tags?.album ?: tags?.title, tags?.albumArtist ?: tags?.artist).filter { it.isNotBlank() }.joinToString(" ")
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ReviewRow(
+    file: ReviewFile,
+    api: MusicManagerApi,
+    selected: Boolean,
+    selecting: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth()
+            .background(if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick, onLongClickLabel = "Auswählen")
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (selecting) Checkbox(selected, { onClick() })
+        Cover(api.fileCoverUrl(file.id, "original"), Modifier.size(48.dp))
+        Column(Modifier.weight(1f).padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            val original = file.original
+            Text(
+                listOfNotNull(original?.artist, original?.title).joinToString(" – ").ifEmpty { file.fileName },
+                fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            Text(bestChoice(file), style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(
+                listOfNotNull(file.statusLabel, file.statusReason).joinToString(" · "), style = MaterialTheme.typography.labelSmall,
+                color = if (file.status == "error") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.tertiary,
+                maxLines = 2, overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/** What the file would most likely become: the best MusicBrainz candidate, else the best external match or the AI guess. */
+private fun bestChoice(file: ReviewFile): String {
+    file.bestCandidate?.let { c ->
+        return "MusicBrainz: ${c.artist} – ${c.release}" + (c.date?.let { " ($it)" } ?: "") +
+            " · ${c.score.toInt()}/${c.maxScore.toInt()} Punkte · ${file.candidates} Kandidaten"
+    }
+    file.bestExternal?.let { m ->
+        return "${m.sourceName}: ${m.artist} – ${m.title}" + (m.album?.let { " ($it)" } ?: "") +
+            (if (m.fromTagLink) " · Link aus den Tags" else " · ${(m.score * 100).toInt()} %") + " · ${file.externalMatches} Treffer"
+    }
+    file.ai?.let { return "KI: ${it.artist} – ${it.title}" }
+    return "Kein Kandidat"
+}

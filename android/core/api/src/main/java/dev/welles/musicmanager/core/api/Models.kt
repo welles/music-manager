@@ -212,3 +212,138 @@ internal data class ReportChange(val note: String? = null, val resolved: Boolean
 
 @Serializable
 internal data class TrashBody(val songIds: List<String>)
+
+// Review queue and file page.
+
+@Serializable
+data class Tags(
+    val title: String? = null,
+    val artist: String? = null,
+    val album: String? = null,
+    val albumArtist: String? = null,
+    val trackNumber: Int? = null,
+    val trackCount: Int? = null,
+    val discNumber: Int? = null,
+    val discCount: Int? = null,
+    val date: String? = null,
+    val genres: List<String> = emptyList(),
+    val label: String? = null,
+    val releaseCountry: String? = null,
+    val releaseType: String? = null,
+)
+
+/** A MusicBrainz release the file could belong to; [score] are points of [maxScore], not a probability. */
+@Serializable
+data class Candidate(
+    val key: String,
+    val title: String,
+    val artist: String,
+    val release: String,
+    val releaseArtist: String? = null,
+    val date: String? = null,
+    val country: String? = null,
+    val type: String? = null,
+    val formats: List<String> = emptyList(),
+    val trackPosition: Int? = null,
+    val trackCount: Int? = null,
+    val score: Double = 0.0,
+    val maxScore: Double = 0.0,
+    val confidence: Double = 0.0,
+    val matchSource: String = "",
+    val coverUrl: String? = null,
+    val selected: Boolean = false,
+)
+
+/** A track at Spotify, Deezer or YouTube; [score] is the similarity 0..1. */
+@Serializable
+data class ExternalMatch(
+    val key: String,
+    val source: String,
+    val sourceName: String,
+    val title: String,
+    val artist: String,
+    val album: String? = null,
+    val releaseDate: String? = null,
+    val score: Double = 0.0,
+    val fromTagLink: Boolean = false,
+    val coverUrl: String? = null,
+    val url: String? = null,
+)
+
+@Serializable
+data class AiSuggestion(val artist: String? = null, val title: String? = null, val album: String? = null, val confidence: Double = 0.0, val notes: String? = null)
+
+@Serializable
+data class ReviewFile(
+    val id: Int,
+    val folder: String,
+    val fileName: String,
+    val status: String,
+    val statusLabel: String,
+    val statusReason: String? = null,
+    val original: Tags? = null,
+    val bestCandidate: Candidate? = null,
+    val bestExternal: ExternalMatch? = null,
+    val ai: AiSuggestion? = null,
+    val candidates: Int = 0,
+    val externalMatches: Int = 0,
+)
+
+@Serializable
+data class ReviewQueue(val files: List<ReviewFile> = emptyList(), val perfect: Map<String, Int> = emptyMap())
+
+@Serializable
+data class FileEvent(val at: String, val level: String, val message: String)
+
+@Serializable
+data class FileDetail(
+    val id: Int,
+    val folder: String,
+    val fileName: String,
+    val relativePath: String,
+    val status: String,
+    val statusLabel: String,
+    val statusReason: String? = null,
+    val open: Boolean = false,
+    val filed: Boolean = false,
+    val original: Tags? = null,
+    val cleaned: Tags? = null,
+    val final: Tags? = null,
+    val targetPath: String? = null,
+    val candidates: List<Candidate> = emptyList(),
+    val externalMatches: List<ExternalMatch> = emptyList(),
+    val ai: AiSuggestion? = null,
+    val codec: String? = null,
+    val durationSeconds: Double? = null,
+    val bitrateKbps: Int? = null,
+    val fileSize: Long = 0,
+    val events: List<FileEvent> = emptyList(),
+)
+
+@Serializable
+data class BatchResult(val done: Int, val problems: List<String> = emptyList())
+
+@Serializable
+data class ReleaseHit(
+    val releaseId: String,
+    val title: String,
+    val artist: String? = null,
+    val date: String? = null,
+    val country: String? = null,
+    val type: String? = null,
+    val formats: List<String> = emptyList(),
+    val trackCount: Int? = null,
+    val coverUrl: String? = null,
+)
+
+@Serializable
+internal data class ChoiceBody(val candidateKey: String? = null, val matchKey: String? = null)
+
+@Serializable
+internal data class FileIdsBody(val fileIds: List<Int>)
+
+@Serializable
+internal data class AssignReleaseBody(val fileIds: List<Int>, val releaseId: String)
+
+@Serializable
+internal data class SourceBody(val source: String)

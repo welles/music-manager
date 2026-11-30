@@ -135,6 +135,11 @@ class PlayerConnection(private val context: Context, private val api: MusicManag
         }
     }
 
+    /** Stops the music, e.g. while a file is listened to on the review pages. */
+    fun pause() {
+        controller?.pause()
+    }
+
     fun next() = withController { it.seekToNext() }
 
     /** Back to the start of the song, or to the previous one in its first seconds (as usual in players). */

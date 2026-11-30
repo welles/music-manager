@@ -50,6 +50,10 @@ import dev.welles.musicmanager.AppContainer
 import dev.welles.musicmanager.core.api.ApiException
 import dev.welles.musicmanager.feature.admin.OverviewScreen
 import dev.welles.musicmanager.feature.admin.ReportsScreen
+import dev.welles.musicmanager.feature.admin.ReviewQueueScreen
+import dev.welles.musicmanager.feature.admin.FileScreen
+import androidx.navigation.NavType
+import androidx.navigation.navArgument
 import dev.welles.musicmanager.feature.admin.StatisticsScreen
 import kotlinx.coroutines.launch
 import dev.welles.musicmanager.feature.library.AlbumScreen
@@ -74,6 +78,8 @@ private object Routes {
     const val ADMIN = "admin"
     const val STATISTICS = "admin/statistics"
     const val REPORTS = "admin/reports"
+    const val REVIEW = "admin/review?status={status}"
+    const val FILE = "admin/file/{id}"
     const val ALBUM = "album/{id}"
     const val ARTIST = "artist/{id}"
     const val PLAYLIST = "playlist/{id}"
@@ -161,6 +167,8 @@ private fun MainScreen(container: AppContainer, onOpenSetup: () -> Unit) {
                         container.api, settingsAction,
                         onOpenStatistics = { nav.navigate(Routes.STATISTICS) },
                         onOpenReports = { nav.navigate(Routes.REPORTS) },
+                        onOpenReview = { status -> nav.navigate("admin/review" + (status?.let { "?status=$it" } ?: "")) },
+                        onOpenFile = { nav.navigate("admin/file/$it") },
                     )
                 }
                 composable(Routes.REPORTS) {
@@ -168,6 +176,23 @@ private fun MainScreen(container: AppContainer, onOpenSetup: () -> Unit) {
                         container.api, snackbar, scope, container.scope,
                         onPlay = { container.player.play(listOf(it)) },
                         onReportedChanged = container.songActions::markReported,
+                        onBack = { nav.popBackStack() },
+                    )
+                }
+                composable(
+                    Routes.REVIEW,
+                    arguments = listOf(navArgument("status") { type = NavType.StringType; nullable = true; defaultValue = null }),
+                ) {
+                    ReviewQueueScreen(
+                        container.api, snackbar, scope, initialStatus = it.arguments?.getString("status"),
+                        onOpenFile = { id -> nav.navigate("admin/file/$id") },
+                        onBack = { nav.popBackStack() },
+                    )
+                }
+                composable(Routes.FILE, arguments = listOf(navArgument("id") { type = NavType.IntType })) {
+                    FileScreen(
+                        container.api, container.httpClient, snackbar, scope, fileId = it.arguments!!.getInt("id"),
+                        onPauseMusic = container.player::pause,
                         onBack = { nav.popBackStack() },
                     )
                 }

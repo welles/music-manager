@@ -197,6 +197,7 @@ public static class AppApiEndpoints
         // Overview and statistics of the management part.
         api.MapAppAdmin(value => Json(value));
         api.MapAppReports();
+        api.MapAppReview();
 
         // The APK the app updates itself with.
         api.MapGet("/app/apk", (AppRelease release) => ApkResult(release));
