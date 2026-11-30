@@ -3,8 +3,10 @@ package dev.welles.musicmanager.feature.player
 import android.app.PendingIntent
 import android.content.Intent
 import android.net.ConnectivityManager
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import androidx.core.net.toUri
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -22,8 +24,9 @@ import androidx.media3.session.MediaSession
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
-import kotlinx.coroutines.MainScope
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.guava.future
 import kotlinx.coroutines.launch
@@ -38,11 +41,11 @@ class PlaybackService : MediaLibraryService() {
     private lateinit var player: ExoPlayer
     private lateinit var session: MediaLibrarySession
     private lateinit var tracker: PlayTracker
-    private lateinit var reporter: PlayReporter
     private lateinit var queueStore: QueueStore
+
     /**
-     * Not cancelled with the service: the last queue save and the reports of the last song must still be written.
-     * Only the settings collector is ended in [onDestroy].
+     * Not cancelled with the service: the last queue save must still be written. Only the settings collector is ended
+     * in [onDestroy].
      */
     private val scope = MainScope()
     private var settingsJob: Job? = null
@@ -51,7 +54,15 @@ class PlaybackService : MediaLibraryService() {
     @Volatile
     private var settings = PlayerSettings()
 
-    /** Ticks while playing: the play tracker, and now and then the queue's position. */
+    /**
+     * The stream URL each song got when it was first loaded. Seeks and reconnects reopen the same URL: a network change
+     * in the middle of a song must not switch from the original file to a transcode (or back) at some byte offset.
+     */
+    private val streams = ConcurrentHashMap<String, Uri>()
+
+    /** What the tracker had saved for the song that becomes current when a saved queue comes back. */
+    private var restoredTracker: TrackerState? = null
+
     private val ticker = object : Runnable {
         private var count = 0
 
@@ -62,19 +73,21 @@ class PlaybackService : MediaLibraryService() {
         }
     }
 
+    /** Saves shortly after the last change, so a burst of player events gives one write. */
+    private val saver = Runnable { saveQueueNow() }
+
     override fun onCreate() {
         super.onCreate()
         deps = (application as PlayerHost).playerDependencies
         queueStore = QueueStore(this)
-        reporter = PlayReporter(this, deps.api, scope)
-        tracker = PlayTracker(System::currentTimeMillis, reporter::report)
+        tracker = PlayTracker(SystemClock::elapsedRealtime, System::currentTimeMillis, deps.playReporter::report)
 
         val http = OkHttpDataSource.Factory(deps.httpClient)
-        val streams = ResolvingDataSource.Factory(http) { spec ->
-            SongItems.songId(spec.uri)?.let { spec.withUri(streamUri(it)) } ?: spec
+        val resolving = ResolvingDataSource.Factory(http) { spec ->
+            SongItems.songId(spec.uri)?.let { id -> spec.withUri(streams.computeIfAbsent(id, ::streamUri)) } ?: spec
         }
         player = ExoPlayer.Builder(this)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(streams))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(resolving))
             .setAudioAttributes(
                 AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
                 /* handleAudioFocus = */ true,
@@ -99,34 +112,33 @@ class PlaybackService : MediaLibraryService() {
             }
         }
         scope.launch { restoreQueue() }
-        reporter.flush()
+        deps.playReporter.flush()
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession = session
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        // Swiped away from the recent apps: keep playing music, otherwise end.
-        if (!player.playWhenReady || player.mediaItemCount == 0) {
-            saveQueue()
-            stopSelf()
-        }
+        saveQueueNow()
+        // Media3's default: keeps playing music, otherwise ends the service.
+        super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {
         handler.removeCallbacks(ticker)
+        handler.removeCallbacks(saver)
         tracker.onPlaying(false)
-        saveQueue()
+        saveQueueNow()
+        settingsJob?.cancel()
         session.release()
         player.release()
-        settingsJob?.cancel()
         super.onDestroy()
     }
 
     /** The stream URL of a song: the original on Wi-Fi, the chosen quality on mobile data. */
-    private fun streamUri(songId: String) = run {
+    private fun streamUri(songId: String): Uri {
         val metered = getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered ?: true
         val quality = if (metered) settings.mobileQuality else StreamQuality.Original
-        deps.api.streamUrl(songId, quality.format, quality.kbps).toString().toUri()
+        return deps.api.streamUrl(songId, quality.format, quality.kbps).toString().toUri()
     }
 
     private fun applyReplayGain() {
@@ -137,17 +149,42 @@ class PlaybackService : MediaLibraryService() {
     private suspend fun restoreQueue() {
         if (player.mediaItemCount > 0) return
         val saved = queueStore.load() ?: return
+        deps.awaitServer()
         if (player.mediaItemCount > 0) return
-        player.setMediaItems(saved.songs.map { SongItems.mediaItem(it, deps.api) }, saved.index.coerceIn(0, saved.songs.lastIndex), saved.positionMs)
+        restoredTracker = saved.tracker
+        val index = saved.index.coerceIn(0, saved.songs.lastIndex)
+        player.setMediaItems(saved.songs.map { SongItems.mediaItem(it, deps.api) }, index, resumePosition(saved, index))
         player.shuffleModeEnabled = saved.shuffle
         player.repeatMode = saved.repeatMode
     }
 
+    /**
+     * Where to go on in the saved song: at its end (the queue had finished), from the start again, as "play" would
+     * otherwise end at once. The listening of that song is then over, too.
+     */
+    private fun resumePosition(saved: SavedQueue, index: Int): Long {
+        val durationMs = saved.songs[index].duration * 1000L
+        if (durationMs <= 0 || saved.positionMs < durationMs - END_MS) return saved.positionMs
+        restoredTracker = null
+        return 0
+    }
+
     private fun saveQueue() {
-        if (player.mediaItemCount == 0) return
+        handler.removeCallbacks(saver)
+        handler.postDelayed(saver, SAVE_DELAY_MS)
+    }
+
+    private fun saveQueueNow() {
+        handler.removeCallbacks(saver)
+        if (player.mediaItemCount == 0) {
+            scope.launch { queueStore.save(null) }
+            return
+        }
         val songs = (0 until player.mediaItemCount).mapNotNull { SongItems.song(player.getMediaItemAt(it)) }
         if (songs.size != player.mediaItemCount) return
-        val queue = SavedQueue(songs, player.currentMediaItemIndex, player.currentPosition, player.shuffleModeEnabled, player.repeatMode)
+        val queue = SavedQueue(
+            songs, player.currentMediaItemIndex, player.currentPosition, player.shuffleModeEnabled, player.repeatMode, tracker.state,
+        )
         scope.launch { queueStore.save(queue) }
     }
 
@@ -155,8 +192,22 @@ class PlaybackService : MediaLibraryService() {
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             applyReplayGain()
             val song = SongItems.song(mediaItem)
-            tracker.onItem(mediaItem?.mediaId, (song?.duration ?: 0) * 1000L)
+            tracker.onItem(mediaItem?.mediaId, (song?.duration ?: 0) * 1000L, player.isPlaying)
+            tracker.restore(restoredTracker)
+            restoredTracker = null
+            // Only the current and the next song keep their stream; others decide again when they come.
+            val keep = setOfNotNull(mediaItem?.mediaId, player.nextMediaItemIndex.takeIf { it != C.INDEX_UNSET }?.let { player.getMediaItemAt(it).mediaId })
+            streams.keys.retainAll(keep)
             saveQueue()
+        }
+
+        override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+            // Started over (play after the end, "previous" at the beginning): a song already counted counts anew.
+            if (reason == Player.DISCONTINUITY_REASON_SEEK && oldPosition.mediaItemIndex == newPosition.mediaItemIndex &&
+                newPosition.positionMs < RESTART_MS
+            ) {
+                tracker.onRestart()
+            }
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -168,6 +219,10 @@ class PlaybackService : MediaLibraryService() {
         override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) = saveQueue()
 
         override fun onRepeatModeChanged(repeatMode: Int) = saveQueue()
+
+        override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
+            if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) saveQueue()
+        }
     }
 
     private inner class LibraryCallback : MediaLibrarySession.Callback {
@@ -182,11 +237,12 @@ class PlaybackService : MediaLibraryService() {
             controller: MediaSession.ControllerInfo,
         ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> = scope.future {
             val saved = queueStore.load() ?: throw UnsupportedOperationException("Nothing to resume")
-            MediaSession.MediaItemsWithStartPosition(
-                saved.songs.map { SongItems.mediaItem(it, deps.api) },
-                saved.index.coerceIn(0, saved.songs.lastIndex),
-                saved.positionMs,
-            )
+            deps.awaitServer()
+            restoredTracker = saved.tracker
+            player.shuffleModeEnabled = saved.shuffle
+            player.repeatMode = saved.repeatMode
+            val index = saved.index.coerceIn(0, saved.songs.lastIndex)
+            MediaSession.MediaItemsWithStartPosition(saved.songs.map { SongItems.mediaItem(it, deps.api) }, index, resumePosition(saved, index))
         }
 
         // The browse tree for Android Auto follows; for now only an empty root.
@@ -210,6 +266,13 @@ class PlaybackService : MediaLibraryService() {
     private companion object {
         const val TICK_MS = 5_000L
         const val SAVE_EVERY_MS = 30_000L
+        const val SAVE_DELAY_MS = 500L
+
+        /** A saved position this close to the song's end counts as the end. */
+        const val END_MS = 2_000L
+
+        /** A seek to before this point in the same song counts as starting it over. */
+        const val RESTART_MS = 3_000L
 
         val ROOT: MediaItem = MediaItem.Builder()
             .setMediaId("root")

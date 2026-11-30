@@ -15,6 +15,8 @@ android {
         targetCompatibility = JavaVersion.VERSION_21
     }
     buildFeatures { compose = true }
+    // android.util.Log in the reporter: a no-op in unit tests.
+    testOptions { unitTests.isReturnDefaultValues = true }
 }
 
 dependencies {
@@ -28,4 +30,6 @@ dependencies {
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.androidx.lifecycle.runtime.compose)
     testImplementation(libs.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.okhttp.mockwebserver)
 }

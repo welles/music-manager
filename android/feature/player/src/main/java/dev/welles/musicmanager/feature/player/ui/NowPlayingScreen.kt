@@ -99,7 +99,7 @@ fun NowPlayingScreen(
         }
         Spacer(Modifier.weight(0.5f))
         Cover(
-            song.coverId?.let { api.coverUrl(it, 1000).toString() },
+            api.coverUrlOrNull(song.coverId, 1000),
             Modifier.fillMaxWidth().widthIn(max = 480.dp).aspectRatio(1f),
             shape = MaterialTheme.shapes.large,
         )
@@ -205,7 +205,7 @@ private fun QueueList(queue: List<Song>, current: Int, api: MusicManagerApi, onP
                     .padding(start = 16.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Cover(s.coverId?.let { api.coverUrl(it, 120).toString() }, Modifier.size(40.dp))
+                Cover(api.coverUrlOrNull(s.coverId, 120), Modifier.size(40.dp))
                 Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                     Text(s.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal)

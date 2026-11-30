@@ -8,6 +8,12 @@ interface PlayerDependencies {
     val api: MusicManagerApi
     val httpClient: OkHttpClient
     val playerSettings: PlayerSettingsStore
+
+    /** One for the whole process: the reports of every run of the service go through it. */
+    val playReporter: PlayReporter
+
+    /** Waits until the saved server configuration is loaded (stream and cover URLs need it). */
+    suspend fun awaitServer()
 }
 
 /** Implemented by the app's [android.app.Application], where the service gets its dependencies. */

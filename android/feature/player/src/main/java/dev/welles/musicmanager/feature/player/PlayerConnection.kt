@@ -59,11 +59,28 @@ class PlayerConnection(private val context: Context, private val api: MusicManag
     fun connect() {
         if (future != null) return
         val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
-        val f = MediaController.Builder(context, token).buildAsync()
+        val f = MediaController.Builder(context, token)
+            .setListener(object : MediaController.Listener {
+                override fun onDisconnected(controller: MediaController) {
+                    // The service went away (e.g. ended): connect again on the next command.
+                    if (this@PlayerConnection.controller === controller) {
+                        this@PlayerConnection.controller = null
+                        future = null
+                        _state.update { it.copy(connected = false) }
+                    }
+                }
+            })
+            .buildAsync()
         future = f
         f.addListener({
             if (future !== f) return@addListener
-            val c = runCatching { f.get() }.getOrNull() ?: return@addListener
+            val c = runCatching { f.get() }.getOrNull()
+            if (c == null) {
+                // Not connected (service could not start): the next command or onStart tries again.
+                future = null
+                waiting.clear()
+                return@addListener
+            }
             controller = c
             c.addListener(listener)
             refresh()
@@ -72,6 +89,7 @@ class PlayerConnection(private val context: Context, private val api: MusicManag
     }
 
     fun release() {
+        waiting.clear()
         controller?.removeListener(listener)
         future?.let(MediaController::releaseFuture)
         future = null
