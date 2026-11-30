@@ -8,8 +8,8 @@ on:
   workflow_dispatch:
 
 # A newer push to main (or to a pull request) makes the older run pointless: it is cancelled, so only the newest
-# commit builds and publishes. This also keeps the runs of main in commit order, so `latest`/`main` never fall back
-# to an older image and welles/nixos-config is asked to update in commit order. Only a first attempt of a push or pull
+# commit builds and publishes. This also keeps the pushes to main in commit order, so `latest`/`main` do not fall
+# back to an older image (only a manual re-run of an older run can still do that) and welles/nixos-config is asked to update in commit order. Only a first attempt of a push or pull
 # request run cancels: a manual run (which does not update nixos-config) or a re-run of an older run queues instead of
 # cancelling the newest push. Tag builds are never cancelled while running.
 concurrency:
