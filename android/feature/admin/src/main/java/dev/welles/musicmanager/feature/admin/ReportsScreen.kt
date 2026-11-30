@@ -40,7 +40,6 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -59,48 +58,14 @@ import dev.welles.musicmanager.core.api.Song
 import dev.welles.musicmanager.core.ui.Cover
 import dev.welles.musicmanager.feature.library.LoadContent
 import dev.welles.musicmanager.feature.library.rememberLoad
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewmodel.compose.viewModel
+import dev.welles.musicmanager.feature.library.Load
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/**
- * Notes typed on the reports page and not saved yet. A card shows its edit while there is one, otherwise the note as
- * the server has it, so a note added meanwhile (a report with a note from the player) shows and is never overwritten by
- * an old text. Saving runs in [scope], which outlives the page: a note typed just before leaving is still saved.
- */
-private class NoteEdits(private val api: MusicManagerApi, private val scope: CoroutineScope, private val snackbar: SnackbarHostState) {
-    val pending = mutableStateMapOf<Int, String>()
-    private val timers = mutableMapOf<Int, Job>()
-
-    fun text(report: ReportItem) = pending[report.id] ?: report.note.orEmpty()
-
-    fun edit(id: Int, text: String) {
-        pending[id] = text
-        timers.remove(id)?.cancel()
-        timers[id] = scope.launch {
-            delay(NOTE_DELAY_MS)
-            save(id)
-        }
-    }
-
-    /** Saves the edit of [id] now (before the report is settled or its song goes, or when the page is left). */
-    suspend fun save(id: Int) {
-        timers.remove(id)?.cancel()
-        val text = pending[id] ?: return
-        try {
-            api.updateReport(id, note = text)
-            // Only forget the edit if nothing was typed while it was saved.
-            if (pending[id] == text) pending.remove(id)
-        } catch (e: ApiException) {
-            snackbar.showSnackbar("Notiz nicht gespeichert: ${e.message}")
-        }
-    }
-
-    fun saveAll() {
-        pending.keys.toList().forEach { id -> scope.launch { save(id) } }
-    }
-}
+/** Keeps the note edits across a rotation of the page. */
+private class NotesModel(val edits: NoteEdits) : ViewModel()
 
 /**
  * The "Meldungen" page: open reports and the last done ones. Each one can be played, given a note, marked done (or
@@ -111,8 +76,10 @@ private class NoteEdits(private val api: MusicManagerApi, private val scope: Cor
 fun ReportsScreen(
     api: MusicManagerApi,
     snackbar: SnackbarHostState,
-    /** Lives with the app's main screen: changes and note saves go on when this page is left. */
+    /** Lives with the app's main screen: changes go on when this page is left. */
     scope: CoroutineScope,
+    /** Lives with the app: note saves go on when the page and the activity go (rotation). */
+    appScope: CoroutineScope,
     onPlay: (Song) -> Unit,
     /** The report of a song was settled or opened again: the flag in the player follows. */
     onReportedChanged: (songId: String, reported: Boolean) -> Unit,
@@ -121,8 +88,10 @@ fun ReportsScreen(
     val model = rememberLoad("reports") { api.reports() }
     val refreshing by model.refreshing.collectAsStateWithLifecycle()
     var tab by rememberSaveable { mutableStateOf(0) }
-    val notes = remember { NoteEdits(api, scope, snackbar) }
-    DisposableEffect(notes) { onDispose { notes.saveAll() } }
+    val notes = viewModel { NotesModel(NoteEdits(api, appScope, onError = { scope.launch { snackbar.showSnackbar(it) } })) }.edits
+    // Leaving the page (not just rotating): save what was typed.
+    val lastNotes = (model.state.collectAsStateWithLifecycle().value as? Load.Done)?.value.orEmpty().associate { it.id to it.note }
+    DisposableEffect(notes) { onDispose { notes.saveAll(lastNotes) } }
     LifecycleResumeEffect(model) {
         model.refresh()
         onPauseOrDispose {}
@@ -174,24 +143,26 @@ fun ReportsScreen(
                             ReportCard(
                                 report, api,
                                 note = notes.text(report),
-                                onNote = { notes.edit(report.id, it) },
+                                onNote = { notes.edit(report, it) },
                                 onPlay = onPlay,
                                 onResolve = { resolved ->
                                     change(if (resolved) "Erledigt" else "Wieder geöffnet") {
-                                        notes.save(report.id)
+                                        // A note that cannot be saved must not vanish with a settled report.
+                                        if (!notes.save(report)) throw ApiException("Nicht erledigt, die Notiz ist noch nicht gespeichert")
                                         api.updateReport(report.id, resolved = resolved)
                                         onReportedChanged(report.songId, !resolved)
                                     }
                                 },
                                 onDelete = {
                                     change("Meldung gelöscht") {
+                                        notes.drop(report.id)
                                         api.deleteReport(report.id)
                                         if (report.resolvedAt == null) onReportedChanged(report.songId, false)
                                     }
                                 },
                                 onTrash = { song ->
                                     change("„${song.title}“ ist im Papierkorb") {
-                                        notes.save(report.id)
+                                        if (!notes.save(report)) throw ApiException("Nicht verschoben, die Notiz ist noch nicht gespeichert")
                                         val result = api.trashSongs(listOf(song.id))
                                         if (result.moved == 0) throw ApiException(result.errors.firstOrNull() ?: "Nicht in den Papierkorb verschoben")
                                         // The song is gone: that settles the report, as on the web page.
@@ -298,5 +269,4 @@ internal fun Confirm(title: String, text: String, action: String, onDismiss: () 
     )
 }
 
-private const val NOTE_DELAY_MS = 800L
 private const val MAX_NOTE = 2000
