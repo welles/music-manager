@@ -303,7 +303,7 @@ fun SpotifyPlaylistScreen(
     val model = rememberLoad("spotify-$id") { api.spotifyPlaylist(id) }
     val loaded = (model.state.collectAsStateWithLifecycle().value as? Load.Done)?.value
     val uri = LocalUriHandler.current
-    // Back on the page (after a sync, a download): the tracks are loaded again.
+    // Back on the page (after a sync): the tracks are loaded again.
     LifecycleResumeEffect(model) {
         model.refresh()
         onPauseOrDispose {}
