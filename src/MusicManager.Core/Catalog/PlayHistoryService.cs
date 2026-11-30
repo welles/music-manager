@@ -260,8 +260,9 @@ public sealed class PlayHistoryService(IDbContextFactory<AppDbContext> dbFactory
         var end = start.At + Length(song) + Grace;
         var index = clientStarts.IndexOf(start);
         var next = index >= 0 && index + 1 < clientStarts.Count ? clientStarts[index + 1] : null;
-        if (plays.Any(p => p.At >= start.At - Before
-                           && (p.At <= end || (p.Client == start.Client && (next == null || p.At <= next.At)))))
+        // A play close before the next start of the same song is that start's (client and server clocks differ).
+        var lateUntil = next == null ? DateTimeOffset.MaxValue : next.SongId == start.SongId ? next.At - Before : next.At;
+        if (plays.Any(p => p.At >= start.At - Before && (p.At <= end || (p.Client == start.Client && p.At <= lateUntil))))
             return null;
         return next != null || now > end ? HistoryKind.Skipped : HistoryKind.Playing;
     }

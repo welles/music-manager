@@ -35,7 +35,7 @@ class AppContainer(app: Application) : PlayerDependencies {
     val config: StateFlow<ServerConfig?> = configStore.config.stateIn(scope, SharingStarted.Eagerly, null)
 
     /** One client for API, streams and covers: same keys, same connection pool. */
-    override val httpClient: OkHttpClient = AuthInterceptor.configure(OkHttpClient.Builder(), { config.value }, "Music Manager Android ${BuildConfig.VERSION_NAME}")
+    override val httpClient: OkHttpClient = AuthInterceptor.configure(OkHttpClient.Builder(), { config.value }, "Music Manager Android")
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .build()
