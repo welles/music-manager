@@ -129,7 +129,17 @@ class PlaybackService : MediaLibraryService() {
             .apply { openApp?.let(::setSessionActivity) }
             // Covers come as content:// URIs of the cover provider (which uses the app's client), so the default data
             // source reads them; plain http still goes through the app's client.
-            .setBitmapLoader(DataSourceBitmapLoader.Builder(this).setDataSourceFactory(DefaultDataSource.Factory(this, http)).build())
+            .setBitmapLoader(
+                DataSourceBitmapLoader.Builder(this).setDataSourceFactory(
+                    // Only the app's own covers and http: a controller's artwork URI must not open other files.
+                    ResolvingDataSource.Factory(DefaultDataSource.Factory(this, http)) { spec ->
+                        val uri = spec.uri
+                        val allowed = uri.scheme in setOf("http", "https") || (uri.scheme == "content" && uri.authority == "$packageName.covers")
+                        if (!allowed) throw java.io.IOException("Artwork not allowed: ${uri.scheme}")
+                        spec
+                    },
+                ).build(),
+            )
             .build()
 
         settingsJob = scope.launch {
@@ -340,7 +350,10 @@ class PlaybackService : MediaLibraryService() {
             mediaSession: MediaSession,
             controller: MediaSession.ControllerInfo,
             mediaItems: MutableList<MediaItem>,
-        ): ListenableFuture<MutableList<MediaItem>> = scope.future { resolve(mediaItems).toMutableList() }
+        ): ListenableFuture<MutableList<MediaItem>> = scope.future {
+            deps.awaitServer()
+            resolve(mediaItems).toMutableList()
+        }
 
         /**
          * What to play: the app sends songs; the car sends a song of a folder (the whole folder is played from it) or,
@@ -353,23 +366,13 @@ class PlaybackService : MediaLibraryService() {
             startIndex: Int,
             startPositionMs: Long,
         ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> = scope.future {
-            val single = mediaItems.singleOrNull()
-            val query = single?.requestMetadata?.searchQuery
-            val inFolder = single?.let { LibraryTree.songInFolder(it.mediaId) }
-            when {
-                query != null -> {
-                    deps.awaitServer()
-                    val songs = tree.playFromSearch(query)
-                    if (songs.isEmpty()) throw IllegalStateException("Nichts gefunden: $query")
-                    MediaSession.MediaItemsWithStartPosition(songs.map(SongItems::mediaItem), 0, 0)
-                }
-                inFolder != null -> {
-                    val (folder, songId) = inFolder
-                    val songs = tree.songs(folder).ifEmpty { listOf(deps.api.song(songId)) }
-                    val index = songs.indexOfFirst { it.id == songId }.coerceAtLeast(0)
-                    MediaSession.MediaItemsWithStartPosition(songs.map(SongItems::mediaItem), index, 0)
-                }
-                else -> MediaSession.MediaItemsWithStartPosition(resolve(mediaItems), startIndex, startPositionMs)
+            try {
+                itemsToPlay(mediaItems, startIndex, startPositionMs)
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                // The car shows no toast: the session's error reaches it (and the app) instead.
+                mediaSession.sendError(SessionError(SessionError.ERROR_IO, e.message ?: "Wiedergabe nicht möglich"))
+                throw e
             }
         }
 
@@ -398,8 +401,7 @@ class PlaybackService : MediaLibraryService() {
             params: LibraryParams?,
         ): ListenableFuture<LibraryResult<MediaItem>> {
             val extras = Bundle().apply {
-                // The tabs are folders; inside, albums and artists as a grid, songs as a list. Search is offered.
-                putBoolean(SEARCH_SUPPORTED, true)
+                // The tabs are folders; inside, albums and artists as a grid, songs as a list. (Media3 offers the search.)
                 putInt(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_BROWSABLE, MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_GRID_ITEM)
                 putInt(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_PLAYABLE, MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_LIST_ITEM)
             }
@@ -427,6 +429,8 @@ class PlaybackService : MediaLibraryService() {
                 tree.item(mediaId)?.let { LibraryResult.ofItem(it, null) } ?: LibraryResult.ofError(SessionError.ERROR_BAD_VALUE)
             } catch (e: ApiException) {
                 LibraryResult.ofError(SessionError(SessionError.ERROR_IO, e.message ?: "Fehler"))
+            } catch (e: NullPointerException) {
+                LibraryResult.ofError(SessionError(SessionError.ERROR_BAD_VALUE, "Unbekannt"))
             }
         }
 
@@ -436,13 +440,16 @@ class PlaybackService : MediaLibraryService() {
             query: String,
             params: LibraryParams?,
         ): ListenableFuture<LibraryResult<Void>> = scope.future {
-            val count = try {
+            // The car waits for the "result changed" notice, also when the search failed: then there is nothing.
+            val results = try {
                 deps.awaitServer()
-                tree.search(query).also { searches[query] = it }.size
+                tree.search(query)
             } catch (e: ApiException) {
-                return@future LibraryResult.ofError(SessionError(SessionError.ERROR_IO, e.message ?: "Fehler"))
+                session.sendError(browser, SessionError(SessionError.ERROR_IO, e.message ?: "Server nicht erreichbar"))
+                emptyList()
             }
-            session.notifySearchResultChanged(browser, query, count, params)
+            searches[query] = results
+            session.notifySearchResultChanged(browser, query, results.size, params)
             LibraryResult.ofVoid()
         }
 
@@ -458,7 +465,7 @@ class PlaybackService : MediaLibraryService() {
             ImmutableList.copyOf(if (pageSize in 1 until Int.MAX_VALUE) all.drop(page * pageSize).take(pageSize) else all)
         }
 
-        /** Loads a list for a browser; a server that cannot be reached becomes an error the car can show. */
+        /** Loads a list for a browser; a server that cannot be reached becomes an error result. */
         private fun browse(
             params: LibraryParams?,
             load: suspend () -> ImmutableList<MediaItem>,
@@ -468,6 +475,38 @@ class PlaybackService : MediaLibraryService() {
                 LibraryResult.ofItemList(load(), params)
             } catch (e: ApiException) {
                 LibraryResult.ofError(SessionError(SessionError.ERROR_IO, e.message ?: "Server nicht erreichbar"))
+            } catch (e: IllegalArgumentException) {
+                LibraryResult.ofError(SessionError(SessionError.ERROR_BAD_VALUE, "Unbekannt"))
+            } catch (e: NullPointerException) {
+                LibraryResult.ofError(SessionError(SessionError.ERROR_BAD_VALUE, "Unbekannt"))
+            }
+        }
+    }
+
+    private suspend fun itemsToPlay(items: List<MediaItem>, startIndex: Int, startPositionMs: Long): MediaSession.MediaItemsWithStartPosition {
+        deps.awaitServer()
+        val single = items.singleOrNull()
+        val query = single?.requestMetadata?.searchQuery
+        val inFolder = single?.let { LibraryTree.songInFolder(it.mediaId) }
+        return when {
+            // A voice request; "play music" may come without any query and without an ID.
+            query != null || (single != null && single.mediaId.isEmpty() && SongItems.song(single) == null) -> {
+                val songs = tree.playFromSearch(query.orEmpty())
+                if (songs.isEmpty()) throw IllegalStateException("Nichts gefunden: $query")
+                MediaSession.MediaItemsWithStartPosition(songs.map(SongItems::mediaItem), 0, 0)
+            }
+            inFolder != null -> {
+                val (folder, songId) = inFolder
+                val songs = tree.songs(folder)
+                val index = songs.indexOfFirst { it.id == songId }
+                // Not (or no longer) in its folder, e.g. a search that now finds other songs: the tapped song alone.
+                if (index < 0) MediaSession.MediaItemsWithStartPosition(listOf(SongItems.mediaItem(deps.api.song(songId))), 0, 0)
+                else MediaSession.MediaItemsWithStartPosition(songs.map(SongItems::mediaItem), index, 0)
+            }
+            else -> {
+                val resolved = resolve(items)
+                if (resolved.isEmpty()) throw IllegalStateException("Nichts zum Abspielen")
+                MediaSession.MediaItemsWithStartPosition(resolved, startIndex.coerceIn(0, resolved.lastIndex), startPositionMs)
             }
         }
     }
@@ -482,7 +521,10 @@ class PlaybackService : MediaLibraryService() {
         when {
             query != null -> tree.playFromSearch(query).map(SongItems::mediaItem)
             inFolder != null -> listOf(SongItems.mediaItem(deps.api.song(inFolder.second)))
-            else -> listOf(SongItems.withUri(item))
+            // Only songs of this app can be played; anything else (an empty or unknown ID) is left out.
+            SongItems.song(item) != null -> listOf(SongItems.withUri(item))
+            item.mediaId.startsWith("tr-") -> listOf(SongItems.mediaItem(deps.api.song(item.mediaId)))
+            else -> emptyList()
         }
     }
 
@@ -503,7 +545,5 @@ class PlaybackService : MediaLibraryService() {
         /** A seek to before this point in the same song counts as starting it over. */
         const val RESTART_MS = 3_000L
 
-        /** Tells Android Auto (through the legacy browser API) that the search screen may be shown. */
-        const val SEARCH_SUPPORTED = "android.media.browse.SEARCH_SUPPORTED"
     }
 }
