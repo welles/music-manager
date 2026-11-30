@@ -3,6 +3,7 @@ package dev.welles.musicmanager.feature.player
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -82,6 +83,8 @@ class ConnectionMonitor(
         } catch (e: Exception) {
             null
         }
+        // Stopped meanwhile (a pause): the blocking request still ended, but its result is no longer wanted.
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
         return Connection.of(ms).also { state.value = Reading(it, ms) }
     }
 
