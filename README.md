@@ -178,6 +178,17 @@ tested, and the image has no APK.
 In the app, set the server address, `MusicManager__AppApiKey` and, behind Cloudflare Access, the service token's
 client ID and secret (the same kind of service token as for Symfonium).
 
+Playing: library (albums in several orders, artists), playlists and search, with a mini player and the full player
+(queue, shuffle, repeat, favorite). Playback runs in a Media3 service with the usual notification; the queue is kept
+across restarts. On Wi-Fi the original file is streamed, on mobile data Opus at the bitrate chosen in the settings.
+ReplayGain (track gain, with the peak against clipping) sets the player's volume; the player cannot amplify, so
+positive gains are capped at full volume, and untagged songs get a fixed gain (default −6 dB).
+
+Statistics: the app reports a start when a song begins to play and a play once it was actually listened to for half
+its length or four minutes, whichever is first (songs under 30 s: 90 %). Only time spent playing counts, not seeking
+or pauses, so skipping an outro after that point still counts as played; a start without a play is a skip. Reports
+that cannot be sent (no network) are kept on the phone and sent later with their original time.
+
 Development: Android Studio or `cd android && ./gradlew :app:assembleDebug` (needs the Android SDK, `ANDROID_HOME`);
 unit tests with `./gradlew testDebugUnitTest`. Debug builds install next to the release build
 (`dev.welles.musicmanager.debug`) and may use plain HTTP: run the server with `MusicManager__AppApiKey` set, forward

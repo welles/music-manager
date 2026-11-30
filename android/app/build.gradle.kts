@@ -65,6 +65,8 @@ dependencies {
     implementation(project(":core:api"))
     implementation(project(":core:ui"))
     implementation(project(":feature:update"))
+    implementation(project(":feature:player"))
+    implementation(project(":feature:library"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.navigation.compose)
