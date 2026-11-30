@@ -471,3 +471,37 @@ data class TrashDeleted(val size: Long = 0, val files: Int = 0, val errors: List
 
 @Serializable
 internal data class TrashFolderBody(val name: String)
+
+/** An artist rule; [kind]: forceSplit ("Aufteilen"), forceReplace ("Ersetzen"), noSplit ("Nie aufteilen"). [id] null: new. */
+@Serializable
+data class ArtistRule(val id: Int? = null, val kind: String = "noSplit", val pattern: String = "", val replacement: String? = null, val comment: String? = null)
+
+/** Pre-cleaning for the files of one inbox subfolder. [id] null: new. */
+@Serializable
+data class SourceProfile(
+    val id: Int? = null,
+    val name: String = "",
+    val folderName: String = "",
+    val enabled: Boolean = true,
+    val splitCommaWithoutSpace: Boolean = false,
+    val trimTrackTotal: Boolean = false,
+    val dropPlaylistAlbum: Boolean = false,
+    val deleteTags: List<String> = emptyList(),
+)
+
+@Serializable
+data class Rules(
+    val artistRules: List<ArtistRule> = emptyList(),
+    val splitters: List<String> = emptyList(),
+    val sources: List<SourceProfile> = emptyList(),
+)
+
+/** What the rules make of an artist and title. */
+@Serializable
+data class RuleTest(val artist: String? = null, val artists: List<String> = emptyList(), val title: String? = null, val remixer: String? = null, val path: String = "")
+
+@Serializable
+internal data class SplittersBody(val splitters: List<String>)
+
+@Serializable
+internal data class RuleTestBody(val artist: String, val title: String)
