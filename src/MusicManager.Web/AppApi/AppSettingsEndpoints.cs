@@ -12,8 +12,8 @@ public sealed record SettingsKeysDto(bool Anthropic, bool LastFm, bool Spotify, 
 
 /// <summary>
 /// The settings ("Einstellungen") in the app: all of <see cref="AppSettings"/> as one JSON object (camelCase names,
-/// enums as camelCase strings). The app edits the fields it knows and sends the whole object back, so fields it does not
-/// know (a newer server) stay as they are.
+/// enums as camelCase strings). The app sends back only what it changed; the server merges that into what it has, so
+/// other fields (changed elsewhere meanwhile, or unknown to the app) stay as they are.
 /// </summary>
 public static class AppSettingsEndpoints
 {
