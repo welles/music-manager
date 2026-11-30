@@ -32,7 +32,6 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -73,6 +72,9 @@ import dev.welles.musicmanager.feature.player.ui.MiniPlayer
 import dev.welles.musicmanager.feature.player.ui.NowPlayingScreen
 import dev.welles.musicmanager.feature.update.UpdateBanner
 import kotlinx.coroutines.flow.first
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.compose.viewModel
 
 private object Routes {
     const val MAIN = "main"
@@ -137,11 +139,14 @@ private fun MainScreen(container: AppContainer, onOpenSetup: () -> Unit) {
     val config by container.config.collectAsStateWithLifecycle()
     if (config?.isComplete != true) return
     val nav = rememberNavController()
-    val snackbar = remember { SnackbarHostState() }
+    // Snackbar and the scope of the screens' actions outlive a rotation: a save or a delete that is running finishes
+    // with its message and its reload, instead of being cancelled with the old activity.
+    val actions = viewModel<MainActions>()
+    val snackbar = actions.snackbar
     var playerOpen by rememberSaveable { mutableStateOf(false) }
     // Counts the openings: each one gets a fresh player screen, even while the last one is still sliding out.
     var openings by rememberSaveable { mutableIntStateOf(0) }
-    val scope = rememberCoroutineScope()
+    val scope = actions.viewModelScope
     val context = remember(nav) {
         LibraryContext(
             container.api, container.player,
@@ -326,3 +331,9 @@ private fun BottomBar(nav: NavHostController) {
         }
     }
 }
+
+/** What the main screen's actions need beyond one activity: they run on, and report, across a rotation. */
+class MainActions : ViewModel() {
+    val snackbar = SnackbarHostState()
+}
+
