@@ -111,6 +111,57 @@ class MusicManagerApi(private val client: OkHttpClient, private val config: () -
     suspend fun trashSongs(songIds: List<String>): TrashResult =
         decode(send(Request.Builder().url(url("library/trash")).post(body(TrashBody(songIds))).build()))
 
+    suspend fun reviewQueue(): ReviewQueue = get("review")
+
+    suspend fun file(id: Int): FileDetail = get("files/$id")
+
+    /** The tags a MusicBrainz candidate ([candidateKey]) or an external match ([matchKey]) would give; nothing is saved. */
+    suspend fun previewChoice(fileId: Int, candidateKey: String? = null, matchKey: String? = null): Tags? =
+        decode(send(Request.Builder().url(url("files/$fileId/preview")).post(body(ChoiceBody(candidateKey, matchKey))).build()))
+
+    /** Files the file with this candidate or match. */
+    suspend fun choose(fileId: Int, candidateKey: String? = null, matchKey: String? = null) =
+        postNoContent("files/$fileId/choose", ChoiceBody(candidateKey, matchKey))
+
+    /** A filed song gets the tags, cover and path of another candidate or match. */
+    suspend fun rebook(fileId: Int, candidateKey: String? = null, matchKey: String? = null) =
+        postNoContent("files/$fileId/rebook", ChoiceBody(candidateKey, matchKey))
+
+    /** Files the file with the tags it has now ("Vorschau bestätigen"). */
+    suspend fun approve(fileId: Int) = postNoContent("files/$fileId/approve", null)
+
+    suspend fun retry(fileId: Int) = postNoContent("files/$fileId/retry", null)
+
+    /** Moves the file to the trash without filing it. */
+    suspend fun discard(fileId: Int) = postNoContent("files/$fileId/discard", null)
+
+    /** Tags the files with their best Spotify/Deezer/YouTube match. */
+    suspend fun applyExternal(fileIds: List<Int>): BatchResult =
+        decode(send(Request.Builder().url(url("review/external")).post(body(FileIdsBody(fileIds))).build()))
+
+    /** Files every file without a MusicBrainz candidate that has a 100 % match at [source] (deezer, spotify). */
+    suspend fun applyPerfect(source: String): BatchResult =
+        decode(send(Request.Builder().url(url("review/perfect")).post(body(SourceBody(source))).build()))
+
+    suspend fun searchReleases(query: String): List<ReleaseHit> = get("releases/search", "q" to query)
+
+    /** Files the files with a release found by search. */
+    suspend fun assignRelease(fileIds: List<Int>, releaseId: String): BatchResult =
+        decode(send(Request.Builder().url(url("review/release")).post(body(AssignReleaseBody(fileIds, releaseId))).build()))
+
+    /** A cover of a file of the pipeline ("original" or "result"), through the web app (behind the same access). */
+    fun fileCoverUrl(fileId: Int, which: String): String? =
+        runCatching { base().newBuilder().addPathSegments("api/files/$fileId/cover").addQueryParameter("which", which).build().toString() }.getOrNull()
+
+    /** The audio of a new file (in the inbox, or its original in the trash), through the web app. */
+    fun fileAudioUrl(fileId: Int): String? =
+        runCatching { base().newBuilder().addPathSegments("api/audio/file/$fileId").build().toString() }.getOrNull()
+
+    private suspend fun postNoContent(path: String, value: ChoiceBody?) {
+        val request = Request.Builder().url(url(path)).post(value?.let { body(it) } ?: EMPTY).build()
+        send(request)
+    }
+
     suspend fun setFavorite(id: String, starred: Boolean) {
         send(Request.Builder().url(url("favorites/$id")).apply { if (starred) put(EMPTY) else delete() }.build())
     }

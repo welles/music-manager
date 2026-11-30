@@ -1,0 +1,85 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using MusicManager.Core.Data;
+using MusicManager.Core.Model;
+using MusicManager.Tests.Subsonic;
+
+namespace MusicManager.Tests.AppApi;
+
+/// <summary>The review queue and the file page in the app.</summary>
+public class AppReviewTests
+{
+    private static async Task<(SubsonicTestHost App, HttpClient Client, int FileId)> StartAsync()
+    {
+        var app = new SubsonicTestHost();
+        int id;
+        await using (var db = await app.Get<IDbContextFactory<AppDbContext>>().CreateDbContextAsync())
+        {
+            var group = new InboxGroup { RelativeFolder = "dl", Open = false };
+            var file = new TrackFile
+            {
+                RelativePath = "dl/a.m4a", Group = group, Status = FileStatus.NeedsReview, StatusReason = "Zwei Releases gleich gut",
+                OriginalTags = new TagSet { Title = "A", Artist = "X" },
+                Candidates =
+                [
+                    new ReleaseCandidate
+                    {
+                        RecordingId = "rec-1", RecordingTitle = "A", RecordingArtist = "X", Score = 80, MaxScore = 100,
+                        Release = new ReleaseAppearance { ReleaseId = "rel-1", Title = "Album", Date = "2020", Country = "DE", PrimaryType = "Album" },
+                    },
+                ],
+                ExternalMatches = [new ExternalMatch { Source = "deezer", Id = "9", Title = "A", Artists = ["X"], Album = "Album", Score = 1 }],
+            };
+            db.Files.Add(file);
+            db.Files.Add(new TrackFile { RelativePath = "dl/b.m4a", Group = group, Status = FileStatus.Done });
+            await db.SaveChangesAsync();
+            id = file.Id;
+        }
+
+        var client = app.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", SubsonicTestHost.AppKey);
+        return (app, client, id);
+    }
+
+    [Fact]
+    public async Task TheQueueListsOpenFilesWithTheirBestChoice()
+    {
+        var (app, client, id) = await StartAsync();
+        using var _ = app;
+        var queue = await client.GetFromJsonAsync<JsonElement>("/api/v1/review");
+        var file = Assert.Single(queue.GetProperty("files").EnumerateArray());
+        Assert.Equal(id, file.GetProperty("id").GetInt32());
+        Assert.Equal("needsReview", file.GetProperty("status").GetString());
+        Assert.Equal("Album", file.GetProperty("bestCandidate").GetProperty("release").GetString());
+        Assert.Equal("Deezer", file.GetProperty("bestExternal").GetProperty("sourceName").GetString());
+        // A 100 % Deezer match without any MusicBrainz candidate counts as "perfect" only then; this file has one.
+        Assert.Equal(JsonValueKind.Number, queue.GetProperty("perfect").GetProperty("deezer").ValueKind);
+
+        var detail = await client.GetFromJsonAsync<JsonElement>($"/api/v1/files/{id}");
+        Assert.True(detail.GetProperty("open").GetBoolean());
+        Assert.Equal("rec-1/rel-1", detail.GetProperty("candidates")[0].GetProperty("key").GetString());
+        Assert.Equal("deezer:9", detail.GetProperty("externalMatches")[0].GetProperty("key").GetString());
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/api/v1/files/999")).StatusCode);
+    }
+
+    [Fact]
+    public async Task WrongChoicesAreRefusedAndDiscardTakesTheFileOut()
+    {
+        var (app, client, id) = await StartAsync();
+        using var _ = app;
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync($"/api/v1/files/{id}/choose", new { })).StatusCode);
+        var missing = await client.PostAsJsonAsync($"/api/v1/files/{id}/preview", new { candidateKey = "nope" });
+        Assert.Equal(HttpStatusCode.Conflict, missing.StatusCode);
+        // Only filed songs can be rebooked.
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync($"/api/v1/files/{id}/rebook", new { candidateKey = "rec-1/rel-1" })).StatusCode);
+
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsync($"/api/v1/files/{id}/discard", null)).StatusCode);
+        var queue = await client.GetFromJsonAsync<JsonElement>("/api/v1/review");
+        Assert.Empty(queue.GetProperty("files").EnumerateArray());
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/v1/review/perfect", new { source = "napster" })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/v1/review/release", new { fileIds = Array.Empty<int>(), releaseId = "" })).StatusCode);
+    }
+}
