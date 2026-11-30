@@ -36,12 +36,14 @@ public class AppLibraryTests
         // All files of a problem retag on the server, without the list's cap.
         var started = await client.PostAsJsonAsync("/api/v1/library/retag", new { problem = "noGenre", discardOutsideEdits = false });
         Assert.Equal(HttpStatusCode.Accepted, started.StatusCode);
-        JsonElement job;
-        do
+        var job = await client.GetFromJsonAsync<JsonElement>("/api/v1/library/retag");
+        for (var i = 0; i < 200 && job.GetProperty("running").GetBoolean(); i++)
         {
             await Task.Delay(50);
             job = await client.GetFromJsonAsync<JsonElement>("/api/v1/library/retag");
-        } while (job.GetProperty("running").GetBoolean());
+        }
+
+        Assert.False(job.GetProperty("running").GetBoolean());
         Assert.Equal(track.GetProperty("entryId").GetInt32(), Assert.Single(job.GetProperty("previews").EnumerateArray()).GetProperty("entryId").GetInt32());
 
         // The edit form also by the file's entry (for files without a song ID).
