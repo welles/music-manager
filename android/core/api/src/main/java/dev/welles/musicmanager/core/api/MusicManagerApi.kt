@@ -52,7 +52,8 @@ class AuthInterceptor(private val config: () -> ServerConfig?, private val clien
 
 /** The Music Manager app API (`/api/v1`). */
 class MusicManagerApi(private val client: OkHttpClient, private val config: () -> ServerConfig?) {
-    private val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
+    // Defaults are sent too (a new source is enabled by default; the server reads a missing value as false); nulls are not.
+    private val json = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefaults = true }
     private val jsonType = "application/json".toMediaType()
 
     private fun base(): HttpUrl =
@@ -107,6 +108,31 @@ class MusicManagerApi(private val client: OkHttpClient, private val config: () -
     /** All files, newest first, of these [statuses] (all when empty), whose inbox or target path contains [query]. */
     suspend fun files(statuses: Set<String>, query: String?): FilesPage =
         get("files", "status" to statuses.takeIf { it.isNotEmpty() }?.joinToString(","), "q" to query?.takeIf { it.isNotBlank() })
+
+    suspend fun rules(): Rules = get("rules")
+
+    /** Saves a new ([ArtistRule.id] null) or changed rule; the answer has its ID. */
+    suspend fun saveArtistRule(rule: ArtistRule): ArtistRule =
+        decode(send(Request.Builder().url(url("rules/artist")).post(body(rule)).build()))
+
+    suspend fun deleteArtistRule(id: Int) {
+        send(Request.Builder().url(url("rules/artist/$id")).delete().build())
+    }
+
+    /** Saves the artist separators as a whole; the answer is the list as saved. */
+    suspend fun saveSplitters(splitters: List<String>): List<String> =
+        decode(send(Request.Builder().url(url("rules/splitters")).put(body(SplittersBody(splitters))).build()))
+
+    suspend fun saveSource(source: SourceProfile): SourceProfile =
+        decode(send(Request.Builder().url(url("rules/sources")).post(body(source)).build()))
+
+    suspend fun deleteSource(id: Int) {
+        send(Request.Builder().url(url("rules/sources/$id")).delete().build())
+    }
+
+    /** What the rules make of [artist] and [title]; nothing is saved. */
+    suspend fun testRules(artist: String, title: String): RuleTest =
+        decode(send(Request.Builder().url(url("rules/test")).post(body(RuleTestBody(artist, title))).build()))
 
     /** The trash; its sizes are counted on the server, which takes a moment for a big one. */
     suspend fun trash(): Trash = decode(send(Request.Builder().url(url("trash")).build(), longReadMs = LONG_MS))

@@ -6,6 +6,8 @@ import mockwebserver3.MockWebServer
 import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Before
@@ -40,6 +42,16 @@ class MusicManagerApiTest {
         assertEquals("client-id", request.headers["CF-Access-Client-Id"])
         assertEquals("client-secret", request.headers["CF-Access-Client-Secret"])
         assertEquals("Test", request.headers["X-Client-Name"])
+    }
+
+    @Test
+    fun defaultsAreSentButNullsAreNot() = runTest {
+        server.enqueue(MockResponse(body = """{"id":3,"name":"Deemix","folderName":"deemix","enabled":true}"""))
+        api.saveSource(SourceProfile(name = "Deemix", folderName = "deemix"))
+        val body = server.takeRequest().body!!.utf8()
+        // A new source is enabled: the server must see it, it reads a missing value as false.
+        assertTrue(body, body.contains("\"enabled\":true"))
+        assertFalse(body, body.contains("\"id\""))
     }
 
     @Test

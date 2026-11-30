@@ -49,6 +49,7 @@ import dev.welles.musicmanager.feature.library.LoadContent
 import dev.welles.musicmanager.feature.library.rememberLoad
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Rule
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
@@ -84,6 +85,7 @@ fun OverviewScreen(
     /** "Alle Dateien", showing files of these statuses (empty: all). */
     onOpenFiles: (Set<String>) -> Unit,
     onOpenTrash: () -> Unit,
+    onOpenRules: () -> Unit,
 ) {
     val model = rememberLoad("overview") { api.overview() }
     var scanning by remember { mutableStateOf(false) }
@@ -113,7 +115,7 @@ fun OverviewScreen(
             PullToRefreshBox(refreshing, onRefresh = model::refresh, modifier = Modifier.fillMaxSize()) {
                 OverviewContent(
                     overview, scanning, ::scan, onOpenStatistics, onOpenReports, onOpenReview, onOpenFile, onOpenDuplicates, onOpenFiles,
-                    onOpenTrash,
+                    onOpenTrash, onOpenRules,
                 )
             }
         }
@@ -132,6 +134,7 @@ private fun OverviewContent(
     onOpenDuplicates: () -> Unit,
     onOpenFiles: (Set<String>) -> Unit,
     onOpenTrash: () -> Unit,
+    onOpenRules: () -> Unit,
 ) {
     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         items(overview.warnings) { warning ->
@@ -181,6 +184,9 @@ private fun OverviewContent(
         }
         item {
             NavCard("Papierkorb", "Ersetzte und verworfene Dateien", Icons.Default.DeleteOutline, onOpenTrash)
+        }
+        item {
+            NavCard("Regeln", "Künstler, Trennzeichen, Quellen", Icons.Default.Rule, onOpenRules)
         }
         item {
             NavCard("Statistik", "Wiedergaben, Übersprungenes, Hörzeit", Icons.Default.Insights, onOpenStatistics)
