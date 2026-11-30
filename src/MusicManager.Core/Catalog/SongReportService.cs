@@ -73,26 +73,37 @@ public sealed class SongReportService(IDbContextFactory<AppDbContext> dbFactory,
     /// </summary>
     public async Task<SongReport> ReportAsync(string songId, string? note, DateTimeOffset now, CancellationToken ct = default)
     {
-        await ReportAsync([songId], now, ct);
+        SongReport? row = null;
+        // The report may be resolved in the web app between counting it and reading it back: then it is reported again.
+        for (var attempt = 0; row == null && attempt < 3; attempt++)
+        {
+            await ReportAsync([songId], now, ct);
+            row = await AddNoteAsync(songId, note, ct);
+        }
+
+        notifier.Notify();
+        return row ?? throw new InvalidOperationException($"Report of {songId} vanished while it was written");
+    }
+
+    private async Task<SongReport?> AddNoteAsync(string songId, string? note, CancellationToken ct)
+    {
         await _lock.WaitAsync(ct);
-        SongReport row;
         try
         {
             await using var db = await dbFactory.CreateDbContextAsync(ct);
-            row = await db.SongReports.SingleAsync(r => r.SongId == songId && r.ResolvedAt == null, ct);
-            if (!string.IsNullOrWhiteSpace(note))
+            var row = await db.SongReports.FirstOrDefaultAsync(r => r.SongId == songId && r.ResolvedAt == null, ct);
+            if (row != null && !string.IsNullOrWhiteSpace(note))
             {
                 row.Note = row.Note is { Length: > 0 } old ? $"{old}\n{note.Trim()}" : note.Trim();
                 await db.SaveChangesAsync(ct);
             }
+
+            return row;
         }
         finally
         {
             _lock.Release();
         }
-
-        notifier.Notify();
-        return row;
     }
 
     /// <summary>

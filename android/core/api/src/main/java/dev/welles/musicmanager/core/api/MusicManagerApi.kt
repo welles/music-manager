@@ -25,8 +25,9 @@ class AuthInterceptor(private val config: () -> ServerConfig?, private val clien
         val c = config() ?: return chain.proceed(chain.request())
         val base = c.baseUrl
         val request = chain.request()
-        // Only to our own server: a redirect elsewhere must not carry the keys.
-        if (base == null || request.url.host != base.host) return chain.proceed(request)
+        // Only to our own server. The client follows no redirects (see [configure]), so the keys never go elsewhere.
+        val url = request.url
+        if (base == null || url.host != base.host || url.port != base.port || url.scheme != base.scheme) return chain.proceed(request)
         val builder = request.newBuilder()
             .header("Authorization", "Bearer ${c.apiKey}")
             .header(CLIENT_HEADER, clientName)
@@ -39,6 +40,13 @@ class AuthInterceptor(private val config: () -> ServerConfig?, private val clien
 
     companion object {
         const val CLIENT_HEADER = "X-Client-Name"
+
+        /**
+         * Adds the interceptor to [builder] and turns off redirects: OkHttp would carry the Cloudflare headers to
+         * another host, and Cloudflare's redirect to its login page is better answered as "token missing".
+         */
+        fun configure(builder: OkHttpClient.Builder, config: () -> ServerConfig?, clientName: String): OkHttpClient.Builder =
+            builder.addInterceptor(AuthInterceptor(config, clientName)).followRedirects(false).followSslRedirects(false)
     }
 }
 
@@ -106,19 +114,17 @@ class MusicManagerApi(private val client: OkHttpClient, private val config: () -
     private inline fun <reified T> body(value: T): RequestBody = json.encodeToString(value).toRequestBody(jsonType)
 
     private suspend fun send(request: Request): String = withContext(Dispatchers.IO) {
-        val response = try {
-            client.newCall(request).execute()
+        val (code, text) = try {
+            client.newCall(request).execute().use { it.code to it.body.string() }
         } catch (e: IOException) {
+            // Also a connection that breaks while the answer is read.
             throw ApiException("Server nicht erreichbar: ${e.message}", cause = e)
         }
-        response.use {
-            val text = it.body.string()
-            if (!it.isSuccessful) {
-                val message = runCatching { json.decodeFromString<ErrorBody>(text).error }.getOrNull()
-                throw ApiException(message ?: errorText(it.code), it.code)
-            }
-            text
+        if (code !in 200..299) {
+            val message = runCatching { json.decodeFromString<ErrorBody>(text).error }.getOrNull()
+            throw ApiException(message ?: errorText(code), code)
         }
+        text
     }
 
     private fun errorText(code: Int) = when (code) {

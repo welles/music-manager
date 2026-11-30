@@ -12,10 +12,13 @@ import dev.welles.musicmanager.core.api.AppRelease
 import dev.welles.musicmanager.core.api.MusicManagerApi
 import java.io.File
 import java.io.IOException
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -29,8 +32,14 @@ sealed interface UpdateState {
 
     data class Downloading(val release: AppRelease, val progress: Float) : UpdateState
 
-    /** Handed to Android; it may ask for a confirmation and restarts the app when done. */
+    /** Handed to Android; it restarts the app when done. */
     data class Installing(val release: AppRelease) : UpdateState
+
+    /**
+     * Android wants the user to confirm (the first update, or when it does not allow updating without asking). Shown
+     * at once when the app is in front; otherwise the banner offers it, as an app in the background may not open it.
+     */
+    data class NeedsConfirmation(val release: AppRelease, val confirm: Intent) : UpdateState
 
     data class Failed(val message: String) : UpdateState
 }
@@ -38,10 +47,12 @@ sealed interface UpdateState {
 /**
  * The app updates itself from the server: the image brings along the APK of its own commit (`/api/v1/app/apk`), and
  * a newer `versionCode` than this app's is offered. The APK is installed with [PackageInstaller]; once this app
- * installed itself, Android updates it without asking (setRequireUserAction), the first time it asks once.
+ * installed itself, Android may update it without asking (UPDATE_PACKAGES_WITHOUT_USER_ACTION), otherwise it asks.
  */
 class Updater(
     private val context: Context,
+    /** Lives as long as the app: a download goes on when the screen that started it is left. */
+    private val scope: CoroutineScope,
     private val api: MusicManagerApi,
     private val httpClient: OkHttpClient,
     private val currentVersionCode: Int,
@@ -55,7 +66,7 @@ class Updater(
 
     /** Asks the server for its app version; quietly stays idle when it cannot be reached. */
     suspend fun check() {
-        if (!enabled || _state.value is UpdateState.Downloading || _state.value is UpdateState.Installing) return
+        if (!enabled || busy) return
         val release = try {
             api.info().app
         } catch (_: ApiException) {
@@ -72,18 +83,30 @@ class Updater(
         Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
-    suspend fun downloadAndInstall(release: AppRelease) {
-        try {
-            download(release)
-            _state.value = UpdateState.Installing(release)
-            install()
-        } catch (e: IOException) {
-            _state.value = UpdateState.Failed(e.message ?: "Download fehlgeschlagen")
+    private val busy get() = _state.value.let { it is UpdateState.Downloading || it is UpdateState.Installing }
+
+    /** Downloads and installs [release] in the background; does nothing while an update is already under way. */
+    fun downloadAndInstall(release: AppRelease) {
+        synchronized(this) {
+            if (busy) return
+            _state.value = UpdateState.Downloading(release, 0f)
+        }
+        scope.launch {
+            try {
+                download(release)
+                _state.value = UpdateState.Installing(release)
+                install()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // IOException from the download, SecurityException or IllegalStateException from the installer.
+                apkFile.delete()
+                _state.value = UpdateState.Failed(e.message ?: "Update fehlgeschlagen")
+            }
         }
     }
 
     private suspend fun download(release: AppRelease) = withContext(Dispatchers.IO) {
-        _state.value = UpdateState.Downloading(release, 0f)
         apkFile.parentFile!!.mkdirs()
         val request = Request.Builder().url(api.apkUrl()).build()
         httpClient.newCall(request).execute().use { response ->
@@ -124,8 +147,20 @@ class Updater(
         }
     }
 
+    /** Android asks for a confirmation: kept for the banner, in case it cannot be shown right away. */
+    internal fun onConfirmationNeeded(confirm: Intent) {
+        val release = (_state.value as? UpdateState.Installing)?.release ?: (_state.value as? UpdateState.NeedsConfirmation)?.release ?: return
+        _state.value = UpdateState.NeedsConfirmation(release, confirm)
+    }
+
+    /** Opens Android's confirmation of the install (from the banner, with the app in front). */
+    fun confirm(state: UpdateState.NeedsConfirmation) {
+        _state.value = UpdateState.Installing(state.release)
+        context.startActivity(Intent(state.confirm).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
     internal fun onResult(status: Int, message: String?) {
-        // Waiting for the user's confirmation: the receiver shows it, the result comes later.
+        // Waiting for the user's confirmation; the result comes later.
         if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) return
         apkFile.delete()
         // On success Android restarts the app with the new version; there is nothing more to show.
@@ -148,8 +183,10 @@ class InstallResultReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
         if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
-            val confirm = intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
-            confirm?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)?.let(context::startActivity)
+            val confirm = intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java) ?: return
+            Updater.instance?.onConfirmationNeeded(confirm)
+            // Android may refuse it while the app is in the background; the banner then offers it.
+            runCatching { context.startActivity(Intent(confirm).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
         }
         Updater.instance?.onResult(status, intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE))
     }

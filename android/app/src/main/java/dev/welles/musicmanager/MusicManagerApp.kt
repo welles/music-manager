@@ -23,15 +23,14 @@ class AppContainer(app: Application) {
     val config: StateFlow<ServerConfig?> = configStore.config.stateIn(scope, SharingStarted.Eagerly, null)
 
     /** One client for API, streams and covers: same keys, same connection pool. */
-    val httpClient: OkHttpClient = OkHttpClient.Builder()
-        .addInterceptor(AuthInterceptor({ config.value }, "Music Manager Android ${BuildConfig.VERSION_NAME}"))
+    val httpClient: OkHttpClient = AuthInterceptor.configure(OkHttpClient.Builder(), { config.value }, "Music Manager Android ${BuildConfig.VERSION_NAME}")
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .build()
 
     val api = MusicManagerApi(httpClient) { config.value }
 
-    val updater = Updater(app, api, httpClient, BuildConfig.VERSION_CODE, enabled = !BuildConfig.DEBUG).also(Updater::register)
+    val updater = Updater(app, scope, api, httpClient, BuildConfig.VERSION_CODE, enabled = !BuildConfig.DEBUG).also(Updater::register)
 }
 
 class MusicManagerApp : Application() {
