@@ -111,11 +111,11 @@ fun RulesScreen(
     /** The separators as the server saved them last, until the reload shows them: the next change builds on these. */
     var savedSplitters by remember { mutableStateOf<List<String>?>(null) }
 
-    /** Runs a change, then loads the rules again; [done] is said when it worked. */
-    fun change(done: String?, action: suspend () -> Unit) {
+    /** Runs a change, then loads the rules again; [done] is said when it worked. False: refused, another is still saving. */
+    fun change(done: String?, action: suspend () -> Unit): Boolean {
         if (busy) {
             scope.launch { snackbar.showSnackbar("Die letzte Änderung wird noch gespeichert – bitte gleich noch einmal.") }
-            return
+            return false
         }
         busy = true
         scope.launch {
@@ -129,6 +129,7 @@ fun RulesScreen(
                 model.refresh()
             }
         }
+        return true
     }
 
     Scaffold(
@@ -174,14 +175,13 @@ fun RulesScreen(
     // Keyed by the item: the fields of one dialog (kept over a rotation) must not turn up in the next one.
     editRule?.let { rule -> key(rule) {
         RuleDialog(rule, onDismiss = { editRule = null }) { changed ->
-            editRule = null
-            change("Regel gespeichert") { api.saveArtistRule(changed) }
+            // Refused while another change saves: the dialog stays open with what was typed.
+            if (change("Regel gespeichert") { api.saveArtistRule(changed) }) editRule = null
         }
     } }
     editSource?.let { source -> key(source) {
         SourceDialog(source, onDismiss = { editSource = null }) { changed ->
-            editSource = null
-            change("Quelle gespeichert") { api.saveSource(changed) }
+            if (change("Quelle gespeichert") { api.saveSource(changed) }) editSource = null
         }
     } }
     confirm?.let { (text, action) -> Confirm("Löschen", text, "Löschen", { confirm = null }) { confirm = null; action() } }
