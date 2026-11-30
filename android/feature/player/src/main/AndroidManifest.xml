@@ -8,6 +8,11 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
 
     <application>
+        <!-- Shows the app in Android Auto. -->
+        <meta-data
+            android:name="com.google.android.gms.car.application"
+            android:resource="@xml/automotive_app_desc" />
+
         <!-- Plays in the background; the app, the notification and (later) Android Auto control it. -->
         <service
             android:name=".PlaybackService"
@@ -18,6 +23,12 @@
                 <action android:name="android.media.browse.MediaBrowserService" />
             </intent-filter>
         </service>
+
+        <!-- Covers for Android Auto and the system's media controls (see CoverProvider). -->
+        <provider
+            android:name=".CoverProvider"
+            android:authorities="${applicationId}.covers"
+            android:exported="true" />
 
         <!-- Media buttons (headset, car, the system's "resume" control) also when the service is not running. -->
         <receiver

@@ -16,6 +16,8 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.datasource.DataSourceBitmapLoader
+import androidx.media3.session.MediaConstants
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -27,6 +29,7 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionError
 import androidx.media3.session.SessionResult
+import dev.welles.musicmanager.core.api.ApiException
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
@@ -58,6 +61,12 @@ class PlaybackService : MediaLibraryService() {
     private var settingsJob: Job? = null
     private var favoritesJob: Job? = null
     private val handler = Handler(Looper.getMainLooper())
+    private lateinit var tree: LibraryTree
+
+    /** The last search results of the car, by query (it asks for them page by page after the search). */
+    private val searches = object : LinkedHashMap<String, List<MediaItem>>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<MediaItem>>?) = size > 8
+    }
 
     @Volatile
     private var settings = PlayerSettings()
@@ -91,6 +100,7 @@ class PlaybackService : MediaLibraryService() {
         super.onCreate()
         deps = (application as PlayerHost).playerDependencies
         queueStore = QueueStore.get(this)
+        tree = LibraryTree(deps.api)
         tracker = PlayTracker(SystemClock::elapsedRealtime, System::currentTimeMillis) { songId, event, at ->
             deps.playReporter.report(songId, event, at)
             // The tracker's state on disk must know about it, or a hard kill would report the play again.
@@ -117,7 +127,9 @@ class PlaybackService : MediaLibraryService() {
         }
         session = MediaLibrarySession.Builder(this, player, LibraryCallback())
             .apply { openApp?.let(::setSessionActivity) }
-            .setBitmapLoader(DataSourceBitmapLoader.Builder(this).setDataSourceFactory(http).build())
+            // Covers come as content:// URIs of the cover provider (which uses the app's client), so the default data
+            // source reads them; plain http still goes through the app's client.
+            .setBitmapLoader(DataSourceBitmapLoader.Builder(this).setDataSourceFactory(DefaultDataSource.Factory(this, http)).build())
             .build()
 
         settingsJob = scope.launch {
@@ -224,7 +236,7 @@ class PlaybackService : MediaLibraryService() {
         if (player.mediaItemCount > 0) return
         restoredTracker = saved.tracker
         val index = saved.index.coerceIn(0, saved.songs.lastIndex)
-        player.setMediaItems(saved.songs.map { SongItems.mediaItem(it, deps.api) }, index, resumePosition(saved, index))
+        player.setMediaItems(saved.songs.map { SongItems.mediaItem(it) }, index, resumePosition(saved, index))
         player.shuffleModeEnabled = saved.shuffle
         player.repeatMode = saved.repeatMode
     }
@@ -328,7 +340,38 @@ class PlaybackService : MediaLibraryService() {
             mediaSession: MediaSession,
             controller: MediaSession.ControllerInfo,
             mediaItems: MutableList<MediaItem>,
-        ): ListenableFuture<MutableList<MediaItem>> = Futures.immediateFuture(mediaItems.map(SongItems::withUri).toMutableList())
+        ): ListenableFuture<MutableList<MediaItem>> = scope.future { resolve(mediaItems).toMutableList() }
+
+        /**
+         * What to play: the app sends songs; the car sends a song of a folder (the whole folder is played from it) or,
+         * for "Hey Google, spiele …", only a search query.
+         */
+        override fun onSetMediaItems(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            mediaItems: MutableList<MediaItem>,
+            startIndex: Int,
+            startPositionMs: Long,
+        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> = scope.future {
+            val single = mediaItems.singleOrNull()
+            val query = single?.requestMetadata?.searchQuery
+            val inFolder = single?.let { LibraryTree.songInFolder(it.mediaId) }
+            when {
+                query != null -> {
+                    deps.awaitServer()
+                    val songs = tree.playFromSearch(query)
+                    if (songs.isEmpty()) throw IllegalStateException("Nichts gefunden: $query")
+                    MediaSession.MediaItemsWithStartPosition(songs.map(SongItems::mediaItem), 0, 0)
+                }
+                inFolder != null -> {
+                    val (folder, songId) = inFolder
+                    val songs = tree.songs(folder).ifEmpty { listOf(deps.api.song(songId)) }
+                    val index = songs.indexOfFirst { it.id == songId }.coerceAtLeast(0)
+                    MediaSession.MediaItemsWithStartPosition(songs.map(SongItems::mediaItem), index, 0)
+                }
+                else -> MediaSession.MediaItemsWithStartPosition(resolve(mediaItems), startIndex, startPositionMs)
+            }
+        }
 
         override fun onPlaybackResumption(
             mediaSession: MediaSession,
@@ -345,16 +388,23 @@ class PlaybackService : MediaLibraryService() {
             }
             val index = saved.index.coerceIn(0, saved.songs.lastIndex)
             MediaSession.MediaItemsWithStartPosition(
-                saved.songs.map { SongItems.mediaItem(it, deps.api) }, index, resumePosition(saved, index, isForPlayback),
+                saved.songs.map { SongItems.mediaItem(it) }, index, resumePosition(saved, index, isForPlayback),
             )
         }
 
-        // The browse tree for Android Auto follows; for now only an empty root.
         override fun onGetLibraryRoot(
             session: MediaLibrarySession,
             browser: MediaSession.ControllerInfo,
             params: LibraryParams?,
-        ): ListenableFuture<LibraryResult<MediaItem>> = Futures.immediateFuture(LibraryResult.ofItem(ROOT, params))
+        ): ListenableFuture<LibraryResult<MediaItem>> {
+            val extras = Bundle().apply {
+                // The tabs are folders; inside, albums and artists as a grid, songs as a list. Search is offered.
+                putBoolean(SEARCH_SUPPORTED, true)
+                putInt(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_BROWSABLE, MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_GRID_ITEM)
+                putInt(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_PLAYABLE, MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_LIST_ITEM)
+            }
+            return Futures.immediateFuture(LibraryResult.ofItem(tree.root(), LibraryParams.Builder().setExtras(extras).build()))
+        }
 
         override fun onGetChildren(
             session: MediaLibrarySession,
@@ -363,8 +413,77 @@ class PlaybackService : MediaLibraryService() {
             page: Int,
             pageSize: Int,
             params: LibraryParams?,
-        ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> =
-            Futures.immediateFuture(LibraryResult.ofItemList(ImmutableList.of(), params))
+        ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> = browse(params) {
+            ImmutableList.copyOf(tree.children(parentId, page, pageSize))
+        }
+
+        override fun onGetItem(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            mediaId: String,
+        ): ListenableFuture<LibraryResult<MediaItem>> = scope.future {
+            try {
+                deps.awaitServer()
+                tree.item(mediaId)?.let { LibraryResult.ofItem(it, null) } ?: LibraryResult.ofError(SessionError.ERROR_BAD_VALUE)
+            } catch (e: ApiException) {
+                LibraryResult.ofError(SessionError(SessionError.ERROR_IO, e.message ?: "Fehler"))
+            }
+        }
+
+        override fun onSearch(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            query: String,
+            params: LibraryParams?,
+        ): ListenableFuture<LibraryResult<Void>> = scope.future {
+            val count = try {
+                deps.awaitServer()
+                tree.search(query).also { searches[query] = it }.size
+            } catch (e: ApiException) {
+                return@future LibraryResult.ofError(SessionError(SessionError.ERROR_IO, e.message ?: "Fehler"))
+            }
+            session.notifySearchResultChanged(browser, query, count, params)
+            LibraryResult.ofVoid()
+        }
+
+        override fun onGetSearchResult(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            query: String,
+            page: Int,
+            pageSize: Int,
+            params: LibraryParams?,
+        ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> = browse(params) {
+            val all = searches[query] ?: tree.search(query).also { searches[query] = it }
+            ImmutableList.copyOf(if (pageSize in 1 until Int.MAX_VALUE) all.drop(page * pageSize).take(pageSize) else all)
+        }
+
+        /** Loads a list for a browser; a server that cannot be reached becomes an error the car can show. */
+        private fun browse(
+            params: LibraryParams?,
+            load: suspend () -> ImmutableList<MediaItem>,
+        ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> = scope.future {
+            try {
+                deps.awaitServer()
+                LibraryResult.ofItemList(load(), params)
+            } catch (e: ApiException) {
+                LibraryResult.ofError(SessionError(SessionError.ERROR_IO, e.message ?: "Server nicht erreichbar"))
+            }
+        }
+    }
+
+    /**
+     * Songs to play from what a controller sent: songs of the app as they are, a song of a car folder by its ID, a
+     * search query by its best match.
+     */
+    private suspend fun resolve(items: List<MediaItem>): List<MediaItem> = items.flatMap { item ->
+        val query = item.requestMetadata.searchQuery
+        val inFolder = LibraryTree.songInFolder(item.mediaId)
+        when {
+            query != null -> tree.playFromSearch(query).map(SongItems::mediaItem)
+            inFolder != null -> listOf(SongItems.mediaItem(deps.api.song(inFolder.second)))
+            else -> listOf(SongItems.withUri(item))
+        }
     }
 
     private companion object {
@@ -384,12 +503,7 @@ class PlaybackService : MediaLibraryService() {
         /** A seek to before this point in the same song counts as starting it over. */
         const val RESTART_MS = 3_000L
 
-        val ROOT: MediaItem = MediaItem.Builder()
-            .setMediaId("root")
-            .setMediaMetadata(
-                MediaMetadata.Builder().setTitle("Music Manager").setIsBrowsable(true).setIsPlayable(false)
-                    .setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_MIXED).build(),
-            )
-            .build()
+        /** Tells Android Auto (through the legacy browser API) that the search screen may be shown. */
+        const val SEARCH_SUPPORTED = "android.media.browse.SEARCH_SUPPORTED"
     }
 }

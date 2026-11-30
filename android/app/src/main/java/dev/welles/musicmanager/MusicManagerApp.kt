@@ -62,8 +62,11 @@ class AppContainer(app: Application) : PlayerDependencies {
 }
 
 class MusicManagerApp : Application(), PlayerHost, SingletonImageLoader.Factory {
-    lateinit var container: AppContainer
-        private set
+    /**
+     * Made on first use, from whichever thread: the cover provider may be asked (by Android Auto, on a binder thread)
+     * while the app's own start is still running.
+     */
+    val container: AppContainer by lazy { AppContainer(this) }
 
     override val playerDependencies: PlayerDependencies get() = container
 
@@ -75,6 +78,6 @@ class MusicManagerApp : Application(), PlayerHost, SingletonImageLoader.Factory 
 
     override fun onCreate() {
         super.onCreate()
-        container = AppContainer(this)
+        container // made now, so the saved server is loaded early
     }
 }
