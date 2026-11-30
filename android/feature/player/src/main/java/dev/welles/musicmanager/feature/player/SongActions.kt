@@ -51,18 +51,8 @@ class SongActions(private val api: MusicManagerApi) {
         }
     }
 
-    /** Reports of a song that its "Rückgängig" can still take back (a second tap adds to them). */
-    private val undoable = mutableMapOf<String, MutableList<Report>>()
-
-    internal fun keepForUndo(report: Report) = synchronized(undoable) { undoable.getOrPut(report.songId) { mutableListOf() } += report }
-
-    internal fun forgetUndo(songId: String) = synchronized(undoable) { undoable.remove(songId) }
-
-    /** Takes back every report of the song since its snackbar appeared; null when all went well. */
-    suspend fun withdrawAll(songId: String): String? {
-        val reports = synchronized(undoable) { undoable.remove(songId) }.orEmpty()
-        return reports.reversed().firstNotNullOfOrNull { withdraw(it) }
-    }
+    /** Takes back several reports (one snackbar's); tries every one and returns the first error, null when all went well. */
+    suspend fun withdrawAll(reports: List<Report>): String? = reports.map { withdraw(it) }.firstOrNull { it != null }
 
     /** Takes a report back right after it was made ("Rückgängig"). */
     suspend fun withdraw(report: Report): String? =

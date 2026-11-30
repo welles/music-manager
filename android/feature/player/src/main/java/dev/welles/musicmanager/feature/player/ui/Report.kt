@@ -33,25 +33,26 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import dev.welles.musicmanager.core.api.Report
 import dev.welles.musicmanager.core.api.Song
 import dev.welles.musicmanager.feature.player.SongActions
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
-/** The snackbar of a report: which song, and whether a newer report of it took over its "Rückgängig". */
-private class ReportVisuals(val songId: String, override val message: String) : SnackbarVisuals {
+/** The snackbar of a report: its song and the reports its "Rückgängig" takes back. */
+private class ReportVisuals(val songId: String, override val message: String, report: Report) : SnackbarVisuals {
     override val actionLabel = "Rückgängig"
     override val withDismissAction = true
     override val duration = SnackbarDuration.Long
 
-    @Volatile
-    var replaced = false
+    /** Only touched on the main thread (all reports run there). */
+    val reports = mutableListOf(report)
 }
 
 /**
  * Reports [song] and offers to take it back. The snackbar is the only confirmation: reporting is quick and harmless,
- * a wrong tap is undone right there. Reporting the same song again while its snackbar shows takes that snackbar over,
- * and its "Rückgängig" takes back both.
+ * a wrong tap is undone right there. Each snackbar holds its own reports: reporting the song again while its snackbar
+ * shows adds to that one, so its "Rückgängig" takes back both; otherwise the new one waits for its turn.
  */
 suspend fun reportWithUndo(actions: SongActions, song: Song, note: String?, snackbar: SnackbarHostState) {
     val result = actions.report(song, note)
@@ -64,19 +65,15 @@ suspend fun reportWithUndo(actions: SongActions, song: Song, note: String?, snac
         snackbar.showSnackbar("Nicht gemeldet: ${it.message}")
         return
     }
-    actions.keepForUndo(report)
-    val current = snackbar.currentSnackbarData
-    val previous = current?.visuals as? ReportVisuals
-    if (previous?.songId == song.id) {
-        previous.replaced = true
-        current.dismiss()
+    val showing = snackbar.currentSnackbarData?.visuals as? ReportVisuals
+    if (showing?.songId == song.id) {
+        showing.reports += report
+        return
     }
     val text = if (note.isNullOrBlank()) "Gemeldet: ${song.title}" else "Gemeldet mit Notiz: ${song.title}"
-    val visuals = ReportVisuals(song.id, text)
-    when {
-        snackbar.showSnackbar(visuals) == SnackbarResult.ActionPerformed ->
-            snackbar.showSnackbar(actions.withdrawAll(song.id) ?: "Meldung zurückgenommen")
-        !visuals.replaced -> actions.forgetUndo(song.id)
+    val visuals = ReportVisuals(song.id, text, report)
+    if (snackbar.showSnackbar(visuals) == SnackbarResult.ActionPerformed) {
+        snackbar.showSnackbar(actions.withdrawAll(visuals.reports) ?: "Meldung zurückgenommen")
     }
 }
 
