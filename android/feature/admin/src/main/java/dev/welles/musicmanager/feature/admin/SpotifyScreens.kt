@@ -51,7 +51,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.welles.musicmanager.core.api.ApiException
 import dev.welles.musicmanager.core.api.MusicManagerApi
@@ -92,11 +95,14 @@ fun SpotifyScreen(
         model.refresh()
         onPauseOrDispose {}
     }
-    // While a sync runs, its progress is followed.
+    // While a sync runs, its progress is followed; only while the page is seen, and by the state as it is now.
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(overview?.sync?.running) {
-        while (overview?.sync?.running == true) {
-            delay(SYNC_POLL_MS)
-            model.refresh()
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while ((model.state.value as? Load.Done)?.value?.sync?.running == true) {
+                delay(SYNC_POLL_MS)
+                model.refresh()
+            }
         }
     }
 
@@ -144,8 +150,9 @@ fun SpotifyScreen(
         LoadContent(model, Modifier.padding(padding).fillMaxSize()) { o ->
             PullToRefreshBox(refreshing, onRefresh = model::refresh, modifier = Modifier.fillMaxSize()) {
                 LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    item { AccountCard(o, busy, onConnect = { api.spotifyConnectUrl()?.let(uri::openUri) }) { enabled ->
-                        act(if (enabled) "„${o.missingPlaylistName}“ wird angelegt bzw. aktualisiert." else null) { api.setSpotifyMissing(enabled) }
+                    item { AccountCard(o, busy, onConnect = { api.spotifyConnectUrl()?.let { open(uri, it) } }) { enabled ->
+                        val writes = enabled && o.account?.canWritePlaylists == true
+                        act(if (writes) "„${o.missingPlaylistName}“ wird angelegt bzw. aktualisiert." else null) { api.setSpotifyMissing(enabled) }
                     } }
                     if (o.sync.running) {
                         item { Hint("Gleiche ab … ${o.sync.current.orEmpty()}") }
@@ -296,16 +303,28 @@ fun SpotifyPlaylistScreen(
     onLeave: () -> Unit,
 ) {
     val model = rememberLoad("spotify-$id") { api.spotifyPlaylist(id) }
+    val loaded = (model.state.collectAsStateWithLifecycle().value as? Load.Done)?.value
     val uri = LocalUriHandler.current
+    // Back on the page (after a sync, a download): the tracks are loaded again.
+    LifecycleResumeEffect(model) {
+        model.refresh()
+        onPauseOrDispose {}
+    }
     var show by rememberSaveable { mutableStateOf(0) }
     var requested by rememberSaveable { mutableStateOf(emptyList<String>()) }
     var confirm by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
 
-    fun play(playlistId: String, songId: String) = scope.launch {
+    /** The player's playlist holds the found tracks in order (twice if found twice): this one is the [nth] of them. */
+    fun play(playlistId: String, songId: String, nth: Int) = scope.launch {
         try {
             val songs = api.playlist(playlistId).songs.orEmpty()
-            onPlay(songs, songs.indexOfFirst { it.id == songId }.coerceAtLeast(0))
+            val index = nth.takeIf { songs.getOrNull(it)?.id == songId } ?: songs.indexOfFirst { it.id == songId }
+            if (index < 0) {
+                snackbar.showSnackbar("Der Titel ist nicht mehr in der Playlist – bitte neu laden.")
+                return@launch
+            }
+            onPlay(songs, index)
         } catch (e: ApiException) {
             scope.launch { snackbar.showSnackbar(e.message ?: "Fehler") }
         }
@@ -315,7 +334,7 @@ fun SpotifyPlaylistScreen(
         topBar = {
             Column {
                 TopAppBar(
-                    title = { Text((model.state.collectAsStateWithLifecycle().value as? Load.Done)?.value?.playlist?.name ?: "Spotify-Playlist") },
+                    title = { Text(loaded?.playlist?.name ?: "Spotify-Playlist") },
                     navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Zurück") } },
                     actions = {
                         IconButton(onClick = {
@@ -328,7 +347,7 @@ fun SpotifyPlaylistScreen(
                                 }
                             }
                         }) { Icon(Icons.Default.Sync, "Jetzt abgleichen") }
-                        IconButton(onClick = { confirm = true }, enabled = !busy) { Icon(Icons.Default.Delete, "Entfernen") }
+                        IconButton(onClick = { confirm = true }, enabled = !busy && loaded != null) { Icon(Icons.Default.Delete, "Entfernen") }
                     },
                 )
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -356,7 +375,8 @@ fun SpotifyPlaylistScreen(
                             Text("$matched von ${detail.tracks.size} Titeln in deiner Bibliothek", style = MaterialTheme.typography.bodyMedium)
                             p.syncError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                             OutlinedButton(onClick = {
-                                uri.openUri(
+                                open(
+                                    uri,
                                     if (p.spotifyId == "liked-songs") "https://open.spotify.com/collection/tracks"
                                     else "https://open.spotify.com/playlist/${p.spotifyId}",
                                 )
@@ -389,7 +409,9 @@ fun SpotifyPlaylistScreen(
                             val songId = t.songId
                             val spotifyId = t.spotifyTrackId
                             when {
-                                songId != null -> IconButton(onClick = { play(p.playlistId, songId) }) { Icon(Icons.Default.PlayArrow, "Abspielen") }
+                                songId != null -> IconButton(onClick = {
+                                    play(p.playlistId, songId, detail.tracks.count { it.songId != null && it.position < t.position })
+                                }) { Icon(Icons.Default.PlayArrow, "Abspielen") }
                                 musicFab && spotifyId != null -> IconButton(enabled = spotifyId !in requested, onClick = {
                                     requested = requested + spotifyId
                                     scope.launch {
@@ -412,7 +434,7 @@ fun SpotifyPlaylistScreen(
     }
 
     if (confirm) {
-        val name = (model.state.collectAsStateWithLifecycle().value as? Load.Done)?.value?.playlist?.name.orEmpty()
+        val name = loaded?.playlist?.name.orEmpty()
         Confirm("Playlist entfernen", "„$name“ wird aus dem Music Manager entfernt. Auf Spotify bleibt sie, wie sie ist.", "Entfernen", { confirm = false }) {
             confirm = false
             busy = true
@@ -429,6 +451,11 @@ fun SpotifyPlaylistScreen(
             }
         }
     }
+}
+
+/** Opens a link; without an app for it nothing happens (instead of a crash). */
+private fun open(uri: androidx.compose.ui.platform.UriHandler, url: String) {
+    runCatching { uri.openUri(url) }
 }
 
 private const val SYNC_POLL_MS = 3_000L

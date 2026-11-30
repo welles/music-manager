@@ -258,7 +258,8 @@ public sealed class SpotifyPlaylistSync(
         var path = CoverPath(playlistId);
         if (url == null)
         {
-            File.Delete(path);
+            // File.Delete throws for a missing folder (nothing cached yet), not only skips a missing file.
+            if (File.Exists(path)) File.Delete(path);
             return;
         }
 
