@@ -2,6 +2,7 @@ package dev.welles.musicmanager.feature.library
 
 import dev.welles.musicmanager.core.ui.ArtistLine
 import dev.welles.musicmanager.core.ui.AvatarArtist
+import dev.welles.musicmanager.core.ui.OfflineMark
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -76,6 +77,7 @@ fun SongRow(song: Song, context: LibraryContext, onClick: () -> Unit, number: In
     var menu by remember { mutableStateOf(false) }
     var report by remember { mutableStateOf(false) }
     val favorites by context.player.favorites.collectAsStateWithLifecycle()
+    val offline by context.player.offline.songs.collectAsStateWithLifecycle()
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 16.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically) {
         if (number != null) {
@@ -90,6 +92,7 @@ fun SongRow(song: Song, context: LibraryContext, onClick: () -> Unit, number: In
                 fontWeight = if (playing) FontWeight.SemiBold else FontWeight.Normal)
             ArtistLine(context.avatars(song), "${song.artist} · ${formatDuration(song.duration.toLong())}")
         }
+        if (song.id in offline) OfflineMark()
         if (favorites[song.id] ?: song.starred) {
             Icon(Icons.Default.Favorite, "Favorit", Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
         }

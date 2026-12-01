@@ -1,6 +1,7 @@
 package dev.welles.musicmanager.feature.player.ui
 
 import dev.welles.musicmanager.core.ui.ArtistLine
+import dev.welles.musicmanager.core.ui.OfflineMark
 import dev.welles.musicmanager.feature.player.PlayerSettings
 import dev.welles.musicmanager.feature.player.ReplayGain
 import androidx.compose.animation.core.animate
@@ -99,6 +100,7 @@ fun NowPlayingScreen(
     val settings by remember(playerSettings) { playerSettings.map<PlayerSettings, PlayerSettings?> { it } }.collectAsStateWithLifecycle(null)
     val state by connection.state.collectAsStateWithLifecycle()
     val favorites by connection.favorites.collectAsStateWithLifecycle()
+    val offline by connection.offline.songs.collectAsStateWithLifecycle()
     val song = state.song
     LaunchedEffect(song == null) { if (song == null) onClose() }
     if (song == null) return
@@ -163,6 +165,7 @@ fun NowPlayingScreen(
                         modifier = Modifier.clickable { onOpenAlbum(song.albumId) },
                     )
                 }
+                if (song.id in offline) OfflineMark()
                 ReportButton(song, connection.actions, snackbar, actionScope)
                 IconButton(onClick = {
                     scope.launch { connection.setFavorite(song, !starred)?.let { snackbar.showSnackbar(it) } }
@@ -231,7 +234,7 @@ fun NowPlayingScreen(
     }
     if (showQueue) {
         ModalBottomSheet(onDismissRequest = { showQueue = false }) {
-            QueueList(state.queue, state.index, api, onPlay = connection::skipTo, onRemove = connection::removeAt)
+            QueueList(state.queue, state.index, api, offline.keys, onPlay = connection::skipTo, onRemove = connection::removeAt)
         }
     }
 }
@@ -246,7 +249,9 @@ private val CLOSE_VELOCITY = 1000.dp
 private fun toggled(on: Boolean) = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
 
 @Composable
-private fun QueueList(queue: List<Song>, current: Int, api: MusicManagerApi, onPlay: (Int) -> Unit, onRemove: (Int) -> Unit) {
+private fun QueueList(
+    queue: List<Song>, current: Int, api: MusicManagerApi, offline: Set<String>, onPlay: (Int) -> Unit, onRemove: (Int) -> Unit,
+) {
     val list = rememberLazyListState(initialFirstVisibleItemIndex = current.coerceAtLeast(0))
     Text("Warteschlange · ${queue.size} Titel", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 16.dp))
     LazyColumn(state = list, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
@@ -264,6 +269,7 @@ private fun QueueList(queue: List<Song>, current: Int, api: MusicManagerApi, onP
                         fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal)
                     ArtistLine(avatars(s, api), s.artist)
                 }
+                if (s.id in offline) OfflineMark()
                 Box {
                     if (!isCurrent) IconButton(onClick = { onRemove(i) }) { Icon(Icons.Default.Close, "Aus der Warteschlange entfernen") }
                 }

@@ -49,7 +49,34 @@ fun PlayerSettingsSection(store: PlayerSettingsStore) {
         }
         Text("Im WLAN wird immer die Originaldatei abgespielt.", style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Offline", style = MaterialTheme.typography.titleSmall)
+        StepSlider("Nächste Lieder vorladen", current.preloadCount.toFloat(), 0f..20f, { "${it.roundToInt()}" }) {
+            save(current.copy(preloadCount = it.roundToInt()))
+        }
+        StepSlider("Speicher für Offline-Lieder", current.offlineLimitGb, 1f..32f, { "${it.roundToInt()} GB" }) {
+            save(current.copy(offlineLimitGb = it))
+        }
+        Text(
+            "Gespielte und vorgeladene Lieder bleiben auf dem Handy, bis der Speicher voll ist; dann gehen die am längsten " +
+                "nicht gehörten zuerst.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
+}
+
+@Composable
+private fun StepSlider(
+    label: String, value: Float, range: ClosedFloatingPointRange<Float>, format: (Float) -> String, onChange: (Float) -> Unit,
+) {
+    var dragging by remember(value) { mutableStateOf(value) }
+    Text("$label: ${format(dragging)}", style = MaterialTheme.typography.bodyMedium)
+    Slider(
+        value = dragging,
+        onValueChange = { dragging = it.roundToInt().toFloat() },
+        onValueChangeFinished = { onChange(dragging) },
+        valueRange = range,
+        steps = (range.endInclusive - range.start).toInt() - 1,
+    )
 }
 
 @Composable
