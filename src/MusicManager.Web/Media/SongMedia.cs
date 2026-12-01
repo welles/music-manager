@@ -151,7 +151,9 @@ public static class SongMedia
         }
         else if (id.StartsWith(CatalogIds.ArtistPrefix, StringComparison.Ordinal) && catalog.Artist(id) is { } artist)
         {
-            source = await services.GetRequiredService<ArtistImageService>().GetImagePathAsync(artist.Name, artist.MbArtistId, ct);
+            (source, var pending) = await services.GetRequiredService<ArtistImageService>().LookupAsync(artist.Name, artist.MbArtistId, ct);
+            // Still being looked up: the app asks again soon instead of waiting as for an artist without a picture.
+            if (pending) http.Response.Headers["X-Artist-Image"] = "pending";
         }
         else
         {

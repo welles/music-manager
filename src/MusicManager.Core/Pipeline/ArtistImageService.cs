@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using MusicManager.Core.Catalog;
 using MusicManager.Core.Configuration;
 using MusicManager.Core.Data;
 using MusicManager.Core.Rules;
@@ -14,7 +15,8 @@ namespace MusicManager.Core.Pipeline;
 /// <summary>
 /// Artist images: Wikidata (exact, via the MusicBrainz artist), then Deezer, then Spotify (exact name
 /// match only). Images are fetched in the background and cached in the data folder, from where the web app
-/// and the Subsonic API serve them.
+/// and the Subsonic API serve them. Artists asked for go first; the library's other artists are looked up
+/// beforehand when nothing is asked for, so their pictures are there when they are first shown.
 /// </summary>
 public sealed class ArtistImageService(
     IDbContextFactory<AppDbContext> dbFactory,
@@ -27,13 +29,23 @@ public sealed class ArtistImageService(
     Storage storage,
     IOptions<MusicManagerOptions> options,
     IHttpClientFactory httpFactory,
+    MediaCatalog catalog,
     ILogger<ArtistImageService> logger) : BackgroundService
 {
     /// <summary>Artists without an image are looked up again after this time.</summary>
     private static readonly TimeSpan RetryNotFound = TimeSpan.FromDays(30);
 
+    /// <summary>The library's artists are checked for missing pictures this often (new artists come with new songs).</summary>
+    private static readonly TimeSpan PrefetchEvery = TimeSpan.FromHours(6);
+
+    /// <summary>Artists asked for (a page, the app): before <see cref="_prefetch"/>.</summary>
     private readonly Channel<(string Name, string? MbId)> _queue = Channel.CreateUnbounded<(string, string?)>();
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _queued = new();
+
+    /// <summary>The library's artists without a lookup yet: only when nobody waits for one.</summary>
+    private readonly Channel<(string Name, string? MbId)> _prefetch = Channel.CreateUnbounded<(string, string?)>();
+
+    /// <summary>Artists waiting or being looked up; the value is whether one waits in <see cref="_queue"/>.</summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> _queued = new();
 
     private string DataRoot => Path.GetFullPath(options.Value.DataPath);
     private string ImageDir => Path.Combine(DataRoot, "artists");
@@ -72,14 +84,71 @@ public sealed class ArtistImageService(
 
     public void Enqueue(string name, string? mbArtistId)
     {
-        if (_queued.TryAdd(KeyOf(name), 0))
+        var key = KeyOf(name);
+        // Waiting among the prefetched ones: asked for now, so it moves to the front (the later copy is skipped).
+        if (_queued.TryAdd(key, true) || _queued.TryUpdate(key, true, false))
             _queue.Writer.TryWrite((name, mbArtistId));
+    }
+
+    /// <summary>Queues the library's artists that were never looked up (or not for a long time), behind those asked for.</summary>
+    private async Task PrefetchAsync(CancellationToken ct)
+    {
+        if (!(await settingsService.GetAsync(ct)).ArtistImagesEnabled) return;
+        var snapshot = await catalog.GetAsync(ct);
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var cutoff = DateTimeOffset.UtcNow - RetryNotFound;
+        var known = (await db.ArtistImages.AsNoTracking().Select(a => new { a.Key, a.FilePath, a.FetchedAt }).ToListAsync(ct))
+            .Where(a => a.FilePath != null || a.FetchedAt >= cutoff)
+            .Select(a => a.Key)
+            .ToHashSet();
+        var queued = 0;
+        foreach (var artist in snapshot.Artists)
+        {
+            var key = KeyOf(artist.Name);
+            if (key.Length == 0 || known.Contains(key) || (_failedAt.TryGetValue(key, out var failed) && failed > DateTimeOffset.UtcNow - RetryFailed)
+                || !_queued.TryAdd(key, false))
+                continue;
+            _prefetch.Writer.TryWrite((artist.Name, artist.MbArtistId));
+            queued++;
+        }
+
+        if (queued > 0) logger.LogInformation("Artist images: {Count} artists queued for looking up", queued);
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        await foreach (var (name, mbId) in _queue.Reader.ReadAllAsync(stoppingToken))
+        _ = Task.Run(async () =>
         {
+            // Not during the start, then now and then (also after the library grew).
+            await Task.Delay(TimeSpan.FromMinutes(1), stoppingToken);
+            while (!stoppingToken.IsCancellationRequested)
+            {
+                try
+                {
+                    await PrefetchAsync(stoppingToken);
+                }
+                catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
+                {
+                    logger.LogWarning(ex, "Queueing the library's artists for pictures failed");
+                }
+
+                await Task.Delay(PrefetchEvery, stoppingToken);
+            }
+        }, stoppingToken);
+
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            (string Name, string? MbId) item;
+            if (!_queue.Reader.TryRead(out item) && !_prefetch.Reader.TryRead(out item))
+            {
+                await Task.WhenAny(_queue.Reader.WaitToReadAsync(stoppingToken).AsTask(), _prefetch.Reader.WaitToReadAsync(stoppingToken).AsTask());
+                stoppingToken.ThrowIfCancellationRequested();
+                continue;
+            }
+
+            var (name, mbId) = item;
+            // Already looked up (an artist moved to the front leaves its prefetch copy behind).
+            if (!_queued.ContainsKey(KeyOf(name))) continue;
             try
             {
                 if ((await settingsService.GetAsync(stoppingToken)).ArtistImagesEnabled)
