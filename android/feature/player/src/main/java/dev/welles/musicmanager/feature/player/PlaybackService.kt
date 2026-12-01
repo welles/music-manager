@@ -137,8 +137,8 @@ class PlaybackService : MediaLibraryService() {
             deps.playReporter.report(songId, event, at)
             // The tracker's state on disk must know about it, or a hard kill would report the play again.
             saveQueue()
-            // Not for a song counted at the moment it is left (the tracker checks it once more): that would flash.
-            if (event == PlayEvent.Played && songId == player.currentMediaItem?.mediaId) updateCounted()
+            // Not for a play counted at the moment it is left (the tracker checks it once more): that would flash.
+            if (event == PlayEvent.Played && !changingItem) updateCounted()
         }
 
         val http = OkHttpDataSource.Factory(deps.httpClient)
@@ -378,8 +378,7 @@ class PlaybackService : MediaLibraryService() {
 
     /**
      * Heart, report button, connection display and play-counted mark beside the usual controls (notification, lock
-     * screen, car). The
-     * display shows how fast the server answers, so a dead zone is visible before the music stops.
+     * screen, car). The display shows how fast the server answers, so a dead zone is visible before the music stops.
      */
     private fun buttons(): List<CommandButton> {
         val song = SongItems.song(player.currentMediaItem)
@@ -402,6 +401,9 @@ class PlaybackService : MediaLibraryService() {
             countedButton(),
         )
     }
+
+    /** While the tracker moves to another item (or the same one again): the play it may count is the one before. */
+    private var changingItem = false
 
     /** The song whose play has counted for the statistics; null while the current one has not yet. */
     private var countedSong: String? = null
@@ -531,7 +533,12 @@ class PlaybackService : MediaLibraryService() {
             applyReplayGain()
             updateButtons()
             val song = SongItems.song(mediaItem)
-            tracker.onItem(mediaItem?.mediaId, (song?.duration ?: 0) * 1000L, player.isPlaying)
+            changingItem = true
+            try {
+                tracker.onItem(mediaItem?.mediaId, (song?.duration ?: 0) * 1000L, player.isPlaying)
+            } finally {
+                changingItem = false
+            }
             tracker.restore(restoredTracker)
             restoredTracker = null
             updateCounted()
