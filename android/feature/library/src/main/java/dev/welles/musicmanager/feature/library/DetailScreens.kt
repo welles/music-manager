@@ -1,5 +1,7 @@
 package dev.welles.musicmanager.feature.library
 
+import dev.welles.musicmanager.core.ui.ArtistLine
+import dev.welles.musicmanager.core.ui.AvatarArtist
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -59,12 +61,19 @@ private fun DetailScaffold(title: String, onBack: () -> Unit, content: @Composab
 
 /** Cover, name and the two buttons every list of songs has: play in order, or shuffled. */
 @Composable
-private fun Header(cover: String?, title: String, subtitle: String, songs: List<Song>, context: LibraryContext, shape: Shape? = null) {
+private fun Header(
+    cover: String?, title: String, subtitle: String, songs: List<Song>, context: LibraryContext, shape: Shape? = null,
+    avatars: List<AvatarArtist> = emptyList(),
+) {
     Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (shape != null) Cover(cover, Modifier.size(200.dp), shape) else Cover(cover, Modifier.size(220.dp))
         Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-        Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (avatars.isEmpty()) {
+            Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else {
+            ArtistLine(avatars, subtitle, size = 20.dp, style = MaterialTheme.typography.bodyMedium, maxLines = 2)
+        }
         if (songs.isNotEmpty()) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Button(onClick = { context.player.play(songs) }) {
@@ -113,7 +122,7 @@ fun AlbumScreen(id: String, context: LibraryContext, onBack: () -> Unit) {
                 Header(
                     context.cover(album.coverId, 600), album.name,
                     listOfNotNull(album.artist, album.year?.toString(), "${songs.size} Titel", totalLength(songs)).joinToString(" · "),
-                    songs, context,
+                    songs, context, avatars = context.avatars(album),
                 )
             }
         }

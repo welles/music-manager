@@ -1,5 +1,6 @@
 package dev.welles.musicmanager.feature.player.ui
 
+import dev.welles.musicmanager.core.ui.ArtistLine
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -45,8 +46,7 @@ fun MiniPlayer(connection: PlayerConnection, api: MusicManagerApi, onOpen: () ->
                 Cover(api.coverUrlOrNull(song.coverId, 120), Modifier.size(44.dp))
                 Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                     Text(song.title, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(song.artist, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    ArtistLine(avatars(song, api), song.artist, style = MaterialTheme.typography.bodyMedium)
                 }
                 IconButton(onClick = connection::togglePlay) {
                     Icon(if (state.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, if (state.isPlaying) "Pause" else "Abspielen")

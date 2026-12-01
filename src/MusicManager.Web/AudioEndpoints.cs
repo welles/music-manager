@@ -1,3 +1,4 @@
+using MusicManager.Core.Catalog;
 using Microsoft.AspNetCore.StaticFiles;
 using Microsoft.EntityFrameworkCore;
 using MusicManager.Core.Data;
@@ -66,14 +67,31 @@ public static class AudioEndpoints
         });
 
         // Artist image (filled by the artist image service; placeholder until then).
-        app.MapGet("/api/artists/image", async (string name, string? mbid, int? size, ArtistImageService images, ThumbnailCache thumbnails,
-            HttpContext http, CancellationToken ct) =>
+        // placeholder=false: 404 instead of the note while there is none (the small pictures beside names then vanish).
+        app.MapGet("/api/artists/image", async (string name, string? mbid, int? size, bool? placeholder, ArtistImageService images, ThumbnailCache thumbnails,
+            MediaCatalog catalog, HttpContext http, CancellationToken ct) =>
         {
+            // Without an ID the library's own artist of that name lends its MusicBrainz ID: the lookup then finds the
+            // right artist (whoever asks first decides the picture).
+            if (string.IsNullOrWhiteSpace(mbid))
+            {
+                var key = CatalogIds.NormalizeName(name);
+                mbid = (await catalog.GetAsync(ct)).Artists.FirstOrDefault(a => a.MbArtistId != null && CatalogIds.NormalizeName(a.Name) == key)?.MbArtistId;
+            }
+
             var path = await images.GetImagePathAsync(name, mbid, ct);
             if (path != null && ThumbnailCache.Normalize(size) is { } edge) path = await thumbnails.GetAsync(path, edge, ct) ?? path;
             // Physical file results answer If-Modified-Since themselves, so a week costs at most a 304 per image.
             http.Response.Headers.CacheControl = path == null ? "no-store" : "private, max-age=604800";
-            return path == null ? Results.Content(Placeholder, "image/svg+xml") : Results.File(path, "image/jpeg");
+            if (path == null && placeholder == false)
+            {
+                // A plain 404, not the not-found page: these are asked for by the dozen.
+                if (http.Features.Get<Microsoft.AspNetCore.Diagnostics.IStatusCodePagesFeature>() is { } statusPages) statusPages.Enabled = false;
+                return Results.NotFound();
+            }
+
+            if (path == null) return Results.Content(Placeholder, "image/svg+xml");
+            return Results.File(path, "image/jpeg");
         });
 
         // Loudness of both versions (LUFS) for the volume match.

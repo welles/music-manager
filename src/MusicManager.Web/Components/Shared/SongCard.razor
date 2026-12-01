@@ -22,11 +22,20 @@
             </div>
         }
         <div class="song-artist">
-            @if (Song.LinkArtists && Song.Artists.Count > 0)
+            @if (Song.Artists.Count > 0)
             {
                 @foreach (var (name, i) in Song.Artists.Select((n, i) => (n, i)))
                 {
-                    @(i > 0 ? MusicManager.Core.Catalog.ArtistLine.Separator : "")<MudLink Href="@TrackGrid.ArtistHref(name)" Typo="Typo.inherit" Color="Color.Inherit" Underline="Underline.Hover">@name</MudLink>
+                    @(i > 0 ? MusicManager.Core.Catalog.ArtistLine.Separator : "")
+                    var avatar = SongInfo.ArtistImage(name, Song.ArtistMbId(i));
+                    if (Song.LinkArtists)
+                    {
+                        <MudLink Href="@TrackGrid.ArtistHref(name)" Typo="Typo.inherit" Color="Color.Inherit" Underline="Underline.Hover"><img @key="avatar" class="artist-avatar" src="@avatar" alt="" loading="lazy" onerror="this.classList.add('missing')" />@name</MudLink>
+                    }
+                    else
+                    {
+                        <span><img @key="avatar" class="artist-avatar" src="@avatar" alt="" loading="lazy" onerror="this.classList.add('missing')" />@name</span>
+                    }
                 }
             }
             else

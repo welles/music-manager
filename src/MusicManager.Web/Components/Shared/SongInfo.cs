@@ -17,6 +17,11 @@ public sealed record SongInfo
     /// <summary>Individual artists; with <see cref="LinkArtists"/> each one links to its library page.</summary>
     public IReadOnlyList<string> Artists { get; init; } = [];
 
+    /// <summary>MusicBrainz IDs at the positions of <see cref="Artists"/> (null where unknown), for their pictures.</summary>
+    public IReadOnlyList<string?> ArtistMbIds { get; init; } = [];
+
+    public string? ArtistMbId(int index) => index < ArtistMbIds.Count ? ArtistMbIds[index] : null;
+
     public bool LinkArtists { get; init; }
 
     public string? Album { get; init; }
@@ -53,6 +58,23 @@ public sealed record SongInfo
 
     /// <summary>Additional labelled fields of one place (e.g. how a candidate was recognised).</summary>
     public IReadOnlyList<(string Label, string Value)> Extra { get; init; } = [];
+
+    /// <summary>
+    /// The small round picture next to an artist's name. Without a picture the request fails (no placeholder) and the
+    /// page drops the image (<c>onerror</c>); with the MusicBrainz ID the lookup finds the right artist.
+    /// </summary>
+    public static string ArtistImage(string name, string? mbArtistId = null) =>
+        $"api/artists/image?name={Uri.EscapeDataString(name)}{(mbArtistId == null ? "" : $"&mbid={mbArtistId}")}&size=64&placeholder=false";
+
+    /// <summary>The MusicBrainz ID inside a catalog artist ID ("ar-&lt;mbid&gt;"), if it has one.</summary>
+    private static string? MbIdOf(string artistId) =>
+        artistId.StartsWith(Core.Catalog.CatalogIds.ArtistPrefix, StringComparison.Ordinal) && Guid.TryParse(artistId[Core.Catalog.CatalogIds.ArtistPrefix.Length..], out _)
+            ? artistId[Core.Catalog.CatalogIds.ArtistPrefix.Length..]
+            : null;
+
+    /// <summary>MusicBrainz IDs of a library track's artists, when the lists line up.</summary>
+    private static IReadOnlyList<string?> MbIds(LibraryTrack t) =>
+        t.Artists.Count > 0 && t.MbArtistIds.Count == t.Artists.Count ? t.MbArtistIds.Select(id => Guid.TryParse(id, out _) ? id : null).ToList() : [];
 
     public string? ArtistLine => Artists.Count > 0 ? string.Join(Core.Catalog.ArtistLine.Separator, Artists) : Artist;
 
@@ -100,6 +122,7 @@ public sealed record SongInfo
         Title = t.Title ?? System.IO.Path.GetFileName(t.RelativePath),
         Artist = t.Artist,
         Artists = t.ArtistNames,
+        ArtistMbIds = MbIds(t),
         LinkArtists = true,
         Album = t.Album,
         AlbumHref = t.Album == null ? null : TrackGrid.AlbumHref(t),
@@ -119,6 +142,7 @@ public sealed record SongInfo
         Title = s.Title,
         Artist = s.ArtistLine,
         Artists = s.Artists.Select(a => a.Name).ToList(),
+        ArtistMbIds = s.Artists.Select(a => MbIdOf(a.Id)).ToList(),
         LinkArtists = true,
         Album = s.Album.Name,
         Duration = FormatLength(s.Duration),
