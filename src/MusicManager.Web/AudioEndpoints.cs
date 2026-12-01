@@ -67,7 +67,8 @@ public static class AudioEndpoints
         });
 
         // Artist image (filled by the artist image service; placeholder until then).
-        // placeholder=false: 404 instead of the note while there is none (the small pictures beside names then vanish).
+        // placeholder=false: 404 instead of the note while there is none (the small pictures beside names then vanish),
+        // with "X-Artist-Image: pending" while the lookup is still to come.
         app.MapGet("/api/artists/image", async (string name, string? mbid, int? size, bool? placeholder, ArtistImageService images, ThumbnailCache thumbnails,
             MediaCatalog catalog, HttpContext http, CancellationToken ct) =>
         {
@@ -87,6 +88,8 @@ public static class AudioEndpoints
             {
                 // A plain 404, not the not-found page: these are asked for by the dozen.
                 if (http.Features.Get<Microsoft.AspNetCore.Diagnostics.IStatusCodePagesFeature>() is { } statusPages) statusPages.Enabled = false;
+                // Still being looked up: the app asks again soon instead of waiting as for an artist without a picture.
+                if (images.IsPending(name)) http.Response.Headers["X-Artist-Image"] = "pending";
                 return Results.NotFound();
             }
 
