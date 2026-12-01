@@ -62,14 +62,15 @@ class Updater(
     private val _state = MutableStateFlow<UpdateState>(UpdateState.Idle)
     val state: StateFlow<UpdateState> = _state.asStateFlow()
 
-    private val prefs = context.getSharedPreferences("update", Context.MODE_PRIVATE)
-    private val _dismissed = MutableStateFlow(prefs.getInt(KEY_DISMISSED, 0))
+    private val _dismissed = MutableStateFlow(0)
 
-    /** The version whose offer was put off with "Später": the library hides the offer until a newer one comes. */
+    /**
+     * The version whose offer was put off with "Später": the library hides the offer until the app starts again or a
+     * newer version comes.
+     */
     val dismissed: StateFlow<Int> = _dismissed.asStateFlow()
 
     fun dismiss(release: AppRelease) {
-        prefs.edit().putInt(KEY_DISMISSED, release.versionCode).apply()
         _dismissed.value = release.versionCode
     }
 
@@ -179,8 +180,6 @@ class Updater(
     }
 
     companion object {
-        private const val KEY_DISMISSED = "dismissed_version"
-
         /** Set by the app, so the receiver reaches the one updater. */
         @Volatile
         internal var instance: Updater? = null
