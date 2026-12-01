@@ -1,6 +1,8 @@
 package dev.welles.musicmanager.feature.player.ui
 
 import dev.welles.musicmanager.core.ui.ArtistLine
+import dev.welles.musicmanager.feature.player.PlayerSettings
+import dev.welles.musicmanager.feature.player.ReplayGain
 import androidx.compose.animation.core.animate
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -16,6 +18,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -73,6 +76,8 @@ import dev.welles.musicmanager.core.ui.Cover
 import dev.welles.musicmanager.core.ui.formatDuration
 import dev.welles.musicmanager.feature.player.PlayerConnection
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -88,7 +93,10 @@ fun NowPlayingScreen(
     onOpenArtist: (String) -> Unit,
     /** Outlives this screen: reports and their "Rückgängig" go on when the player is closed. */
     actionScope: CoroutineScope,
+    playerSettings: Flow<PlayerSettings>,
 ) {
+    // Null until read: the badge would otherwise show the defaults for a moment.
+    val settings by remember(playerSettings) { playerSettings.map<PlayerSettings, PlayerSettings?> { it } }.collectAsStateWithLifecycle(null)
     val state by connection.state.collectAsStateWithLifecycle()
     val favorites by connection.favorites.collectAsStateWithLifecycle()
     val song = state.song
@@ -186,7 +194,10 @@ fun NowPlayingScreen(
                 Spacer(Modifier.weight(1f))
                 Text(formatDuration(state.durationMs / 1000), style = MaterialTheme.typography.labelMedium)
             }
-            Row(Modifier.fillMaxWidth().padding(vertical = 16.dp), horizontalArrangement = Arrangement.SpaceBetween,
+            Box(Modifier.heightIn(min = 28.dp), contentAlignment = Alignment.Center) {
+                settings?.let { ReplayGainBadge(ReplayGain.status(song.replayGain?.trackGain, song.replayGain?.trackPeak, it)) }
+            }
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 16.dp), horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = connection::toggleShuffle) {
                     Icon(Icons.Default.Shuffle, "Zufallswiedergabe", tint = toggled(state.shuffle))
