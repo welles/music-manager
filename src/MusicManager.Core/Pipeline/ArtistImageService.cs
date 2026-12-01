@@ -156,7 +156,9 @@ public sealed class ArtistImageService(
         {
             (string Name, string? MbId) item;
             var prefetched = false;
-            var paused = DateTimeOffset.UtcNow < _prefetchPausedUntil;
+            // Read once: two clock reads could give a negative delay at the end of a pause.
+            var pause = _prefetchPausedUntil - DateTimeOffset.UtcNow;
+            var paused = pause > TimeSpan.Zero;
             if (!_queue.Reader.TryRead(out item))
             {
                 if (paused || !_prefetch.Reader.TryRead(out item))
@@ -165,7 +167,7 @@ public sealed class ArtistImageService(
                     using var wake = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
                     await Task.WhenAny(
                         _queue.Reader.WaitToReadAsync(wake.Token).AsTask(),
-                        paused ? Task.Delay(_prefetchPausedUntil - DateTimeOffset.UtcNow, wake.Token) : _prefetch.Reader.WaitToReadAsync(wake.Token).AsTask());
+                        paused ? Task.Delay(pause, wake.Token) : _prefetch.Reader.WaitToReadAsync(wake.Token).AsTask());
                     wake.Cancel();
                     stoppingToken.ThrowIfCancellationRequested();
                     continue;

@@ -92,8 +92,9 @@ public sealed class SpotifyClient(HttpClient http, IOptions<MusicManagerOptions>
         using var request = new HttpRequestMessage(HttpMethod.Get, $"https://api.spotify.com/v1/search?type=artist&limit=5&q={Uri.EscapeDataString(name)}");
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await TokenAsync(ct));
         using var response = await http.SendAsync(request, ct);
-        // An error (rate limit, Spotify down) is not "no picture": that would be kept for a month.
-        response.EnsureSuccessStatusCode();
+        // A rate limit or Spotify down is not "no picture" (that would be kept for a month); a rejected search is.
+        if ((int)response.StatusCode == 429 || (int)response.StatusCode >= 500) response.EnsureSuccessStatusCode();
+        if (!response.IsSuccessStatusCode) return null;
         using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
         foreach (var a in doc.RootElement.GetProperty("artists").GetProperty("items").EnumerateArray())
         {
