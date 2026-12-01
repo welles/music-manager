@@ -381,6 +381,7 @@ private fun MainScreen(container: AppContainer, onOpenSetup: () -> Unit) {
                 onOpenAlbum = context.openAlbum,
                 onOpenArtist = context.openArtist,
                 actionScope = scope,
+                playerSettings = container.playerSettings.settings,
             )
             }
         }
