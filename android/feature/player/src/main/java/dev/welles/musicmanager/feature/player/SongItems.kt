@@ -24,6 +24,13 @@ object SongItems {
     const val SUBTITLE_LINK = "androidx.car.app.mediaextensions.KEY_SUBTITLE_LINK_MEDIA_ID"
     const val DESCRIPTION_LINK = "androidx.car.app.mediaextensions.KEY_DESCRIPTION_LINK_MEDIA_ID"
 
+    /**
+     * `MediaDescriptionCompat.EXTRA_DOWNLOAD_STATUS` with `STATUS_DOWNLOADED`: Android Auto shows its "downloaded" mark
+     * beside such a song, in lists, the queue and "now playing".
+     */
+    const val DOWNLOAD_STATUS = "android.media.extra.DOWNLOAD_STATUS"
+    private const val STATUS_DOWNLOADED = 2L
+
     fun uri(songId: String): Uri = "$SCHEME://song/$songId".toUri()
 
     fun songId(uri: Uri): String? = if (uri.scheme == SCHEME && uri.host == SONG) uri.lastPathSegment else null
@@ -66,6 +73,17 @@ object SongItems {
         val text = item?.mediaMetadata?.extras?.getString(SONG) ?: return null
         cache.get(text)?.let { return it }
         return runCatching { json.decodeFromString<Song>(text) }.getOrNull()?.also { cache.put(text, it) }
+    }
+
+    /** Whether [item] carries the mark of a song on the phone ([withOffline]). */
+    fun isOffline(item: MediaItem): Boolean = item.mediaMetadata.extras?.getLong(DOWNLOAD_STATUS) == STATUS_DOWNLOADED
+
+    /** [item] with or without the mark of a song on the phone; the item itself when that is already so. */
+    fun withOffline(item: MediaItem, offline: Boolean): MediaItem {
+        if (isOffline(item) == offline) return item
+        val extras = Bundle(item.mediaMetadata.extras ?: Bundle.EMPTY)
+        if (offline) extras.putLong(DOWNLOAD_STATUS, STATUS_DOWNLOADED) else extras.remove(DOWNLOAD_STATUS)
+        return item.buildUpon().setMediaMetadata(item.mediaMetadata.buildUpon().setExtras(extras).build()).build()
     }
 
     /** Items from a controller arrive without their URI (it is not sent over); the ID is enough to rebuild it. */

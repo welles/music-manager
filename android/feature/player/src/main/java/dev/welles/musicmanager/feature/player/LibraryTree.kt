@@ -22,6 +22,8 @@ class LibraryTree(
     private val packageName: String,
     /** The songs kept on the phone, most recently played first: a folder that plays without the server. */
     private val offlineSongs: () -> List<Song> = { emptyList() },
+    /** Whether the song is on the phone: the car marks it in the lists. */
+    private val isOffline: (songId: String) -> Boolean = { false },
 ) {
     /** The tabs of the car; Android Auto shows at most four. */
     fun tabs(): List<MediaItem> = listOf(
@@ -204,7 +206,9 @@ class LibraryTree(
     private fun songItem(folder: String, song: Song): MediaItem {
         val item = SongItems.mediaItem(song)
         // Without the song's JSON: lists for the car are limited in size, and the queue is made from the IDs anyway.
-        val metadata = item.mediaMetadata.buildUpon().setExtras(null).setSupportedCommands(SONG_ACTIONS).build()
+        // Only the mark of a song on the phone.
+        val extras = if (isOffline(song.id)) Bundle().apply { putLong(SongItems.DOWNLOAD_STATUS, 2L) } else null
+        val metadata = item.mediaMetadata.buildUpon().setExtras(extras).setSupportedCommands(SONG_ACTIONS).build()
         return item.buildUpon().setMediaId("$folder$SEP${song.id}").setMediaMetadata(metadata).build()
     }
 
