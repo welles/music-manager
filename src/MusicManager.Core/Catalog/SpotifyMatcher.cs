@@ -101,6 +101,6 @@ public sealed partial class SpotifyMatcher
     [GeneratedRegex(@"\s[-–]\s.*\b(remaster(ed)?|mono|stereo)\b.*$|[\(\[][^\)\]]*\bremaster(ed)?\b[^\)\]]*[\)\]]", RegexOptions.IgnoreCase)]
     private static partial Regex RemasterSuffix();
 
-    [GeneratedRegex(@"\s*(?:,|&|\bfeat\.?|\bft\.?|\band\b|\bx\b)\s*", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"\s*(?:,|&|•|\bfeat\.?|\bft\.?|\band\b|\bx\b)\s*", RegexOptions.IgnoreCase)]
     private static partial Regex ArtistSeparator();
 }
