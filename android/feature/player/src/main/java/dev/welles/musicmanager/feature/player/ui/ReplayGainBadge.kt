@@ -85,8 +85,8 @@ fun ReplayGainBadge(status: ReplayGainStatus, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun Preamp(db: Double) {
-    if (db != 0.0) Text("Vorverstärkung: ${db(db)}")
+private fun Preamp(value: Double) {
+    if (value != 0.0) Text("Vorverstärkung: ${db(value)}")
 }
 
 /** "−7,3 dB", "+1,5 dB", "0 dB"; "stumm" when nothing is left. */

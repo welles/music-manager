@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -191,7 +192,7 @@ fun NowPlayingScreen(
                 Spacer(Modifier.weight(1f))
                 Text(formatDuration(state.durationMs / 1000), style = MaterialTheme.typography.labelMedium)
             }
-            Box(Modifier.height(28.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.heightIn(min = 28.dp), contentAlignment = Alignment.Center) {
                 settings?.let { ReplayGainBadge(ReplayGain.status(song.replayGain?.trackGain, song.replayGain?.trackPeak, it)) }
             }
             Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 16.dp), horizontalArrangement = Arrangement.SpaceBetween,
