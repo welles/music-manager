@@ -1,5 +1,16 @@
 package dev.welles.musicmanager.feature.player
 
+import android.util.Log
+import androidx.media3.common.Timeline
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.CacheWriter
+import dev.welles.musicmanager.core.api.Song
+import java.io.IOException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.job
+import kotlinx.coroutines.currentCoroutineContext
 import android.app.PendingIntent
 import android.content.Intent
 import android.net.ConnectivityManager
@@ -75,10 +86,20 @@ class PlaybackService : MediaLibraryService() {
     private var settings = PlayerSettings()
 
     /**
-     * The stream URL each song got when it was first loaded. Seeks and reconnects reopen the same URL: a network change
-     * in the middle of a song must not switch from the original file to a transcode (or back) at some byte offset.
+     * The cache key (song and quality) each song got when it was first loaded. Seeks and reconnects reopen the same
+     * stream: a network change in the middle of a song must not switch from the original file to a transcode (or back)
+     * at some byte offset. A song kept complete on the phone plays from there, in whatever quality it was kept.
      */
-    private val streams = ConcurrentHashMap<String, Uri>()
+    private val streams = ConcurrentHashMap<String, String>()
+
+    /** Audio through the offline cache: what is played (and preloaded) stays on the phone. */
+    private lateinit var cached: CacheDataSource.Factory
+
+    /** Loads the next songs of the queue into the cache, one after another. */
+    private var preloadJob: Job? = null
+
+    /** The song that was playing: played through, it is in the cache completely. */
+    private var previous: Song? = null
 
     /** What the tracker had saved for the song that becomes current when a saved queue comes back. */
     private var restoredTracker: TrackerState? = null
@@ -112,9 +133,12 @@ class PlaybackService : MediaLibraryService() {
         }
 
         val http = OkHttpDataSource.Factory(deps.httpClient)
-        val resolving = ResolvingDataSource.Factory(http) { spec ->
-            SongItems.songId(spec.uri)?.let { id -> spec.withUri(streams.computeIfAbsent(id, ::streamUri)) } ?: spec
-        }
+        cached = CacheDataSource.Factory()
+            .setCache(deps.offline.cache)
+            .setUpstreamDataSourceFactory(http)
+            // A broken cache file is read from the server instead.
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+        val resolving = ResolvingDataSource.Factory(cached, ::resolve)
         player = ExoPlayer.Builder(this)
             .setMediaSourceFactory(DefaultMediaSourceFactory(resolving))
             .setAudioAttributes(
@@ -159,7 +183,11 @@ class PlaybackService : MediaLibraryService() {
         }
         // The connection display beside the player follows the pings.
         connectionJob = scope.launch { connection.reading.collect { updateButtons() } }
-        scope.launch { restoreQueue() }
+        scope.launch {
+            // Parts of songs skipped last time; before anything plays, as a part may be written while playing.
+            withContext(Dispatchers.IO) { deps.offline.removeIncomplete(except = emptySet()) }
+            restoreQueue()
+        }
         deps.playReporter.flush()
     }
 
@@ -177,6 +205,7 @@ class PlaybackService : MediaLibraryService() {
         tracker.onPlaying(false)
         saveQueueNow()
         settingsJob?.cancel()
+        preloadJob?.cancel()
         favoritesJob?.cancel()
         connectionJob?.cancel()
         connection.stop()
@@ -185,11 +214,70 @@ class PlaybackService : MediaLibraryService() {
         super.onDestroy()
     }
 
-    /** The stream URL of a song: the original on Wi-Fi, the chosen quality on mobile data. */
-    private fun streamUri(songId: String): Uri {
+    /**
+     * Where a song's audio comes from: its complete copy on the phone, or the stream in the quality the song got when it
+     * was first loaded (the original on Wi-Fi, the chosen quality on mobile data). The key names it in the cache.
+     */
+    private fun resolve(spec: DataSpec): DataSpec {
+        val id = SongItems.songId(spec.uri) ?: return spec
+        val key = deps.offline.completeKey(id) ?: streams.computeIfAbsent(id) { OfflineCache.key(id, currentQuality()) }
+        val quality = OfflineCache.qualityOf(key)
+        return spec.buildUpon().setUri(deps.api.streamUrl(id, quality.format, quality.kbps).toString().toUri()).setKey(key).build()
+    }
+
+    private fun currentQuality(): StreamQuality {
         val metered = getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered ?: true
-        val quality = if (metered) settings.mobileQuality else StreamQuality.Original
-        return deps.api.streamUrl(songId, quality.format, quality.kbps).toString().toUri()
+        return if (metered) settings.mobileQuality else StreamQuality.Original
+    }
+
+    /** The playing song and the next ones, in the order they will play (shuffle and repeat included). */
+    private fun upcoming(count: Int): List<Song> {
+        val timeline = player.currentTimeline
+        var index = player.currentMediaItemIndex
+        val songs = mutableListOf<Song>()
+        while (index != C.INDEX_UNSET && index < timeline.windowCount && songs.size <= count) {
+            SongItems.song(player.getMediaItemAt(index))?.takeIf { s -> songs.none { it.id == s.id } }?.let(songs::add)
+            index = timeline.getNextWindowIndex(index, player.repeatMode.takeIf { it != Player.REPEAT_MODE_ONE } ?: Player.REPEAT_MODE_OFF,
+                player.shuffleModeEnabled)
+            if (index == player.currentMediaItemIndex) break
+        }
+        return songs
+    }
+
+    /**
+     * Loads the playing song and the next [PlayerSettings.preloadCount] ones completely into the cache, one after
+     * another (only what is missing); starts over whenever the queue or the playing song changes. Stops at the first
+     * song that cannot be loaded (no server): the next change tries again.
+     */
+    private fun preload() {
+        preloadJob?.cancel()
+        val songs = upcoming(settings.preloadCount)
+        if (songs.isEmpty()) return
+        val keep = songs.map { it.id }.toSet()
+        val limit = settings.offlineLimitBytes
+        preloadJob = scope.launch {
+            for (song in songs) {
+                if (deps.offline.completeKey(song.id) != null) continue
+                val loaded = withContext(Dispatchers.IO) { load(song) } ?: break
+                withContext(Dispatchers.IO) { deps.offline.completed(song, loaded, limit, keep) }
+            }
+        }
+    }
+
+    /** Loads one song into the cache; its key, or null when it failed or was cancelled. */
+    private suspend fun load(song: Song): String? {
+        val spec = resolve(DataSpec.Builder().setUri(SongItems.uri(song.id)).build())
+        val writer = CacheWriter(cached.createDataSource(), spec, null, null)
+        val cancel = currentCoroutineContext().job.invokeOnCompletion { writer.cancel() }
+        return try {
+            writer.cache()
+            spec.key
+        } catch (e: IOException) {
+            Log.i("PlaybackService", "Preloading ${song.id} stopped: ${e.message}")
+            null
+        } finally {
+            cancel.dispose()
+        }
     }
 
     /**
@@ -338,10 +426,21 @@ class PlaybackService : MediaLibraryService() {
             tracker.onItem(mediaItem?.mediaId, (song?.duration ?: 0) * 1000L, player.isPlaying)
             tracker.restore(restoredTracker)
             restoredTracker = null
+            // The song before may now be complete in the cache (played to the end while preloading could not write it).
+            val prev = previous
+            val prevKey = prev?.let { streams[it.id] }
+            if (prev != null && prevKey != null) {
+                val keep = upcoming(settings.preloadCount).map { it.id }.toSet()
+                val limit = settings.offlineLimitBytes
+                scope.launch(Dispatchers.IO) { deps.offline.completed(prev, prevKey, limit, keep) }
+            }
+            previous = song
             // Only the current and the next song keep their stream; others decide again when they come.
             val keep = setOfNotNull(mediaItem?.mediaId, player.nextMediaItemIndex.takeIf { it != C.INDEX_UNSET }?.let { player.getMediaItemAt(it).mediaId })
             streams.keys.retainAll(keep)
             saveQueue()
+            mediaItem?.mediaId?.let { id -> scope.launch(Dispatchers.IO) { deps.offline.played(id) } }
+            preload()
         }
 
         override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
@@ -369,12 +468,22 @@ class PlaybackService : MediaLibraryService() {
             if (isPlaying) handler.postDelayed(ticker, TICK_MS) else saveQueue()
         }
 
-        override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) = saveQueue()
+        // The next songs change with the order: they are preloaded anew.
+        override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
+            saveQueue()
+            preload()
+        }
 
-        override fun onRepeatModeChanged(repeatMode: Int) = saveQueue()
+        override fun onRepeatModeChanged(repeatMode: Int) {
+            saveQueue()
+            preload()
+        }
 
-        override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
-            if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) saveQueue()
+        override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+            if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) {
+                saveQueue()
+                preload()
+            }
         }
     }
 

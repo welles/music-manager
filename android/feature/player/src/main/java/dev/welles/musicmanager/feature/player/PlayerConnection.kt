@@ -34,7 +34,13 @@ data class PlayerState(
  * The screens' side of the player: a [MediaController] connected to [PlaybackService] while the app is visible
  * ([connect] in onStart, [release] in onStop). Commands given before it is connected run once it is.
  */
-class PlayerConnection(private val context: Context, private val api: MusicManagerApi, val actions: SongActions) {
+class PlayerConnection(
+    private val context: Context,
+    private val api: MusicManagerApi,
+    val actions: SongActions,
+    /** The songs kept on the phone (for the offline mark in the lists). */
+    val offline: OfflineCache,
+) {
     private var future: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
     private val waiting = mutableListOf<(MediaController) -> Unit>()

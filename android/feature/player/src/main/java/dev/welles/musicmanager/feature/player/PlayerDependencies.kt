@@ -9,6 +9,9 @@ interface PlayerDependencies {
     val httpClient: OkHttpClient
     val playerSettings: PlayerSettingsStore
 
+    /** The songs kept on the phone; one per process (Media3's cache allows one instance per folder). */
+    val offline: OfflineCache
+
     /** Favorites and reports, shared with the screens. */
     val songActions: SongActions
 

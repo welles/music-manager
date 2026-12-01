@@ -5,6 +5,7 @@ import dev.welles.musicmanager.core.api.AuthInterceptor
 import dev.welles.musicmanager.core.api.MusicManagerApi
 import dev.welles.musicmanager.core.api.ServerConfig
 import dev.welles.musicmanager.core.api.ServerConfigStore
+import dev.welles.musicmanager.feature.player.OfflineCache
 import dev.welles.musicmanager.feature.player.PlayerConnection
 import dev.welles.musicmanager.feature.player.PlayerDependencies
 import dev.welles.musicmanager.feature.player.PlayerHost
@@ -45,6 +46,8 @@ class AppContainer(app: Application) : PlayerDependencies {
 
     override val playerSettings = PlayerSettingsStore(app)
 
+    override val offline by lazy { OfflineCache(app) }
+
     /**
      * Images: the server's with the app's client (keys, no redirects); others (Cover Art Archive, which redirects to
      * archive.org, and the CDNs of Spotify and Deezer) with a plain client that follows redirects and sends no keys.
@@ -67,7 +70,7 @@ class AppContainer(app: Application) : PlayerDependencies {
     override val songActions = SongActions(api)
 
     /** The screens' connection to the playback service (connected while the app is visible). */
-    val player = PlayerConnection(app, api, songActions)
+    val player = PlayerConnection(app, api, songActions, offline)
 
     val updater = Updater(app, scope, api, httpClient, BuildConfig.VERSION_CODE, enabled = !BuildConfig.DEBUG).also(Updater::register)
 }
