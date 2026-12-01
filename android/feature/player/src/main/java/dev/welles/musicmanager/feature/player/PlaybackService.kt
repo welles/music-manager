@@ -53,6 +53,8 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.guava.future
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.NonCancellable
 
 /**
  * Plays in the background: ExoPlayer with the app's HTTP client (keys and Cloudflare token), ReplayGain as the player's
@@ -275,13 +277,16 @@ class PlaybackService : MediaLibraryService() {
         preloadJob = scope.launch(Dispatchers.IO) {
             // The run before must have let go of its song first: while it still holds it, the cache would hand this
             // run the song without keeping it (it is skipped then, though it is the next one).
-            before?.join()
+            // Not cancellable: a run cancelled while waiting would let the next one start before the old one ended.
+            withContext(NonCancellable) { before?.join() }
             val offline = deps.offline
             // Songs played through first: their audio is complete, but not owned yet, so the cleanup would take it.
             while (true) {
                 val (song, key) = played.poll() ?: break
                 offline.completed(song, key, limit, keep)
             }
+            // Cancelled meanwhile: the cleanup below would go by the old queue.
+            ensureActive()
             // Parts of songs that are neither playing nor next (skipped ones) do not wait for the next start.
             offline.removeIncomplete(except = setOfNotNull(current?.id) + next.map { it.id } + streams.keys)
             offline.trim(limit, keep)
@@ -292,13 +297,13 @@ class PlaybackService : MediaLibraryService() {
                     else -> have ?: OfflineCache.key(song.id, mobile)
                 }
                 if (have == want) continue
-                when (load(song, want)) {
-                    // Not complete though loaded: someone else (the player, buffering it ahead) held it meanwhile.
-                    Loaded.Done -> if (!offline.completed(song, want, limit, keep) && load(song, want) == Loaded.Done)
-                        offline.completed(song, want, limit, keep)
-                    Loaded.Missing -> continue
-                    Loaded.Unreachable -> break
+                // Not complete though loaded: someone else (the player, buffering it ahead) held it meanwhile; once more.
+                var result = load(song, want)
+                if (result == Loaded.Done && !offline.completed(song, want, limit, keep)) {
+                    result = load(song, want)
+                    if (result == Loaded.Done) offline.completed(song, want, limit, keep)
                 }
+                if (result == Loaded.Unreachable) break
             }
         }
     }
@@ -314,6 +319,8 @@ class PlaybackService : MediaLibraryService() {
         }
         // CacheWriter blocks; cancelling the coroutine must stop the download, not wait for its end.
         val watcher = launch { try { awaitCancellation() } finally { writer.cancel() } }
+        // Cancelled before the watcher ran: it never will, and nothing would stop the download.
+        ensureActive()
         try {
             writer.cache()
             Loaded.Done
