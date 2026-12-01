@@ -93,8 +93,19 @@ jobs:
         run: |
           mkdir -p ../android-dist
           cp app/build/outputs/apk/release/app-release.apk ../android-dist/music-manager.apk
-          printf '{"versionCode": %s, "versionName": "%s"}\n' "${{ steps.version.outputs.code }}" "${{ steps.version.outputs.name }}" \
-            > ../android-dist/version.json
+          # The app's changes (feat/fix commits that touched android/), newest first, each with the
+          # versionCode it brought, so the app shows what is new since its own version.
+          git log -n 60 --format=%s -- . | python3 -c '
+          import json, re, sys
+          code, name = int(sys.argv[1]), sys.argv[2]
+          changes = []
+          for i, subject in enumerate(sys.stdin.read().splitlines()):
+              m = re.match(r"(feat|fix)(\([^)]*\))?!?:\s*(.+)", subject)
+              if m:
+                  text = m.group(3).strip()
+                  changes.append({"versionCode": code - i, "text": text[:1].upper() + text[1:]})
+          print(json.dumps({"versionCode": code, "versionName": name, "changes": changes[:30]}, ensure_ascii=False))
+          ' "${{ steps.version.outputs.code }}" "${{ steps.version.outputs.name }}" > ../android-dist/version.json
           cat ../android-dist/version.json
 
       - uses: actions/upload-artifact@v5

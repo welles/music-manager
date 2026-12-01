@@ -80,7 +80,7 @@ fun SettingsScreen(container: AppContainer, onOpenSetup: () -> Unit, onBack: () 
             HorizontalDivider()
             Text("App", style = MaterialTheme.typography.titleMedium)
             Text("Version ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", style = MaterialTheme.typography.bodyMedium)
-            UpdateBanner(container.updater)
+            UpdateBanner(container.updater, dismissible = false)
         }
     }
 }

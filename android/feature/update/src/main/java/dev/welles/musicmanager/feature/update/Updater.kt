@@ -62,6 +62,20 @@ class Updater(
     private val _state = MutableStateFlow<UpdateState>(UpdateState.Idle)
     val state: StateFlow<UpdateState> = _state.asStateFlow()
 
+    private val prefs = context.getSharedPreferences("update", Context.MODE_PRIVATE)
+    private val _dismissed = MutableStateFlow(prefs.getInt(KEY_DISMISSED, 0))
+
+    /** The version whose offer was put off with "Später": the library hides the offer until a newer one comes. */
+    val dismissed: StateFlow<Int> = _dismissed.asStateFlow()
+
+    fun dismiss(release: AppRelease) {
+        prefs.edit().putInt(KEY_DISMISSED, release.versionCode).apply()
+        _dismissed.value = release.versionCode
+    }
+
+    /** What [release] brings over this app, newest first. */
+    fun changesSinceInstalled(release: AppRelease) = release.changes.filter { it.versionCode > currentVersionCode }
+
     private val apkFile get() = File(context.cacheDir, "update/music-manager.apk")
 
     /** Asks the server for its app version; quietly stays idle when it cannot be reached. */
@@ -168,6 +182,8 @@ class Updater(
     }
 
     companion object {
+        private const val KEY_DISMISSED = "dismissed_version"
+
         /** Set by the app, so the receiver reaches the one updater. */
         @Volatile
         internal var instance: Updater? = null
