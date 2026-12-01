@@ -32,7 +32,7 @@
 {
     var selected = _selection.TryGetValue(group.Key, out var chosen) ? chosen : (A: group.Entries[0].Id, B: group.Entries[1].Id);
     <MudPaper Outlined="true" Class="pa-3 mb-3">
-        <MudText Typo="Typo.subtitle1"><b>@group.Entries[0].Artist – @group.Entries[0].Title</b></MudText>
+        <MudText Typo="Typo.subtitle1"><b>@MusicManager.Core.Catalog.ArtistLine.Format(group.Entries[0].Artist, group.Entries[0].Artists) – @group.Entries[0].Title</b></MudText>
         <MudText Typo="Typo.caption" Class="d-block mb-2" Style="opacity:.75">@string.Join(" · ", group.Reasons)</MudText>
 
         <MudSimpleTable Dense="true" Hover="true">

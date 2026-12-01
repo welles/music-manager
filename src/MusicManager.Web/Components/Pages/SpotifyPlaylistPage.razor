@@ -125,7 +125,7 @@
                 return new Row(t.Position, SongInfo.From(track), track);
             return new Row(t.Position, new SongInfo
             {
-                Title = t.Title, Artist = string.Join(", ", t.Artists), Artists = t.Artists, Album = t.Album,
+                Title = t.Title, Artist = string.Join(MusicManager.Core.Catalog.ArtistLine.Separator, t.Artists), Artists = t.Artists, Album = t.Album,
                 Duration = SongInfo.FormatLength(t.DurationMs / 1000.0), CoverUrl = t.ImageUrl,
             }, null);
         }).ToList();

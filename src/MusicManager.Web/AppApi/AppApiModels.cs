@@ -113,11 +113,11 @@ public sealed class AppMapper(UserDataSnapshot user, IReadOnlySet<string> report
     {
         Id = s.Id,
         Title = s.Title,
-        Artist = s.DisplayArtist ?? CatalogSnapshot.UnknownArtist,
+        Artist = s.ArtistLine ?? CatalogSnapshot.UnknownArtist,
         Artists = Refs(s.Artists),
         AlbumId = s.Album.Id,
         Album = s.Album.Name,
-        AlbumArtist = s.DisplayAlbumArtist ?? CatalogSnapshot.UnknownArtist,
+        AlbumArtist = s.AlbumArtistLine ?? CatalogSnapshot.UnknownArtist,
         Track = s.TrackNumber,
         Disc = s.DiscNumber,
         Year = s.Year,
@@ -137,7 +137,7 @@ public sealed class AppMapper(UserDataSnapshot user, IReadOnlySet<string> report
     {
         Id = a.Id,
         Name = a.Name,
-        Artist = a.DisplayArtist ?? CatalogSnapshot.UnknownArtist,
+        Artist = a.ArtistLine ?? CatalogSnapshot.UnknownArtist,
         ArtistId = a.ArtistId,
         Year = a.Year,
         SongCount = a.Songs.Count,
