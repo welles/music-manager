@@ -133,7 +133,8 @@ class PlaybackService : MediaLibraryService() {
             deps.playReporter.report(songId, event, at)
             // The tracker's state on disk must know about it, or a hard kill would report the play again.
             saveQueue()
-            if (event == PlayEvent.Played) updateCounted()
+            // Not for a song counted at the moment it is left (the tracker checks it once more): that would flash.
+            if (event == PlayEvent.Played && songId == player.currentMediaItem?.mediaId) updateCounted()
         }
 
         val http = OkHttpDataSource.Factory(deps.httpClient)
@@ -358,7 +359,8 @@ class PlaybackService : MediaLibraryService() {
         .build()
 
     /**
-     * Heart, report button and connection display beside the usual controls (notification, lock screen, car). The
+     * Heart, report button, connection display and play-counted mark beside the usual controls (notification, lock
+     * screen, car). The
      * display shows how fast the server answers, so a dead zone is visible before the music stops.
      */
     private fun buttons(): List<CommandButton> {
@@ -376,9 +378,10 @@ class PlaybackService : MediaLibraryService() {
                 .setSessionCommand(REPORT)
                 .setEnabled(song != null)
                 .build(),
-            countedButton(),
-            // Last: the phone's media controls show only the first two beside play; the car shows more.
+            // After the first two (the phone's media controls show those beside play); the car shows more, the
+            // connection display first, as it warns of a dead zone.
             connectionButton(),
+            countedButton(),
         )
     }
 
