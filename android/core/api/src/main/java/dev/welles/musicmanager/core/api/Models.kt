@@ -85,11 +85,7 @@ data class SearchResult(
 
 /** The app version the server brings along (built from the same commit as the server). */
 @Serializable
-data class AppRelease(val versionCode: Int, val versionName: String, val size: Long, val changes: List<AppChange> = emptyList())
-
-/** One change of the app, with the version that brought it (newest first in [AppRelease.changes]). */
-@Serializable
-data class AppChange(val versionCode: Int, val text: String)
+data class AppRelease(val versionCode: Int, val versionName: String, val size: Long)
 
 @Serializable
 data class ServerInfo(val apiVersion: Int, val serverVersion: String, val app: AppRelease? = null)

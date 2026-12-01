@@ -73,9 +73,6 @@ class Updater(
         _dismissed.value = release.versionCode
     }
 
-    /** What [release] brings over this app, newest first. */
-    fun changesSinceInstalled(release: AppRelease) = release.changes.filter { it.versionCode > currentVersionCode }
-
     private val apkFile get() = File(context.cacheDir, "update/music-manager.apk")
 
     /** Asks the server for its app version; quietly stays idle when it cannot be reached. */
