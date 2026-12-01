@@ -96,7 +96,9 @@ class MusicManagerApi(private val client: OkHttpClient, private val config: () -
     suspend fun album(id: String): Album = get("albums/$id")
     suspend fun song(id: String): Song = get("songs/$id")
     suspend fun search(query: String, limit: Int = 50): SearchResult = get("search", "q" to query, "limit" to limit)
-    suspend fun playlists(): List<Playlist> = get("playlists")
+    /** [timeoutMs]: give up after this long altogether (the car's list must not wait out a dead zone). */
+    suspend fun playlists(timeoutMs: Long? = null): List<Playlist> =
+        decode(send(Request.Builder().url(url("playlists")).build(), timeoutMs))
     suspend fun playlist(id: String): Playlist = get("playlists/$id")
 
     /** What the web app's overview shows: files per stage, queue, library, the latest files. */

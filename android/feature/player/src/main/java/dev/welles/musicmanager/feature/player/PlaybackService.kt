@@ -273,6 +273,11 @@ class PlaybackService : MediaLibraryService() {
         val mobile = settings.mobileQuality
         preloadJob = scope.launch(Dispatchers.IO) {
             val offline = deps.offline
+            // Songs played through first: their audio is complete, but not owned yet, so the cleanup would take it.
+            while (true) {
+                val (song, key) = played.poll() ?: break
+                offline.completed(song, key, limit, keep)
+            }
             // Parts of songs that are neither playing nor next (skipped ones) do not wait for the next start.
             offline.removeIncomplete(except = setOfNotNull(current?.id) + next.map { it.id } + streams.keys)
             offline.trim(limit, keep)
@@ -318,12 +323,17 @@ class PlaybackService : MediaLibraryService() {
         }
     }
 
-    /** The playing song is complete when played to the end (it was loaded by the player, see [preload]). */
+    /** Songs played to the end, waiting to be recorded as complete by the next preloading run. */
+    private val played = java.util.concurrent.ConcurrentLinkedQueue<Pair<Song, String>>()
+
+    /**
+     * The playing song is complete when played to the end (it was loaded by the player, see [preload]); recorded by
+     * the preloading run, before its cleanup of incomplete parts.
+     */
     private fun recordPlayed(song: Song?) {
         val key = song?.let { streams[it.id] } ?: return
-        val keep = upcoming(settings.preloadCount).map { it.id }.toSet()
-        val limit = settings.offlineLimitBytes
-        scope.launch(Dispatchers.IO) { deps.offline.completed(song, key, limit, keep) }
+        played += song to key
+        preload()
     }
 
     /**

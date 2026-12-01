@@ -1,6 +1,5 @@
 package dev.welles.musicmanager.feature.player
 
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.cancellation.CancellationException
 import android.os.Bundle
 import androidx.media3.common.MediaItem
@@ -155,7 +154,7 @@ class LibraryTree(
         api.artist(artist.id).albums.orEmpty().sortedByDescending { it.year ?: 0 }.take(ARTIST_ALBUMS).flatMap { api.album(it.id).songs.orEmpty() }
 
     private suspend fun serverPlaylists(): List<MediaItem> = runCatching {
-        withTimeoutOrNull(PLAYLISTS_TIMEOUT_MS) { api.playlists().map(::playlistItem) }.orEmpty()
+        api.playlists(PLAYLISTS_TIMEOUT_MS).map(::playlistItem)
     }.getOrElse { if (it is CancellationException) throw it else emptyList() }
 
     /** A song of a folder: from the phone in the offline folder (no server needed), otherwise from the server. */
