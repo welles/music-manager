@@ -31,7 +31,10 @@ private val kinds = listOf("smart" to "Music Manager", "user" to "Eigene", "spot
 @Composable
 fun PlaylistsScreen(context: LibraryContext, actions: @Composable RowScope.() -> Unit) {
     Scaffold(topBar = { TopAppBar(title = { Text("Playlists") }, actions = actions) }, contentWindowInsets = WindowInsets(0)) { padding ->
-        LoadContent(rememberLoad("playlists") { context.api.playlists() }, Modifier.padding(padding).fillMaxSize()) { playlists ->
+        Column(Modifier.padding(padding).fillMaxSize()) {
+        // The phone's own playlist first, and also when the server cannot be reached.
+        OfflineEntry(context, context.openOffline)
+        LoadContent(rememberLoad("playlists") { context.api.playlists() }, Modifier.fillMaxSize()) { playlists ->
             LazyColumn(Modifier.fillMaxSize()) {
                 for ((kind, label) in kinds) {
                     val group = playlists.filter { it.kind == kind }
@@ -53,6 +56,7 @@ fun PlaylistsScreen(context: LibraryContext, actions: @Composable RowScope.() ->
                     }
                 }
             }
+        }
         }
     }
 }

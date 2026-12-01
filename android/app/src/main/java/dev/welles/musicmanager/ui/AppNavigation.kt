@@ -1,5 +1,6 @@
 package dev.welles.musicmanager.ui
 
+import dev.welles.musicmanager.feature.library.OfflineScreen
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInVertically
@@ -87,6 +88,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 private object Routes {
+    const val OFFLINE = "offline"
     const val MAIN = "main"
     const val SETUP = "setup"
     const val LIBRARY = "library"
@@ -176,6 +178,7 @@ private fun MainScreen(container: AppContainer, onOpenSetup: () -> Unit) {
             openAlbum = { playerOpen = false; nav.navigate("album/$it") },
             openArtist = { playerOpen = false; nav.navigate("artist/$it") },
             openPlaylist = { nav.navigate("playlist/$it") },
+            openOffline = { nav.navigate(Routes.OFFLINE) },
             snackbar = snackbar,
             scope = scope,
         )
@@ -201,6 +204,7 @@ private fun MainScreen(container: AppContainer, onOpenSetup: () -> Unit) {
                     LibraryScreen(context, settingsAction, header = { UpdateBanner(container.updater, Modifier.padding(horizontal = 16.dp)) })
                 }
                 composable(Routes.PLAYLISTS) { PlaylistsScreen(context, settingsAction) }
+                composable(Routes.OFFLINE) { OfflineScreen(context, onBack = { nav.popBackStack() }) }
                 composable(Routes.SEARCH) { SearchScreen(context) }
                 composable(Routes.ADMIN) {
                     OverviewScreen(

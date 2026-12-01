@@ -1,5 +1,6 @@
 package dev.welles.musicmanager.feature.player
 
+import kotlin.coroutines.cancellation.CancellationException
 import android.os.Bundle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -16,7 +17,12 @@ import dev.welles.musicmanager.core.api.Song
  * their folders and songs, and the search. A song in a folder has the ID `<folder>|<song>`, so a tap plays the whole
  * folder from that song.
  */
-class LibraryTree(private val api: MusicManagerApi, private val packageName: String) {
+class LibraryTree(
+    private val api: MusicManagerApi,
+    private val packageName: String,
+    /** The songs kept on the phone, most recently played first: a folder that plays without the server. */
+    private val offlineSongs: () -> List<Song> = { emptyList() },
+) {
     /** The tabs of the car; Android Auto shows at most four. */
     fun tabs(): List<MediaItem> = listOf(
         folder(PLAYLISTS, "Playlists", style = MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_LIST_ITEM),
@@ -30,12 +36,14 @@ class LibraryTree(private val api: MusicManagerApi, private val packageName: Str
         val (kind, id) = split(parentId)
         return when (kind) {
             ROOT -> tabs()
-            PLAYLISTS -> api.playlists().map(::playlistItem).page(page, pageSize)
+            // The offline folder first, and also when the server cannot be reached (no internet in the car).
+            PLAYLISTS -> (listOf(offlineItem()) + runCatching { api.playlists().map(::playlistItem) }.getOrElse { if (it is CancellationException) throw it else emptyList() })
+                .page(page, pageSize)
             RECENT -> api.albums(AlbumSort.Recent, 0, RECENT_COUNT).map(::albumItem).page(page, pageSize)
             ALBUMS -> albums(page, pageSize).map(::albumItem)
             ARTISTS -> api.artists().map(::artistItem).page(page, pageSize)
             ARTIST -> withPlayRows(parentId, artistAlbums(id!!).map(::albumItem)).page(page, pageSize)
-            PLAYLIST, ALBUM -> withPlayRows(parentId, songs(parentId).map { songItem(parentId, it) }).page(page, pageSize)
+            PLAYLIST, ALBUM, OFFLINE -> withPlayRows(parentId, songs(parentId).map { songItem(parentId, it) }).page(page, pageSize)
             else -> emptyList()
         }
     }
@@ -82,7 +90,7 @@ class LibraryTree(private val api: MusicManagerApi, private val packageName: Str
      * search its songs, an artist the songs of all its albums (newest first).
      */
     suspend fun songsOf(mediaId: String): List<Song> {
-        songInFolder(mediaId)?.let { (_, songId) -> return listOf(api.song(songId)) }
+        songInFolder(mediaId)?.let { (folder, songId) -> return listOf(song(folder, songId)) }
         val (kind, id) = split(mediaId)
         return when (kind) {
             ARTIST -> artistAlbums(id!!).flatMap { api.album(it.id).songs.orEmpty() }
@@ -95,6 +103,7 @@ class LibraryTree(private val api: MusicManagerApi, private val packageName: Str
         val (kind, id) = split(folderId)
         return when (kind) {
             PLAYLIST -> api.playlist(id!!).songs.orEmpty()
+            OFFLINE -> offlineSongs()
             ALBUM -> api.album(id!!).songs.orEmpty()
             SEARCH -> api.search(id!!, SEARCH_COUNT).songs
             else -> emptyList()
@@ -103,13 +112,14 @@ class LibraryTree(private val api: MusicManagerApi, private val packageName: Str
 
     /** One item, for a browser that asks for it by ID. */
     suspend fun item(mediaId: String): MediaItem? {
-        songInFolder(mediaId)?.let { (folder, songId) -> return songItem(folder, api.song(songId)) }
+        songInFolder(mediaId)?.let { (folder, songId) -> return songItem(folder, song(folder, songId)) }
         val (kind, id) = split(mediaId)
         return when (kind) {
             ROOT -> root()
             PLAYLISTS, RECENT, ALBUMS, ARTISTS -> tabs().first { it.mediaId == kind }
             PLAY_ALL, SHUFFLE_ALL -> playRows(id!!).first { it.mediaId == mediaId }
             PLAYLIST -> playlistItem(api.playlist(id!!))
+            OFFLINE -> offlineItem()
             ALBUM -> albumItem(api.album(id!!))
             ARTIST -> artistItem(api.artist(id!!))
             else -> null
@@ -142,6 +152,13 @@ class LibraryTree(private val api: MusicManagerApi, private val packageName: Str
 
     private suspend fun artistSongs(artist: Artist): List<Song> =
         api.artist(artist.id).albums.orEmpty().sortedByDescending { it.year ?: 0 }.take(ARTIST_ALBUMS).flatMap { api.album(it.id).songs.orEmpty() }
+
+    /** A song of a folder: from the phone in the offline folder (no server needed), otherwise from the server. */
+    private suspend fun song(folder: String, songId: String): Song =
+        if (split(folder).first == OFFLINE) offlineSongs().firstOrNull { it.id == songId } ?: api.song(songId) else api.song(songId)
+
+    private fun offlineItem() = folder(OFFLINE, "Offline verfügbar", style = null, subtitle = "${offlineSongs().size} Titel")
+        .withType(MediaMetadata.MEDIA_TYPE_PLAYLIST)
 
     fun root(): MediaItem = folder(ROOT, "Music Manager", style = null)
 
@@ -197,6 +214,7 @@ class LibraryTree(private val api: MusicManagerApi, private val packageName: Str
         const val ALBUMS = "albums"
         const val ARTISTS = "artists"
         private const val PLAYLIST = "playlist"
+        private const val OFFLINE = "offline"
         private const val ALBUM = "album"
         private const val ARTIST = "artist"
         private const val SEARCH = "search"
