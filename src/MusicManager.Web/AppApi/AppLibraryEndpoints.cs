@@ -1,3 +1,4 @@
+using MusicManager.Core.Catalog;
 using MusicManager.Core.Pipeline;
 
 namespace MusicManager.Web.AppApi;
@@ -43,7 +44,7 @@ public static class AppLibraryEndpoints
             var counts = Labels.Select(l => new LibraryProblemDto(Camel(l.Problem), l.Label, tracks.Count(t => t.Problems.Contains(l.Problem)))).ToList();
             var shown = Filter(tracks, wanted, q);
             return AppApiEndpoints.Json(new LibraryTracksDto(counts, tracks.Count,
-                shown.Take(MaxTracks).Select(t => new LibraryTrackDto(t.Track.Id, t.Track.SongId, t.Track.RelativePath, t.Track.Title, t.Track.Artist,
+                shown.Take(MaxTracks).Select(t => new LibraryTrackDto(t.Track.Id, t.Track.SongId, t.Track.RelativePath, t.Track.Title, ArtistLine.Format(t.Track.Artist, t.Track.ArtistNames),
                     t.Track.Album, t.Track.BitrateKbps, t.Problems.Select(Camel).ToList())).ToList(),
                 shown.Count > MaxTracks));
         });

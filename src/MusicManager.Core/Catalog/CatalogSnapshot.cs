@@ -181,23 +181,25 @@ public sealed class CatalogSnapshot
             var albumArtists = artists.AlbumArtists(e);
             var displayAlbumArtist = e.AlbumArtist ?? (albumArtists.Count > 0 ? string.Join(" & ", albumArtists.Select(a => a.Name)) : null);
             var albumId = CatalogIds.Album(e.MbReleaseId, displayAlbumArtist, e.Album);
+            // Shown with " • " between the artists; the album's ID stays on the tag's spelling.
+            var albumArtistLine = ArtistLine.Format(displayAlbumArtist, albumArtists.Select(a => a.Name).ToList());
             if (!albums.TryGetValue(albumId, out var album))
             {
                 album = new CatalogAlbum
                 {
-                    Id = albumId, Name = e.Album ?? UnknownAlbum, DisplayArtist = displayAlbumArtist ?? UnknownArtist, Artists = albumArtists,
+                    Id = albumId, Name = e.Album ?? UnknownAlbum, DisplayArtist = albumArtistLine ?? UnknownArtist, Artists = albumArtists,
                     MbReleaseId = e.MbReleaseId,
                 };
                 albums[albumId] = album;
             }
 
-            var displayArtist = e.Artist ?? (trackArtists.Count > 0 ? string.Join(" & ", trackArtists.Select(a => a.Name)) : null);
+            var displayArtist = ArtistLine.Format(e.Artist, trackArtists.Select(a => a.Name).ToList());
             var title = e.Title ?? Path.GetFileNameWithoutExtension(e.RelativePath);
             var song = new CatalogSong
             {
                 Id = e.SongId!, EntryId = e.Id, RelativePath = e.RelativePath, Title = title, Album = album,
                 DisplayArtist = displayArtist ?? UnknownArtist, Artists = trackArtists,
-                DisplayAlbumArtist = displayAlbumArtist ?? UnknownArtist, AlbumArtists = albumArtists, Genres = e.Genres, Year = e.Year,
+                DisplayAlbumArtist = albumArtistLine ?? UnknownArtist, AlbumArtists = albumArtists, Genres = e.Genres, Year = e.Year,
                 TrackNumber = e.TrackNumber, DiscNumber = e.DiscNumber, Duration = (int)Math.Round(e.DurationSeconds ?? 0),
                 BitrateKbps = e.BitrateKbps, Size = e.FileSize, FileModifiedUtc = e.FileModifiedUtc, HasCover = e.HasCover, MbRecordingId = e.MbRecordingId, MbTrackId = e.MbTrackId,
                 ReplayGain = e.ReplayGainTrackGain is { } gain ? new Model.ReplayGain(gain, e.ReplayGainTrackPeak ?? 1) : null,
