@@ -1,5 +1,7 @@
 package dev.welles.musicmanager.feature.player
 
+import dev.welles.musicmanager.core.api.PlayEvent
+
 import androidx.media3.datasource.HttpDataSource
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
@@ -131,6 +133,7 @@ class PlaybackService : MediaLibraryService() {
             deps.playReporter.report(songId, event, at)
             // The tracker's state on disk must know about it, or a hard kill would report the play again.
             saveQueue()
+            if (event == PlayEvent.Played) updateCounted()
         }
 
         val http = OkHttpDataSource.Factory(deps.httpClient)
@@ -373,9 +376,37 @@ class PlaybackService : MediaLibraryService() {
                 .setSessionCommand(REPORT)
                 .setEnabled(song != null)
                 .build(),
+            countedButton(),
             // Last: the phone's media controls show only the first two beside play; the car shows more.
             connectionButton(),
         )
+    }
+
+    /** The song whose play has counted for the statistics; null while the current one has not yet. */
+    private var countedSong: String? = null
+
+    /**
+     * Passes on whether the current song's play has counted ([PlayRule]): to the app's player (session extras) and the
+     * car (the button). Called whenever the tracker may have changed its mind: a play, another song, a restart.
+     */
+    private fun updateCounted() {
+        val id = tracker.state?.takeIf { it.played }?.songId
+        if (id == countedSong) return
+        countedSong = id
+        if (!::session.isInitialized) return
+        session.setSessionExtras(Bundle().apply { putString(EXTRA_COUNTED_SONG, id) })
+        updateButtons()
+    }
+
+    /** Shows in the car whether the play has counted yet; a tap does nothing. */
+    private fun countedButton(): CommandButton {
+        val song = SongItems.song(player.currentMediaItem)
+        val counted = song != null && song.id == countedSong
+        return CommandButton.Builder(if (counted) CommandButton.ICON_CHECK_CIRCLE_FILLED else CommandButton.ICON_CHECK_CIRCLE_UNFILLED)
+            .setDisplayName(if (counted) "Als Play gezählt" else "Noch nicht als Play gezählt")
+            .setSessionCommand(COUNTED)
+            .setEnabled(song != null)
+            .build()
     }
 
     private fun connectionButton(): CommandButton {
@@ -482,6 +513,7 @@ class PlaybackService : MediaLibraryService() {
             tracker.onItem(mediaItem?.mediaId, (song?.duration ?: 0) * 1000L, player.isPlaying)
             tracker.restore(restoredTracker)
             restoredTracker = null
+            updateCounted()
             // The song before may now be complete in the cache (played to the end while preloading could not write it).
             recordPlayed(previous)
             previous = song
@@ -499,6 +531,7 @@ class PlaybackService : MediaLibraryService() {
                 newPosition.positionMs < RESTART_MS
             ) {
                 tracker.onRestart()
+                updateCounted()
             }
         }
 
@@ -552,6 +585,7 @@ class PlaybackService : MediaLibraryService() {
                 // Playing and queueing, and the connection display: what any controller may do anyway.
                 .apply { ITEM_ACTIONS.forEach { add(SessionCommand(it, Bundle.EMPTY)) } }
                 .add(CONNECTION)
+                .add(COUNTED)
                 .build()
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(commands)
@@ -570,6 +604,8 @@ class PlaybackService : MediaLibraryService() {
                 // A tap on the display checks right away.
                 return scope.future { connection.check(); SessionResult(SessionResult.RESULT_SUCCESS) }
             }
+            // Only a display.
+            if (customCommand == COUNTED) return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
             if (customCommand != FAVORITE && customCommand != REPORT) {
                 return Futures.immediateFuture(SessionResult(SessionError(SessionError.ERROR_NOT_SUPPORTED, "Unknown command")))
             }
@@ -855,6 +891,7 @@ class PlaybackService : MediaLibraryService() {
     private companion object {
         val FAVORITE = SessionCommand("dev.welles.musicmanager.FAVORITE", Bundle.EMPTY)
         val CONNECTION = SessionCommand("dev.welles.musicmanager.CONNECTION", Bundle.EMPTY)
+        val COUNTED = SessionCommand("dev.welles.musicmanager.COUNTED", Bundle.EMPTY)
         val ITEM_ACTIONS = setOf(LibraryTree.ACTION_PLAY, LibraryTree.ACTION_SHUFFLE, LibraryTree.ACTION_PLAY_NEXT, LibraryTree.ACTION_QUEUE)
 
         /** `androidx.media.utils.MediaConstants`: the entry of a browse action, and what the car does after it. */
@@ -896,3 +933,6 @@ private class KnownLengthPlayer(player: Player) : ForwardingPlayer(player) {
 
     override fun getContentDuration(): Long = super.getContentDuration().takeIf { it != C.TIME_UNSET } ?: libraryLength()
 }
+
+/** Session extra: the ID of the song whose play has counted (absent while the current one has not yet). */
+internal const val EXTRA_COUNTED_SONG = "dev.welles.musicmanager.COUNTED_SONG"
