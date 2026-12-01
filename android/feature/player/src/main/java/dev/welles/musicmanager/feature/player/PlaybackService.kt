@@ -55,6 +55,8 @@ import kotlinx.coroutines.guava.future
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.DelicateCoroutinesApi
 
 /**
  * Plays in the background: ExoPlayer with the app's HTTP client (keys and Cloudflare token), ReplayGain as the player's
@@ -264,6 +266,7 @@ class PlaybackService : MediaLibraryService() {
      * songs kept in a mobile quality are loaded again as the original. Stops at the first song that cannot be reached
      * (no server); the next change tries again.
      */
+    @OptIn(DelicateCoroutinesApi::class)
     private fun preload() {
         val before = preloadJob
         before?.cancel()
@@ -274,7 +277,8 @@ class PlaybackService : MediaLibraryService() {
         val limit = settings.offlineLimitBytes
         val wifi = unmetered()
         val mobile = settings.mobileQuality
-        preloadJob = scope.launch(Dispatchers.IO) {
+        // Atomic: also a run cancelled before it began waits for the one before (see the join below).
+        preloadJob = scope.launch(Dispatchers.IO, start = CoroutineStart.ATOMIC) {
             // The run before must have let go of its song first: while it still holds it, the cache would hand this
             // run the song without keeping it (it is skipped then, though it is the next one).
             // Not cancellable: a run cancelled while waiting would let the next one start before the old one ended.
@@ -311,6 +315,7 @@ class PlaybackService : MediaLibraryService() {
     private enum class Loaded { Done, Missing, Unreachable }
 
     /** Loads one song into the cache under [key]; stops at once when the preloading is cancelled. */
+    @OptIn(DelicateCoroutinesApi::class)
     private suspend fun load(song: Song, key: String): Loaded = coroutineScope {
         val writer = try {
             CacheWriter(cached.createDataSource(), specFor(DataSpec.Builder().setUri(SongItems.uri(song.id)).build(), song.id, key), null, null)
@@ -318,8 +323,8 @@ class PlaybackService : MediaLibraryService() {
             return@coroutineScope Loaded.Unreachable
         }
         // CacheWriter blocks; cancelling the coroutine must stop the download, not wait for its end.
-        val watcher = launch { try { awaitCancellation() } finally { writer.cancel() } }
-        // Cancelled before the watcher ran: it never will, and nothing would stop the download.
+        // Atomic: it runs even when cancelled before it began; otherwise nothing would stop the download.
+        val watcher = launch(start = CoroutineStart.ATOMIC) { try { awaitCancellation() } finally { writer.cancel() } }
         ensureActive()
         try {
             writer.cache()
