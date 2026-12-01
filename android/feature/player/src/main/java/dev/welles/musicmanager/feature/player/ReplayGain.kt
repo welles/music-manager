@@ -24,8 +24,9 @@ object ReplayGain {
         val volume = volume(trackGain, trackPeak, settings)
         val applied = if (volume > 0f) 20 * log10(volume.toDouble()) else Double.NEGATIVE_INFINITY
         val wanted = (trackGain ?: settings.untaggedDb.toDouble()) + settings.preampDb
-        return if (trackGain == null) ReplayGainStatus.Untagged(applied)
-        else ReplayGainStatus.Tagged(trackGain, trackPeak, applied, limited = applied < wanted - 0.05)
+        val preamp = settings.preampDb.toDouble()
+        return if (trackGain == null) ReplayGainStatus.Untagged(settings.untaggedDb.toDouble(), preamp, applied)
+        else ReplayGainStatus.Tagged(trackGain, trackPeak, preamp, applied, limited = applied < wanted - 0.05)
     }
 }
 
@@ -33,9 +34,9 @@ object ReplayGain {
 sealed interface ReplayGainStatus {
     data object Off : ReplayGainStatus
 
-    /** No tag: the setting's gain for untagged songs is used. */
-    data class Untagged(val appliedDb: Double) : ReplayGainStatus
+    /** No tag: the setting's gain for untagged songs ([untaggedDb]) is used, plus the preamp. */
+    data class Untagged(val untaggedDb: Double, val preampDb: Double, val appliedDb: Double) : ReplayGainStatus
 
-    /** [limited]: less than the tag asks, because the player cannot amplify or the peak would clip. */
-    data class Tagged(val gainDb: Double, val peak: Double?, val appliedDb: Double, val limited: Boolean) : ReplayGainStatus
+    /** [limited]: less than tag and preamp ask, because the player cannot amplify or the peak would clip. */
+    data class Tagged(val gainDb: Double, val peak: Double?, val preampDb: Double, val appliedDb: Double, val limited: Boolean) : ReplayGainStatus
 }
