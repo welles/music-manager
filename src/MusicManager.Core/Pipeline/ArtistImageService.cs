@@ -40,23 +40,35 @@ public sealed class ArtistImageService(
 
     public static string KeyOf(string name) => TextUtil.Normalize(name);
 
+    /// <summary>After a lookup failed (a source down), it is not queued again before this.</summary>
+    private static readonly TimeSpan RetryFailed = TimeSpan.FromMinutes(10);
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTimeOffset> _failedAt = new();
+
     /// <summary>Path of the cached image, or null (then a lookup is queued).</summary>
-    public async Task<string?> GetImagePathAsync(string name, string? mbArtistId, CancellationToken ct)
+    public async Task<string?> GetImagePathAsync(string name, string? mbArtistId, CancellationToken ct) =>
+        (await LookupAsync(name, mbArtistId, ct)).Path;
+
+    /// <summary>
+    /// The cached image; without one a lookup is queued (unless artist images are off, or the last attempt failed
+    /// just now), and <see cref="ArtistImageLookup.Pending"/> says whether one is waiting or running: then the picture
+    /// may come in a moment.
+    /// </summary>
+    public async Task<ArtistImageLookup> LookupAsync(string name, string? mbArtistId, CancellationToken ct)
     {
         var key = KeyOf(name);
-        if (key.Length == 0) return null;
+        if (key.Length == 0) return new(null, false);
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var entry = await db.ArtistImages.AsNoTracking().FirstOrDefaultAsync(a => a.Key == key, ct);
         if (entry?.FilePath != null && File.Exists(Path.Combine(DataRoot, entry.FilePath)))
-            return Path.Combine(DataRoot, entry.FilePath);
+            return new(Path.Combine(DataRoot, entry.FilePath), false);
 
-        if (entry == null || entry.FetchedAt < DateTimeOffset.UtcNow - RetryNotFound)
+        if ((entry == null || entry.FetchedAt < DateTimeOffset.UtcNow - RetryNotFound)
+            && !(_failedAt.TryGetValue(key, out var failed) && failed > DateTimeOffset.UtcNow - RetryFailed)
+            && (await settingsService.GetAsync(ct)).ArtistImagesEnabled)
             Enqueue(name, mbArtistId);
-        return null;
+        return new(null, _queued.ContainsKey(key));
     }
-
-    /// <summary>Whether a lookup for the artist is waiting or running: its picture may come in a moment.</summary>
-    public bool IsPending(string name) => _queued.ContainsKey(KeyOf(name));
 
     public void Enqueue(string name, string? mbArtistId)
     {
@@ -76,6 +88,7 @@ public sealed class ArtistImageService(
             catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
             {
                 logger.LogWarning(ex, "Artist image for {Artist} failed", name);
+                _failedAt[KeyOf(name)] = DateTimeOffset.UtcNow;
             }
             finally
             {
@@ -138,3 +151,6 @@ public sealed class ArtistImageService(
         return file == null ? null : $"https://commons.wikimedia.org/wiki/Special:FilePath/{Uri.EscapeDataString(file)}?width=800";
     }
 }
+
+/// <summary>An artist's cached image (null: none yet), and whether a lookup for it is still to come.</summary>
+public sealed record ArtistImageLookup(string? Path, bool Pending);

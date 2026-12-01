@@ -1,5 +1,6 @@
 package dev.welles.musicmanager.core.ui
 
+import android.os.SystemClock
 import coil3.network.HttpException
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -52,7 +53,7 @@ fun ArtistAvatar(artist: AvatarArtist, size: Dp, modifier: Modifier = Modifier) 
         val url = artist.imageUrl ?: return@Box
         // Bumped to load again: after a wait (see [missing]) a new request, as a failed one is not repeated by itself.
         var attempt by remember(url) { mutableIntStateOf(0) }
-        val until = missing[url]?.until?.takeIf { it > System.currentTimeMillis() }
+        val until = missing[url]?.until?.takeIf { it > SystemClock.elapsedRealtime() }
         if (until == null) {
             key(attempt) {
                 AsyncImage(url, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, onError = { error ->
@@ -62,7 +63,7 @@ fun ArtistAvatar(artist: AvatarArtist, size: Dp, modifier: Modifier = Modifier) 
                         val pending = response.headers["X-Artist-Image"] == "pending"
                         // Several rows of one artist fail together: the first sets the wait, the others keep it.
                         missing.compute(url) { _, before ->
-                            if (before != null && before.until > System.currentTimeMillis()) before else Missing.after(before, pending)
+                            if (before != null && before.until > SystemClock.elapsedRealtime()) before else Missing.after(before, pending)
                         }
                         attempt++
                     }
@@ -71,7 +72,7 @@ fun ArtistAvatar(artist: AvatarArtist, size: Dp, modifier: Modifier = Modifier) 
         } else {
             // Shown while waiting: asks again by itself, so a picture the server has found meanwhile appears.
             LaunchedEffect(url, until, attempt) {
-                delay(until - System.currentTimeMillis())
+                delay(until - SystemClock.elapsedRealtime())
                 attempt++
             }
         }
@@ -122,8 +123,8 @@ private class Missing(val until: Long, val tries: Int) {
     companion object {
         fun after(before: Missing?, pending: Boolean): Missing {
             val tries = if (pending) (before?.tries ?: 0) + 1 else 0
-            val wait = if (pending) minOf(PENDING_MS shl (tries - 1).coerceAtMost(5), NONE_MS) else NONE_MS
-            return Missing(System.currentTimeMillis() + wait, tries)
+            val wait = if (pending) minOf(PENDING_MS shl (tries - 1).coerceAtMost(6), NONE_MS) else NONE_MS
+            return Missing(SystemClock.elapsedRealtime() + wait, tries)
         }
     }
 }

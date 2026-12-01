@@ -80,7 +80,7 @@ public static class AudioEndpoints
                 mbid = (await catalog.GetAsync(ct)).Artists.FirstOrDefault(a => a.MbArtistId != null && CatalogIds.NormalizeName(a.Name) == key)?.MbArtistId;
             }
 
-            var path = await images.GetImagePathAsync(name, mbid, ct);
+            var (path, pending) = await images.LookupAsync(name, mbid, ct);
             if (path != null && ThumbnailCache.Normalize(size) is { } edge) path = await thumbnails.GetAsync(path, edge, ct) ?? path;
             // Physical file results answer If-Modified-Since themselves, so a week costs at most a 304 per image.
             http.Response.Headers.CacheControl = path == null ? "no-store" : "private, max-age=604800";
@@ -89,7 +89,7 @@ public static class AudioEndpoints
                 // A plain 404, not the not-found page: these are asked for by the dozen.
                 if (http.Features.Get<Microsoft.AspNetCore.Diagnostics.IStatusCodePagesFeature>() is { } statusPages) statusPages.Enabled = false;
                 // Still being looked up: the app asks again soon instead of waiting as for an artist without a picture.
-                if (images.IsPending(name)) http.Response.Headers["X-Artist-Image"] = "pending";
+                if (pending) http.Response.Headers["X-Artist-Image"] = "pending";
                 return Results.NotFound();
             }
 
