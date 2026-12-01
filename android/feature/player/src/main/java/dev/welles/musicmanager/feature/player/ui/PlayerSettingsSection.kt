@@ -47,7 +47,8 @@ fun PlayerSettingsSection(store: PlayerSettingsStore) {
                 FilterChip(current.mobileQuality == quality, { save(current.copy(mobileQuality = quality)) }, label = { Text(quality.label) })
             }
         }
-        Text("Im WLAN wird immer die Originaldatei abgespielt.", style = MaterialTheme.typography.bodySmall,
+        Text("Im WLAN wird die Originaldatei abgespielt; auf dem Handy gespeicherte Lieder in ihrer Qualität, bis sie im WLAN " +
+            "neu vorgeladen werden.", style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text("Offline", style = MaterialTheme.typography.titleSmall)
         StepSlider("Nächste Lieder vorladen", current.preloadCount.toFloat(), 0f..20f, { "${it.roundToInt()}" }) {
