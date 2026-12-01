@@ -53,6 +53,8 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -195,6 +197,8 @@ fun NowPlayingScreen(
                 val shown = dragging?.let { (it * duration).toLong() } ?: position.longValue
                 Text(formatDuration(shown / 1000), style = MaterialTheme.typography.labelMedium)
                 Spacer(Modifier.weight(1f))
+                PlayCounted(state.countedSongId == song.id)
+                Spacer(Modifier.weight(1f))
                 Text(formatDuration(state.durationMs / 1000), style = MaterialTheme.typography.labelMedium)
             }
             Box(Modifier.heightIn(min = 28.dp), contentAlignment = Alignment.Center) {
@@ -275,5 +279,18 @@ private fun QueueList(
                 }
             }
         }
+    }
+}
+
+/**
+ * Whether this play has counted for the statistics yet: once half the song (at most four minutes) was listened to,
+ * see [dev.welles.musicmanager.feature.player.PlayRule].
+ */
+@Composable
+private fun PlayCounted(counted: Boolean) {
+    val color = if (counted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Icon(if (counted) Icons.Default.CheckCircle else Icons.Outlined.CheckCircle, null, Modifier.size(14.dp), tint = color)
+        Text(if (counted) "Als Play gezählt" else "Noch nicht gezählt", style = MaterialTheme.typography.labelSmall, color = color)
     }
 }

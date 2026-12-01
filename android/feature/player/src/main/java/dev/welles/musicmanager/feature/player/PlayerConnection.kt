@@ -2,6 +2,7 @@ package dev.welles.musicmanager.feature.player
 
 import android.content.ComponentName
 import android.content.Context
+import android.os.Bundle
 import androidx.core.content.ContextCompat
 import androidx.media3.common.C
 import androidx.media3.common.Player
@@ -28,6 +29,8 @@ data class PlayerState(
     val index: Int = C.INDEX_UNSET,
     val hasNext: Boolean = false,
     val error: String? = null,
+    /** The song whose play has counted for the statistics (see [PlayRule]); compare with [song]. */
+    val countedSongId: String? = null,
 )
 
 /**
@@ -65,6 +68,10 @@ class PlayerConnection(
         val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
         val f = MediaController.Builder(context, token)
             .setListener(object : MediaController.Listener {
+                override fun onExtrasChanged(controller: MediaController, extras: Bundle) {
+                    if (this@PlayerConnection.controller === controller) refresh(queueChanged = false)
+                }
+
                 override fun onDisconnected(controller: MediaController) {
                     // The service went away (e.g. ended): connect again on the next command.
                     if (this@PlayerConnection.controller === controller) {
@@ -198,6 +205,7 @@ class PlayerConnection(
             index = c.currentMediaItemIndex,
             hasNext = c.hasNextMediaItem(),
             error = c.playerError?.let { "Wiedergabe fehlgeschlagen: ${it.cause?.message ?: it.errorCodeName}" },
+            countedSongId = c.sessionExtras.getString(EXTRA_COUNTED_SONG),
         )
     }
 }
