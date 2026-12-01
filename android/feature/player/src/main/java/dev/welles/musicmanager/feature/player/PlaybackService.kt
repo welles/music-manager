@@ -80,6 +80,7 @@ class PlaybackService : MediaLibraryService() {
     private var settingsJob: Job? = null
     private var favoritesJob: Job? = null
     private var connectionJob: Job? = null
+    private var offlineJob: Job? = null
     private lateinit var connection: ConnectionMonitor
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var tree: LibraryTree
@@ -131,7 +132,11 @@ class PlaybackService : MediaLibraryService() {
         super.onCreate()
         deps = (application as PlayerHost).playerDependencies
         queueStore = QueueStore.get(this)
-        tree = LibraryTree(deps.api, packageName) { deps.offline.songs.value.values.sortedByDescending { it.lastPlayed }.map { it.song } }
+        tree = LibraryTree(
+            deps.api, packageName,
+            offlineSongs = { deps.offline.songs.value.values.sortedByDescending { it.lastPlayed }.map { it.song } },
+            isOffline = { it in deps.offline.songs.value },
+        )
         connection = ConnectionMonitor(scope, { deps.awaitServer(); deps.api.ping(ConnectionMonitor.TIMEOUT_MS) })
         tracker = PlayTracker(SystemClock::elapsedRealtime, System::currentTimeMillis) { songId, event, at ->
             deps.playReporter.report(songId, event, at)
@@ -194,6 +199,8 @@ class PlaybackService : MediaLibraryService() {
         }
         // The connection display beside the player follows the pings.
         connectionJob = scope.launch { connection.reading.collect { updateButtons() } }
+        // The car marks the songs of the queue that are on the phone; what is preloaded or removed changes that.
+        offlineJob = scope.launch { deps.offline.songs.collect { markOffline() } }
         scope.launch {
             // Parts of songs skipped last time; before anything plays, as a part may be written while playing.
             withContext(Dispatchers.IO) { deps.offline.removeIncomplete(except = emptySet()) }
@@ -219,6 +226,7 @@ class PlaybackService : MediaLibraryService() {
         preloadJob?.cancel()
         favoritesJob?.cancel()
         connectionJob?.cancel()
+        offlineJob?.cancel()
         connection.stop()
         session.release()
         player.release()
@@ -402,6 +410,33 @@ class PlaybackService : MediaLibraryService() {
         )
     }
 
+    /** While [markOffline] replaces items: no other song has come, nothing to preload anew. */
+    private var markingOffline = false
+
+    /** [item] marked as on the phone or not, for the car. */
+    private fun marked(item: MediaItem): MediaItem = SongItems.withOffline(item, item.mediaId in deps.offline.songs.value)
+
+    /**
+     * Brings the marks of the queue's songs up to date (the car's queue; "now playing" only when its song comes next:
+     * the session sees no change in the extras of the same song). Runs of changed items are replaced at once.
+     */
+    private fun markOffline() {
+        if (!::player.isInitialized) return
+        markingOffline = true
+        try {
+            var i = 0
+            while (i < player.mediaItemCount) {
+                if (marked(player.getMediaItemAt(i)) === player.getMediaItemAt(i)) { i++; continue }
+                var end = i + 1
+                while (end < player.mediaItemCount && marked(player.getMediaItemAt(end)) !== player.getMediaItemAt(end)) end++
+                player.replaceMediaItems(i, end, (i until end).map { marked(player.getMediaItemAt(it)) })
+                i = end
+            }
+        } finally {
+            markingOffline = false
+        }
+    }
+
     /** While the tracker moves to another item (or the same one again): the play it may count is the one before. */
     private var changingItem = false
 
@@ -496,7 +531,7 @@ class PlaybackService : MediaLibraryService() {
         if (player.mediaItemCount > 0) return
         restoredTracker = saved.tracker
         val index = saved.index.coerceIn(0, saved.songs.lastIndex)
-        player.setMediaItems(saved.songs.map { SongItems.mediaItem(it) }, index, resumePosition(saved, index))
+        player.setMediaItems(saved.songs.map { marked(SongItems.mediaItem(it)) }, index, resumePosition(saved, index))
         player.shuffleModeEnabled = saved.shuffle
         player.repeatMode = saved.repeatMode
     }
@@ -533,6 +568,8 @@ class PlaybackService : MediaLibraryService() {
 
     private inner class PlayerListener : Player.Listener {
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            // The same song with another mark: nothing has changed for the player.
+            if (markingOffline) return
             applyReplayGain()
             updateButtons()
             val song = SongItems.song(mediaItem)
@@ -598,7 +635,7 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun onTimelineChanged(timeline: Timeline, reason: Int) {
-            if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) {
+            if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED && !markingOffline) {
                 saveQueue()
                 preload()
             }
@@ -649,7 +686,7 @@ class PlaybackService : MediaLibraryService() {
             mediaItems: MutableList<MediaItem>,
         ): ListenableFuture<MutableList<MediaItem>> = scope.future {
             deps.awaitServer()
-            resolve(mediaItems).toMutableList()
+            resolve(mediaItems).map(::marked).toMutableList()
         }
 
         /**
@@ -664,7 +701,9 @@ class PlaybackService : MediaLibraryService() {
             startPositionMs: Long,
         ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> = scope.future {
             try {
-                itemsToPlay(mediaItems, startIndex, startPositionMs)
+                itemsToPlay(mediaItems, startIndex, startPositionMs).let {
+                    MediaSession.MediaItemsWithStartPosition(it.mediaItems.map(::marked), it.startIndex, it.startPositionMs)
+                }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 // The car shows no toast: the session's error reaches it (and the app) instead.
@@ -688,7 +727,7 @@ class PlaybackService : MediaLibraryService() {
             }
             val index = saved.index.coerceIn(0, saved.songs.lastIndex)
             MediaSession.MediaItemsWithStartPosition(
-                saved.songs.map { SongItems.mediaItem(it) }, index, resumePosition(saved, index, isForPlayback),
+                saved.songs.map { marked(SongItems.mediaItem(it)) }, index, resumePosition(saved, index, isForPlayback),
             )
         }
 
