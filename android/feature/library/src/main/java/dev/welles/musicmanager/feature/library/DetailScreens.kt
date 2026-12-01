@@ -69,7 +69,11 @@ private fun Header(
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (shape != null) Cover(cover, Modifier.size(200.dp), shape) else Cover(cover, Modifier.size(220.dp))
         Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-        ArtistLine(avatars, subtitle, size = 20.dp, style = MaterialTheme.typography.bodyMedium)
+        if (avatars.isEmpty()) {
+            Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else {
+            ArtistLine(avatars, subtitle, size = 20.dp, style = MaterialTheme.typography.bodyMedium, maxLines = 2)
+        }
         if (songs.isNotEmpty()) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Button(onClick = { context.player.play(songs) }) {

@@ -18,7 +18,7 @@
         <CoverImage Src="@($"api/library/{(_tracks.FirstOrDefault(t => t.HasCover) ?? _tracks.FirstOrDefault())?.Id}/cover")" Alt="Cover" Original="true" Eager="true" Class="rounded" Style="width:180px" />
         <div>
             <MudText Typo="Typo.h5">@Album</MudText>
-            <MudLink Href="@TrackGrid.ArtistHref(Artist ?? "")" Typo="Typo.subtitle1">@Artist</MudLink>
+            <MudLink Href="@TrackGrid.ArtistHref(Artist ?? "")" Typo="Typo.subtitle1">@if (Artist != null) {<img class="artist-avatar" src="@SongInfo.ArtistImage(Artist)" alt="" loading="lazy" onerror="this.remove()" />}@Artist</MudLink>
             <MudText Typo="Typo.body2">@_tracks.Max(t => t.Year) · @_tracks.Count Titel · @Length(_tracks.Sum(t => t.DurationSeconds ?? 0))</MudText>
             @if (_tracks.Select(t => t.MbReleaseId).FirstOrDefault(id => id != null) is { } rel)
             {
