@@ -425,7 +425,10 @@ class PlaybackService : MediaLibraryService() {
     private fun countedButton(): CommandButton {
         val song = SongItems.song(player.currentMediaItem)
         val counted = song != null && song.id == countedSong
-        return CommandButton.Builder(if (counted) CommandButton.ICON_CHECK_CIRCLE_FILLED else CommandButton.ICON_CHECK_CIRCLE_UNFILLED)
+        // Not yet: an hourglass, no check (an outlined check circle reads as "on the phone" in the car).
+        val builder = if (counted) CommandButton.Builder(CommandButton.ICON_CHECK_CIRCLE_FILLED)
+        else CommandButton.Builder(CommandButton.ICON_UNDEFINED).setCustomIconResId(R.drawable.counted_pending)
+        return builder
             .setDisplayName(if (counted) "Als Play gezählt" else "Noch nicht als Play gezählt")
             .setSessionCommand(COUNTED)
             .setEnabled(song != null)
