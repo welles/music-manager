@@ -207,7 +207,7 @@ class LibraryTree(
         val item = SongItems.mediaItem(song)
         // Without the song's JSON: lists for the car are limited in size, and the queue is made from the IDs anyway.
         // Only the mark of a song on the phone.
-        val extras = if (isOffline(song.id)) Bundle().apply { putLong(SongItems.DOWNLOAD_STATUS, 2L) } else null
+        val extras = if (isOffline(song.id)) Bundle().apply { putLong(SongItems.DOWNLOAD_STATUS, SongItems.STATUS_DOWNLOADED) } else null
         val metadata = item.mediaMetadata.buildUpon().setExtras(extras).setSupportedCommands(SONG_ACTIONS).build()
         return item.buildUpon().setMediaId("$folder$SEP${song.id}").setMediaMetadata(metadata).build()
     }

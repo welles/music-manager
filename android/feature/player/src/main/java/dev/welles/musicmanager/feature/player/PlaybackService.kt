@@ -417,21 +417,18 @@ class PlaybackService : MediaLibraryService() {
     private fun marked(item: MediaItem): MediaItem = SongItems.withOffline(item, item.mediaId in deps.offline.songs.value)
 
     /**
-     * Brings the marks of the queue's songs up to date (the car's queue; "now playing" only when its song comes next:
-     * the session sees no change in the extras of the same song). Runs of changed items are replaced at once.
+     * Brings the marks of the queue's songs up to date (the car's queue and "now playing"). One replacement from the
+     * first to the last changed item: one update for the car, however many songs changed.
      */
     private fun markOffline() {
         if (!::player.isInitialized) return
+        val items = (0 until player.mediaItemCount).map(player::getMediaItemAt)
+        val updated = items.map(::marked)
+        val first = items.indices.firstOrNull { updated[it] !== items[it] } ?: return
+        val last = items.indices.last { updated[it] !== items[it] }
         markingOffline = true
         try {
-            var i = 0
-            while (i < player.mediaItemCount) {
-                if (marked(player.getMediaItemAt(i)) === player.getMediaItemAt(i)) { i++; continue }
-                var end = i + 1
-                while (end < player.mediaItemCount && marked(player.getMediaItemAt(end)) !== player.getMediaItemAt(end)) end++
-                player.replaceMediaItems(i, end, (i until end).map { marked(player.getMediaItemAt(it)) })
-                i = end
-            }
+            player.replaceMediaItems(first, last + 1, updated.subList(first, last + 1))
         } finally {
             markingOffline = false
         }
@@ -898,9 +895,11 @@ class PlaybackService : MediaLibraryService() {
                     val shuffle = action == LibraryTree.ACTION_SHUFFLE
                     // A song plays like a tap: its folder from that song on.
                     val toPlay = if (!shuffle && LibraryTree.songInFolder(mediaId) != null) {
-                        itemsToPlay(listOf(MediaItem.Builder().setMediaId(mediaId).build()), 0, 0)
+                        itemsToPlay(listOf(MediaItem.Builder().setMediaId(mediaId).build()), 0, 0).let {
+                            MediaSession.MediaItemsWithStartPosition(it.mediaItems.map(::marked), it.startIndex, it.startPositionMs)
+                        }
                     } else {
-                        val songs = tree.songsOf(mediaId).map(SongItems::mediaItem)
+                        val songs = tree.songsOf(mediaId).map { marked(SongItems.mediaItem(it)) }
                         if (songs.isEmpty()) return failed(SessionError.ERROR_BAD_VALUE, "Nichts zum Abspielen")
                         MediaSession.MediaItemsWithStartPosition(songs, startOf(shuffle), if (shuffle) C.TIME_UNSET else 0)
                     }
@@ -912,7 +911,7 @@ class PlaybackService : MediaLibraryService() {
                     SessionResult(SessionResult.RESULT_SUCCESS, Bundle().apply { putBoolean(BROWSE_ACTION_SHOW_PLAYING, true) })
                 }
                 else -> {
-                    val songs = tree.songsOf(mediaId).map(SongItems::mediaItem)
+                    val songs = tree.songsOf(mediaId).map { marked(SongItems.mediaItem(it)) }
                     if (songs.isEmpty()) return failed(SessionError.ERROR_BAD_VALUE, "Nichts gefunden")
                     val next = action == LibraryTree.ACTION_PLAY_NEXT
                     when {
