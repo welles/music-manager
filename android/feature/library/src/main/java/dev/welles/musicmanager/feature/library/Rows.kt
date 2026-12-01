@@ -52,6 +52,8 @@ class LibraryContext(
     val openAlbum: (String) -> Unit,
     val openArtist: (String) -> Unit,
     val openPlaylist: (String) -> Unit,
+    /** The songs kept on the phone ([OfflineScreen]). */
+    val openOffline: () -> Unit,
     val snackbar: SnackbarHostState,
     /** Lives with the main screen: a report from a row keeps its "Rückgängig" when the row scrolls away. */
     val scope: CoroutineScope,

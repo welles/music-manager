@@ -124,7 +124,7 @@ class PlaybackService : MediaLibraryService() {
         super.onCreate()
         deps = (application as PlayerHost).playerDependencies
         queueStore = QueueStore.get(this)
-        tree = LibraryTree(deps.api, packageName)
+        tree = LibraryTree(deps.api, packageName) { deps.offline.songs.value.values.sortedByDescending { it.lastPlayed }.map { it.song } }
         connection = ConnectionMonitor(scope, { deps.awaitServer(); deps.api.ping(ConnectionMonitor.TIMEOUT_MS) })
         tracker = PlayTracker(SystemClock::elapsedRealtime, System::currentTimeMillis) { songId, event, at ->
             deps.playReporter.report(songId, event, at)
