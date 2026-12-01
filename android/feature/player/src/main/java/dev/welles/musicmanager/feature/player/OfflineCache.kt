@@ -68,11 +68,14 @@ class OfflineCache(context: Context) {
         return length > 0 && cache.isCached(key, 0, length)
     }
 
-    /** Records [song] as complete under [key] (after preloading or playing it through), then keeps the [limitBytes]. */
+    /**
+     * Records [song] as complete under [key] (after preloading or playing it through), then keeps the [limitBytes];
+     * false when it is not complete after all.
+     */
     @Synchronized
-    fun completed(song: Song, key: String, limitBytes: Long, keep: Set<String>) {
+    fun completed(song: Song, key: String, limitBytes: Long, keep: Set<String>): Boolean {
         loaded.await()
-        if (!isComplete(key)) return
+        if (!isComplete(key)) return false
         val now = System.currentTimeMillis()
         val bytes = cache.getCachedBytes(key, 0, ContentMetadata.getContentLength(cache.getContentMetadata(key)))
         // Another quality of the same song is not needed anymore.
@@ -80,6 +83,7 @@ class OfflineCache(context: Context) {
         _songs.update { it + (song.id to CachedSong(song, key, bytes, now, it[song.id]?.lastPlayed ?: now)) }
         trim(limitBytes, keep + song.id)
         save()
+        return true
     }
 
     /** The song is being played: it goes to the back of the line for removal. */
