@@ -263,7 +263,8 @@ class PlaybackService : MediaLibraryService() {
      * (no server); the next change tries again.
      */
     private fun preload() {
-        preloadJob?.cancel()
+        val before = preloadJob
+        before?.cancel()
         val all = upcoming(settings.preloadCount)
         val current = all.firstOrNull()
         val next = all.drop(1)
@@ -272,6 +273,9 @@ class PlaybackService : MediaLibraryService() {
         val wifi = unmetered()
         val mobile = settings.mobileQuality
         preloadJob = scope.launch(Dispatchers.IO) {
+            // The run before must have let go of its song first: while it still holds it, the cache would hand this
+            // run the song without keeping it (it is skipped then, though it is the next one).
+            before?.join()
             val offline = deps.offline
             // Songs played through first: their audio is complete, but not owned yet, so the cleanup would take it.
             while (true) {
@@ -289,7 +293,9 @@ class PlaybackService : MediaLibraryService() {
                 }
                 if (have == want) continue
                 when (load(song, want)) {
-                    Loaded.Done -> offline.completed(song, want, limit, keep)
+                    // Not complete though loaded: someone else (the player, buffering it ahead) held it meanwhile.
+                    Loaded.Done -> if (!offline.completed(song, want, limit, keep) && load(song, want) == Loaded.Done)
+                        offline.completed(song, want, limit, keep)
                     Loaded.Missing -> continue
                     Loaded.Unreachable -> break
                 }
