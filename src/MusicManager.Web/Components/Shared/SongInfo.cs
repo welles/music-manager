@@ -103,7 +103,7 @@ public sealed record SongInfo
         LinkArtists = true,
         Album = t.Album,
         AlbumHref = t.Album == null ? null : TrackGrid.AlbumHref(t),
-        AlbumArtist = t.AlbumArtist,
+        AlbumArtist = Core.Catalog.ArtistLine.Format(t.AlbumArtist, t.AlbumArtists),
         Date = t.Year?.ToString(),
         Track = FormatTrack(t.TrackNumber, null),
         Duration = FormatLength(t.DurationSeconds),
@@ -128,11 +128,11 @@ public sealed record SongInfo
     public static SongInfo From(LibraryEntry e) => new()
     {
         Title = e.Title ?? System.IO.Path.GetFileName(e.RelativePath),
-        Artist = e.Artist,
+        Artist = Core.Catalog.ArtistLine.Format(e.Artist, e.Artists),
         Album = e.Album,
         AlbumHref = ReleaseUrl(e.MbReleaseId),
         AlbumHrefExternal = true,
-        AlbumArtist = e.AlbumArtist,
+        AlbumArtist = Core.Catalog.ArtistLine.Format(e.AlbumArtist, e.AlbumArtists),
         Date = e.Date,
         Duration = FormatLength(e.DurationSeconds),
         Isrc = e.Isrc,
