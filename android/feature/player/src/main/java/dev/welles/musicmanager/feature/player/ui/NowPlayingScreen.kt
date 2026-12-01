@@ -53,7 +53,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.HourglassEmpty
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -282,13 +282,13 @@ private fun QueueList(
 }
 
 /**
- * Whether this play has counted for the statistics yet (outlined: not yet; filled: counted): once half the song (at
+ * Whether this play has counted for the statistics yet (an hourglass: not yet; a filled check circle: counted): once half the song (at
  * most four minutes) was listened to, see [dev.welles.musicmanager.feature.player.PlayRule].
  */
 @Composable
 private fun PlayCountedMark(counted: Boolean) {
     Icon(
-        if (counted) Icons.Default.CheckCircle else Icons.Outlined.CheckCircle,
+        if (counted) Icons.Default.CheckCircle else Icons.Outlined.HourglassEmpty,
         if (counted) "Als Play gezählt" else "Noch nicht als Play gezählt",
         Modifier.padding(end = 4.dp).size(16.dp),
         tint = if (counted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
