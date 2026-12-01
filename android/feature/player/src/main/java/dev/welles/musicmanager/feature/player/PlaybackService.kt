@@ -417,8 +417,9 @@ class PlaybackService : MediaLibraryService() {
     private fun marked(item: MediaItem): MediaItem = SongItems.withOffline(item, item.mediaId in deps.offline.songs.value)
 
     /**
-     * Brings the marks of the queue's songs up to date (the car's queue and "now playing"). One replacement from the
-     * first to the last changed item: one update for the car, however many songs changed.
+     * Brings the marks of the queue's songs up to date for the car's queue; "now playing" shows a song's mark when it
+     * comes (the session sees no change in the extras of the song that plays). One replacement from the first to the
+     * last changed item: one update for the car, however many songs changed.
      */
     private fun markOffline() {
         if (!::player.isInitialized) return
