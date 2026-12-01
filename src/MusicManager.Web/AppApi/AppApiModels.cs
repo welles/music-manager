@@ -90,7 +90,10 @@ public sealed record PlaylistDto
 public sealed record SearchResultDto(List<ArtistDto> Artists, List<AlbumDto> Albums, List<SongDto> Songs);
 
 /// <summary>The app version the server brings along (built from the same commit as the server).</summary>
-public sealed record AppReleaseDto(int VersionCode, string VersionName, long Size);
+/// <summary>What changed in the app, newest first: the app shows the entries newer than itself.</summary>
+public sealed record AppChangeDto(int VersionCode, string Text);
+
+public sealed record AppReleaseDto(int VersionCode, string VersionName, long Size, IReadOnlyList<AppChangeDto>? Changes = null);
 
 /// <param name="ServerVersion">The commit the server was built from, as in the web app's bar ("sha-4d54262 · 30.11.2026 18:05"), or "dev".</param>
 public sealed record InfoDto(int ApiVersion, string ServerVersion, AppReleaseDto? App);
