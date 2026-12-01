@@ -45,7 +45,7 @@
                         <CoverImage Src="@($"api/library/{a.CoverTrackId}/cover")" Alt="@a.Album" />
                         <MudCardContent Class="pa-2">
                             <MudText Typo="Typo.subtitle2" Style="overflow-wrap:anywhere">@a.Album</MudText>
-                            <MudText Typo="Typo.caption">@a.AlbumArtist@(a.Year != null ? $" · {a.Year}" : "") · @a.Tracks Titel</MudText>
+                            <MudText Typo="Typo.caption">@if (a.AlbumArtist != null) {<img class="artist-avatar" src="@SongInfo.ArtistImage(a.AlbumArtist)" alt="" loading="lazy" />}@a.AlbumArtist@(a.Year != null ? $" · {a.Year}" : "") · @a.Tracks Titel</MudText>
                         </MudCardContent>
                     </MudCard>
                 </MudItem>

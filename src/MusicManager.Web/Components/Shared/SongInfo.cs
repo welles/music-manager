@@ -54,6 +54,10 @@ public sealed record SongInfo
     /// <summary>Additional labelled fields of one place (e.g. how a candidate was recognised).</summary>
     public IReadOnlyList<(string Label, string Value)> Extra { get; init; } = [];
 
+    /// <summary>The small round picture next to an artist's name (the artist image, a placeholder until there is one).</summary>
+    public static string ArtistImage(string name, string? mbArtistId = null) =>
+        $"api/artists/image?name={Uri.EscapeDataString(name)}{(mbArtistId == null ? "" : $"&mbid={mbArtistId}")}&size=64";
+
     public string? ArtistLine => Artists.Count > 0 ? string.Join(Core.Catalog.ArtistLine.Separator, Artists) : Artist;
 
     public static string? FormatLength(double? seconds) =>

@@ -1,5 +1,7 @@
 package dev.welles.musicmanager.feature.library
 
+import dev.welles.musicmanager.core.ui.ArtistLine
+import dev.welles.musicmanager.core.ui.AvatarArtist
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -54,7 +56,16 @@ class LibraryContext(
     val scope: CoroutineScope,
 ) {
     fun cover(coverId: String?, size: Int) = api.coverUrlOrNull(coverId, size)
+
+    /** The pictures of a song's artists, for [ArtistLine]. */
+    fun avatars(song: Song) = song.artists.map { AvatarArtist(cover(it.id, AVATAR_PX), it.name) }
+
+    /** The album artist's picture, for [ArtistLine]. */
+    fun avatars(album: Album) = listOfNotNull(album.artistId?.let { AvatarArtist(cover(it, AVATAR_PX), album.artist) })
 }
+
+/** Artist pictures are small: a thumbnail that is sharp on dense screens. */
+private const val AVATAR_PX = 96
 
 /**
  * A song in a list: a tap plays the list from here. [number] shows the track number instead of the cover (albums).
@@ -77,8 +88,7 @@ fun SongRow(song: Song, context: LibraryContext, onClick: () -> Unit, number: In
             Text(song.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 color = if (playing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                 fontWeight = if (playing) FontWeight.SemiBold else FontWeight.Normal)
-            Text("${song.artist} · ${formatDuration(song.duration.toLong())}", style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            ArtistLine(context.avatars(song), "${song.artist} · ${formatDuration(song.duration.toLong())}")
         }
         if (favorites[song.id] ?: song.starred) {
             Icon(Icons.Default.Favorite, "Favorit", Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
@@ -111,10 +121,9 @@ fun AlbumCard(album: Album, context: LibraryContext, showArtist: Boolean = true)
         Cover(context.cover(album.coverId, 400), Modifier.fillMaxWidth().aspectRatio(1f))
         Text(album.name, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(
+        ArtistLine(
+            if (showArtist) context.avatars(album) else emptyList(),
             listOfNotNull(album.artist.takeIf { showArtist }, album.year?.toString()).joinToString(" · "),
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
     }
 }
