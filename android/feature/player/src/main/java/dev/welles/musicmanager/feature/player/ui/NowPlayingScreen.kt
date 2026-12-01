@@ -1,5 +1,6 @@
 package dev.welles.musicmanager.feature.player.ui
 
+import dev.welles.musicmanager.core.ui.ArtistLine
 import dev.welles.musicmanager.feature.player.PlayerSettings
 import dev.welles.musicmanager.feature.player.ReplayGain
 import androidx.compose.animation.core.animate
@@ -150,10 +151,11 @@ fun NowPlayingScreen(
                 Column(Modifier.weight(1f)) {
                     Text(song.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold, maxLines = 2,
                         overflow = TextOverflow.Ellipsis)
-                    Text(
-                        song.artist, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary, maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.clickable(enabled = song.artists.isNotEmpty()) { onOpenArtist(song.artists.first().id) },
+                    ArtistLine(
+                        avatars(song, api), song.artist, size = 24.dp, style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(vertical = 2.dp)
+                            .clickable(enabled = song.artists.isNotEmpty()) { onOpenArtist(song.artists.first().id) },
                     )
                     Text(
                         listOfNotNull(song.album, song.year?.toString()).joinToString(" · "), style = MaterialTheme.typography.bodyMedium,
@@ -260,8 +262,7 @@ private fun QueueList(queue: List<Song>, current: Int, api: MusicManagerApi, onP
                 Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                     Text(s.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal)
-                    Text(s.artist, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    ArtistLine(avatars(s, api), s.artist)
                 }
                 Box {
                     if (!isCurrent) IconButton(onClick = { onRemove(i) }) { Icon(Icons.Default.Close, "Aus der Warteschlange entfernen") }
