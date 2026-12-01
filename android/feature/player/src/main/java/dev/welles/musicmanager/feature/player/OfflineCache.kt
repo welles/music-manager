@@ -10,6 +10,8 @@ import androidx.media3.datasource.cache.NoOpCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import dev.welles.musicmanager.core.api.Song
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import kotlin.concurrent.thread
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -42,13 +44,21 @@ class OfflineCache(context: Context) {
 
     val cache: SimpleCache = SimpleCache(File(dir, "media"), NoOpCacheEvictor(), StandaloneDatabaseProvider(context))
 
-    private val _songs = MutableStateFlow(load())
+    private val _songs = MutableStateFlow<Map<String, CachedSong>>(emptyMap())
+
+    /** The index is read in the background (the app's start must not wait for it); changes wait for it. */
+    private val loaded = CountDownLatch(1)
+
+    init {
+        thread(name = "OfflineCache.load") {
+            _songs.value = load()
+            loaded.countDown()
+        }
+    }
 
     /** The songs there completely, by song ID. */
     val songs: StateFlow<Map<String, CachedSong>> = _songs.asStateFlow()
 
-    /** Size of all audio in the cache, complete or not. */
-    val totalBytes: Long get() = cache.cacheSpace
 
     /** The key of the song's complete copy, if there is one. */
     fun completeKey(songId: String): String? = _songs.value[songId]?.key?.takeIf(::isComplete)
@@ -61,6 +71,7 @@ class OfflineCache(context: Context) {
     /** Records [song] as complete under [key] (after preloading or playing it through), then keeps the [limitBytes]. */
     @Synchronized
     fun completed(song: Song, key: String, limitBytes: Long, keep: Set<String>) {
+        loaded.await()
         if (!isComplete(key)) return
         val now = System.currentTimeMillis()
         val bytes = cache.getCachedBytes(key, 0, ContentMetadata.getContentLength(cache.getContentMetadata(key)))
@@ -74,6 +85,7 @@ class OfflineCache(context: Context) {
     /** The song is being played: it goes to the back of the line for removal. */
     @Synchronized
     fun played(songId: String) {
+        loaded.await()
         val entry = _songs.value[songId] ?: return
         _songs.update { it + (songId to entry.copy(lastPlayed = System.currentTimeMillis())) }
         save()
@@ -81,18 +93,20 @@ class OfflineCache(context: Context) {
 
     @Synchronized
     fun remove(songIds: Collection<String>) {
+        loaded.await()
         songIds.forEach { id -> keysOf(id).forEach(cache::removeResource) }
         _songs.update { it - songIds.toSet() }
         save()
     }
 
     /**
-     * Removes the songs played longest ago until the complete ones fit into [limitBytes]; [keep] (the playing song and
-     * the next ones) stay.
+     * Removes the songs played longest ago until the cache (parts of songs included) fits into [limitBytes]; [keep]
+     * (the playing song and the next ones) stay.
      */
     @Synchronized
     fun trim(limitBytes: Long, keep: Set<String>) {
-        var total = _songs.value.values.sumOf { it.bytes }
+        loaded.await()
+        var total = maxOf(cache.cacheSpace, _songs.value.values.sumOf { it.bytes })
         if (total <= limitBytes) return
         val removed = mutableListOf<String>()
         for (entry in _songs.value.values.filter { it.song.id !in keep }.sortedBy { it.lastPlayed }) {
@@ -111,6 +125,7 @@ class OfflineCache(context: Context) {
      */
     @Synchronized
     fun removeIncomplete(except: Set<String>) {
+        loaded.await()
         val owned = _songs.value.values.map { it.key }.toSet()
         cache.keys.filter { it !in owned && songIdOf(it) !in except }.forEach(cache::removeResource)
         // Entries whose audio is gone (removed by hand, a broken file) are not offline anymore.

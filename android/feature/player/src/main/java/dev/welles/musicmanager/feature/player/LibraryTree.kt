@@ -1,5 +1,6 @@
 package dev.welles.musicmanager.feature.player
 
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.cancellation.CancellationException
 import android.os.Bundle
 import androidx.media3.common.MediaItem
@@ -37,8 +38,8 @@ class LibraryTree(
         return when (kind) {
             ROOT -> tabs()
             // The offline folder first, and also when the server cannot be reached (no internet in the car).
-            PLAYLISTS -> (listOf(offlineItem()) + runCatching { api.playlists().map(::playlistItem) }.getOrElse { if (it is CancellationException) throw it else emptyList() })
-                .page(page, pageSize)
+            // A dead zone (connected, no data) must not hold it up for the whole network timeout.
+            PLAYLISTS -> (listOf(offlineItem()) + serverPlaylists()).page(page, pageSize)
             RECENT -> api.albums(AlbumSort.Recent, 0, RECENT_COUNT).map(::albumItem).page(page, pageSize)
             ALBUMS -> albums(page, pageSize).map(::albumItem)
             ARTISTS -> api.artists().map(::artistItem).page(page, pageSize)
@@ -153,6 +154,10 @@ class LibraryTree(
     private suspend fun artistSongs(artist: Artist): List<Song> =
         api.artist(artist.id).albums.orEmpty().sortedByDescending { it.year ?: 0 }.take(ARTIST_ALBUMS).flatMap { api.album(it.id).songs.orEmpty() }
 
+    private suspend fun serverPlaylists(): List<MediaItem> = runCatching {
+        withTimeoutOrNull(PLAYLISTS_TIMEOUT_MS) { api.playlists().map(::playlistItem) }.orEmpty()
+    }.getOrElse { if (it is CancellationException) throw it else emptyList() }
+
     /** A song of a folder: from the phone in the offline folder (no server needed), otherwise from the server. */
     private suspend fun song(folder: String, songId: String): Song =
         if (split(folder).first == OFFLINE) offlineSongs().firstOrNull { it.id == songId } ?: api.song(songId) else api.song(songId)
@@ -215,6 +220,7 @@ class LibraryTree(
         const val ARTISTS = "artists"
         private const val PLAYLIST = "playlist"
         private const val OFFLINE = "offline"
+        private const val PLAYLISTS_TIMEOUT_MS = 5_000L
         private const val ALBUM = "album"
         private const val ARTIST = "artist"
         private const val SEARCH = "search"

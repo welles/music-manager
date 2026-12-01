@@ -1,5 +1,8 @@
 package dev.welles.musicmanager.feature.player
 
+import androidx.media3.datasource.HttpDataSource
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
 import android.util.Log
 import androidx.media3.common.Timeline
 import androidx.media3.datasource.DataSpec
@@ -9,8 +12,6 @@ import dev.welles.musicmanager.core.api.Song
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.job
-import kotlinx.coroutines.currentCoroutineContext
 import android.app.PendingIntent
 import android.content.Intent
 import android.net.ConnectivityManager
@@ -173,8 +174,10 @@ class PlaybackService : MediaLibraryService() {
 
         settingsJob = scope.launch {
             deps.playerSettings.settings.collectLatest {
+                val limitChanged = it.offlineLimitGb != settings.offlineLimitGb
                 settings = it
                 applyReplayGain()
+                if (limitChanged) preload()
             }
         }
         // The heart in the notification follows favorites set in the app.
@@ -214,21 +217,29 @@ class PlaybackService : MediaLibraryService() {
         super.onDestroy()
     }
 
-    /**
-     * Where a song's audio comes from: its complete copy on the phone, or the stream in the quality the song got when it
-     * was first loaded (the original on Wi-Fi, the chosen quality on mobile data). The key names it in the cache.
-     */
     private fun resolve(spec: DataSpec): DataSpec {
         val id = SongItems.songId(spec.uri) ?: return spec
-        val key = deps.offline.completeKey(id) ?: streams.computeIfAbsent(id) { OfflineCache.key(id, currentQuality()) }
-        val quality = OfflineCache.qualityOf(key)
-        return spec.buildUpon().setUri(deps.api.streamUrl(id, quality.format, quality.kbps).toString().toUri()).setKey(key).build()
+        // Pinned for the song while it is current or next: a seek or reconnect must not switch the file mid-song.
+        return specFor(spec, id, streams.computeIfAbsent(id) { deps.offline.completeKey(id) ?: OfflineCache.key(id, currentQuality()) })
     }
 
-    private fun currentQuality(): StreamQuality {
-        val metered = getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered ?: true
-        return if (metered) settings.mobileQuality else StreamQuality.Original
+    /**
+     * [spec] for the song [id] in the cache under [key] (song and quality). A song complete on the phone needs no server
+     * address: without one (none set up) it is read from the cache alone.
+     */
+    private fun specFor(spec: DataSpec, id: String, key: String): DataSpec {
+        val quality = OfflineCache.qualityOf(key)
+        val uri = try {
+            deps.api.streamUrl(id, quality.format, quality.kbps).toString().toUri()
+        } catch (e: ApiException) {
+            if (deps.offline.isComplete(key)) spec.uri else throw IOException(e.message, e)
+        }
+        return spec.buildUpon().setUri(uri).setKey(key).build()
     }
+
+    private fun unmetered() = getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered == false
+
+    private fun currentQuality(): StreamQuality = if (unmetered()) StreamQuality.Original else settings.mobileQuality
 
     /** The playing song and the next ones, in the order they will play (shuffle and repeat included). */
     private fun upcoming(count: Int): List<Song> {
@@ -245,39 +256,74 @@ class PlaybackService : MediaLibraryService() {
     }
 
     /**
-     * Loads the playing song and the next [PlayerSettings.preloadCount] ones completely into the cache, one after
-     * another (only what is missing); starts over whenever the queue or the playing song changes. Stops at the first
-     * song that cannot be loaded (no server): the next change tries again.
+     * Loads the next [PlayerSettings.preloadCount] songs completely into the cache, one after another (only what is
+     * missing); starts over whenever the queue or the playing song changes. The playing song is not loaded here: the
+     * player loads it itself (both at once would fetch it twice), and it counts once it has played through. On Wi-Fi,
+     * songs kept in a mobile quality are loaded again as the original. Stops at the first song that cannot be reached
+     * (no server); the next change tries again.
      */
     private fun preload() {
         preloadJob?.cancel()
-        val songs = upcoming(settings.preloadCount)
-        if (songs.isEmpty()) return
-        val keep = songs.map { it.id }.toSet()
+        val all = upcoming(settings.preloadCount)
+        val current = all.firstOrNull()
+        val next = all.drop(1)
+        val keep = all.map { it.id }.toSet()
         val limit = settings.offlineLimitBytes
-        preloadJob = scope.launch {
-            for (song in songs) {
-                if (deps.offline.completeKey(song.id) != null) continue
-                val loaded = withContext(Dispatchers.IO) { load(song) } ?: break
-                withContext(Dispatchers.IO) { deps.offline.completed(song, loaded, limit, keep) }
+        val wifi = unmetered()
+        val mobile = settings.mobileQuality
+        preloadJob = scope.launch(Dispatchers.IO) {
+            val offline = deps.offline
+            // Parts of songs that are neither playing nor next (skipped ones) do not wait for the next start.
+            offline.removeIncomplete(except = setOfNotNull(current?.id) + next.map { it.id } + streams.keys)
+            offline.trim(limit, keep)
+            for (song in next) {
+                val have = offline.completeKey(song.id)
+                val want = when {
+                    wifi -> OfflineCache.key(song.id, StreamQuality.Original)
+                    else -> have ?: OfflineCache.key(song.id, mobile)
+                }
+                if (have == want) continue
+                when (load(song, want)) {
+                    Loaded.Done -> offline.completed(song, want, limit, keep)
+                    Loaded.Missing -> continue
+                    Loaded.Unreachable -> break
+                }
             }
         }
     }
 
-    /** Loads one song into the cache; its key, or null when it failed or was cancelled. */
-    private suspend fun load(song: Song): String? {
-        val spec = resolve(DataSpec.Builder().setUri(SongItems.uri(song.id)).build())
-        val writer = CacheWriter(cached.createDataSource(), spec, null, null)
-        val cancel = currentCoroutineContext().job.invokeOnCompletion { writer.cancel() }
-        return try {
+    private enum class Loaded { Done, Missing, Unreachable }
+
+    /** Loads one song into the cache under [key]; stops at once when the preloading is cancelled. */
+    private suspend fun load(song: Song, key: String): Loaded = coroutineScope {
+        val writer = try {
+            CacheWriter(cached.createDataSource(), specFor(DataSpec.Builder().setUri(SongItems.uri(song.id)).build(), song.id, key), null, null)
+        } catch (e: IOException) {
+            return@coroutineScope Loaded.Unreachable
+        }
+        // CacheWriter blocks; cancelling the coroutine must stop the download, not wait for its end.
+        val watcher = launch { try { awaitCancellation() } finally { writer.cancel() } }
+        try {
             writer.cache()
-            spec.key
+            Loaded.Done
+        } catch (e: HttpDataSource.InvalidResponseCodeException) {
+            // This song (gone from the server …), not the connection: the next ones may still load.
+            Log.i("PlaybackService", "Preloading ${song.id}: HTTP ${e.responseCode}")
+            Loaded.Missing
         } catch (e: IOException) {
             Log.i("PlaybackService", "Preloading ${song.id} stopped: ${e.message}")
-            null
+            Loaded.Unreachable
         } finally {
-            cancel.dispose()
+            watcher.cancel()
         }
+    }
+
+    /** The playing song is complete when played to the end (it was loaded by the player, see [preload]). */
+    private fun recordPlayed(song: Song?) {
+        val key = song?.let { streams[it.id] } ?: return
+        val keep = upcoming(settings.preloadCount).map { it.id }.toSet()
+        val limit = settings.offlineLimitBytes
+        scope.launch(Dispatchers.IO) { deps.offline.completed(song, key, limit, keep) }
     }
 
     /**
@@ -427,13 +473,7 @@ class PlaybackService : MediaLibraryService() {
             tracker.restore(restoredTracker)
             restoredTracker = null
             // The song before may now be complete in the cache (played to the end while preloading could not write it).
-            val prev = previous
-            val prevKey = prev?.let { streams[it.id] }
-            if (prev != null && prevKey != null) {
-                val keep = upcoming(settings.preloadCount).map { it.id }.toSet()
-                val limit = settings.offlineLimitBytes
-                scope.launch(Dispatchers.IO) { deps.offline.completed(prev, prevKey, limit, keep) }
-            }
+            recordPlayed(previous)
             previous = song
             // Only the current and the next song keep their stream; others decide again when they come.
             val keep = setOfNotNull(mediaItem?.mediaId, player.nextMediaItemIndex.takeIf { it != C.INDEX_UNSET }?.let { player.getMediaItemAt(it).mediaId })
@@ -454,7 +494,11 @@ class PlaybackService : MediaLibraryService() {
 
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) = watchConnection()
 
-        override fun onPlaybackStateChanged(playbackState: Int) = watchConnection()
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            watchConnection()
+            // The last song of the queue has no next one to mark it.
+            if (playbackState == Player.STATE_ENDED) recordPlayed(SongItems.song(player.currentMediaItem))
+        }
 
         /** While music is meant to play, also while it waits for data in a dead zone; not after the end or an error. */
         private fun watchConnection() {
