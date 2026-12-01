@@ -1,3 +1,4 @@
+using MusicManager.Core.Catalog;
 using MusicManager.Core.Data;
 using MusicManager.Core.Pipeline;
 
@@ -67,5 +68,5 @@ public static class AppLibraryDuplicatesEndpoints
     private static IResult Gone() => AppApiEndpoints.Error(StatusCodes.Status409Conflict, "Diese Gruppe gibt es nicht mehr – bitte neu laden.");
 
     private static LibraryDuplicateEntryDto Entry(LibraryEntry e) => new(
-        e.Id, e.SongId, e.RelativePath, e.Title, e.Artist, e.Album, e.Codec, e.BitrateKbps, e.DurationSeconds, e.FileSize, e.TagSource);
+        e.Id, e.SongId, e.RelativePath, e.Title, ArtistLine.Format(e.Artist, e.Artists), e.Album, e.Codec, e.BitrateKbps, e.DurationSeconds, e.FileSize, e.TagSource);
 }

@@ -25,9 +25,15 @@ public sealed class CatalogSong
     public required string RelativePath { get; init; }
     public required string Title { get; init; }
     public required CatalogAlbum Album { get; init; }
+    /// <summary>The artists as the tag spells them ("A &amp; B"): for Subsonic clients, search and sorting.</summary>
     public string? DisplayArtist { get; init; }
+
+    /// <summary>The artists as the web and the app show them ("A • B", see <see cref="Catalog.ArtistLine"/>).</summary>
+    public string? ArtistLine { get; init; }
+
     public List<ArtistRef> Artists { get; init; } = [];
     public string? DisplayAlbumArtist { get; init; }
+    public string? AlbumArtistLine { get; init; }
     public List<ArtistRef> AlbumArtists { get; init; } = [];
     public List<string> Genres { get; init; } = [];
     public int? Year { get; init; }
@@ -60,6 +66,9 @@ public sealed class CatalogAlbum
     public required string Id { get; init; }
     public required string Name { get; init; }
     public string? DisplayArtist { get; init; }
+
+    /// <summary>The album artists as the web and the app show them ("A • B").</summary>
+    public string? ArtistLine { get; init; }
     public List<ArtistRef> Artists { get; init; } = [];
     public int? Year { get; internal set; }
     public List<string> Genres { get; internal set; } = [];
@@ -181,25 +190,27 @@ public sealed class CatalogSnapshot
             var albumArtists = artists.AlbumArtists(e);
             var displayAlbumArtist = e.AlbumArtist ?? (albumArtists.Count > 0 ? string.Join(" & ", albumArtists.Select(a => a.Name)) : null);
             var albumId = CatalogIds.Album(e.MbReleaseId, displayAlbumArtist, e.Album);
-            // Shown with " • " between the artists; the album's ID stays on the tag's spelling.
+            // Shown with " • " between the artists; IDs, sorting and search stay on the tag's spelling.
             var albumArtistLine = ArtistLine.Format(displayAlbumArtist, albumArtists.Select(a => a.Name).ToList());
             if (!albums.TryGetValue(albumId, out var album))
             {
                 album = new CatalogAlbum
                 {
-                    Id = albumId, Name = e.Album ?? UnknownAlbum, DisplayArtist = albumArtistLine ?? UnknownArtist, Artists = albumArtists,
+                    Id = albumId, Name = e.Album ?? UnknownAlbum, DisplayArtist = displayAlbumArtist ?? UnknownArtist,
+                    ArtistLine = albumArtistLine ?? UnknownArtist, Artists = albumArtists,
                     MbReleaseId = e.MbReleaseId,
                 };
                 albums[albumId] = album;
             }
 
-            var displayArtist = ArtistLine.Format(e.Artist, trackArtists.Select(a => a.Name).ToList());
+            var displayArtist = e.Artist ?? (trackArtists.Count > 0 ? string.Join(" & ", trackArtists.Select(a => a.Name)) : null);
             var title = e.Title ?? Path.GetFileNameWithoutExtension(e.RelativePath);
             var song = new CatalogSong
             {
                 Id = e.SongId!, EntryId = e.Id, RelativePath = e.RelativePath, Title = title, Album = album,
                 DisplayArtist = displayArtist ?? UnknownArtist, Artists = trackArtists,
-                DisplayAlbumArtist = albumArtistLine ?? UnknownArtist, AlbumArtists = albumArtists, Genres = e.Genres, Year = e.Year,
+                ArtistLine = ArtistLine.Format(displayArtist, trackArtists.Select(a => a.Name).ToList()) ?? UnknownArtist,
+                DisplayAlbumArtist = displayAlbumArtist ?? UnknownArtist, AlbumArtistLine = albumArtistLine ?? UnknownArtist, AlbumArtists = albumArtists, Genres = e.Genres, Year = e.Year,
                 TrackNumber = e.TrackNumber, DiscNumber = e.DiscNumber, Duration = (int)Math.Round(e.DurationSeconds ?? 0),
                 BitrateKbps = e.BitrateKbps, Size = e.FileSize, FileModifiedUtc = e.FileModifiedUtc, HasCover = e.HasCover, MbRecordingId = e.MbRecordingId, MbTrackId = e.MbTrackId,
                 ReplayGain = e.ReplayGainTrackGain is { } gain ? new Model.ReplayGain(gain, e.ReplayGainTrackPeak ?? 1) : null,

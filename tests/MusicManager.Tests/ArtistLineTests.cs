@@ -15,5 +15,8 @@ public class ArtistLineTests
     [InlineData("A & Unknown", new[] { "A", "B" }, "A & Unknown")]
     [InlineData(null, new[] { "A", "B" }, "A • B")]
     [InlineData(null, new string[0], null)]
+    [InlineData("a & B", new[] { "A", "B" }, "a • B")]
+    [InlineData("Ed, Edd & Eddy", new[] { "Ed", "Edd", "Eddy" }, "Ed • Edd • Eddy")]
+    [InlineData("B & A", new[] { "A", "B" }, "B & A")]
     public void Formats(string? display, string[] names, string? expected) => Assert.Equal(expected, ArtistLine.Format(display, names));
 }

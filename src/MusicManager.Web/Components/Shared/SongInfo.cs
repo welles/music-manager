@@ -54,7 +54,7 @@ public sealed record SongInfo
     /// <summary>Additional labelled fields of one place (e.g. how a candidate was recognised).</summary>
     public IReadOnlyList<(string Label, string Value)> Extra { get; init; } = [];
 
-    public string? ArtistLine => Artists.Count > 0 ? string.Join(", ", Artists) : Artist;
+    public string? ArtistLine => Artists.Count > 0 ? string.Join(Core.Catalog.ArtistLine.Separator, Artists) : Artist;
 
     public static string? FormatLength(double? seconds) =>
         seconds is > 0 and var s ? TimeSpan.FromSeconds(s).ToString(s >= 3600 ? @"h\:mm\:ss" : @"m\:ss") : null;
@@ -117,7 +117,7 @@ public sealed record SongInfo
     public static SongInfo From(Core.Catalog.CatalogSong s) => new()
     {
         Title = s.Title,
-        Artist = s.DisplayArtist,
+        Artist = s.ArtistLine,
         Artists = s.Artists.Select(a => a.Name).ToList(),
         LinkArtists = true,
         Album = s.Album.Name,
