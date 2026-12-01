@@ -1,6 +1,5 @@
 package dev.welles.musicmanager.feature.update
 
-import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,10 +24,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -40,7 +36,7 @@ import dev.welles.musicmanager.core.api.AppRelease
 import kotlinx.coroutines.launch
 
 /**
- * A card while an update is there: what it brings and a button to install it, then its progress, or what went wrong.
+ * A card while an update is there: version, size and a button to install it, then its progress, or what went wrong.
  * Nothing otherwise. With [dismissible] the offer can be put off ("Später") until a newer version comes.
  */
 @Composable
@@ -54,7 +50,6 @@ fun UpdateBanner(updater: Updater, modifier: Modifier = Modifier, dismissible: B
         is UpdateState.Available -> if (!dismissible || dismissed < s.release.versionCode) {
             val canInstall = updater.canInstall()
             Banner(modifier, Icons.Default.SystemUpdate, "Update verfügbar", details(s.release)) {
-                Changes(updater.changesSinceInstalled(s.release))
                 if (!canInstall) {
                     Text(
                         "Android muss der App einmal erlauben, Apps zu installieren.",
@@ -95,21 +90,6 @@ private fun details(release: AppRelease) = "Version ${release.versionCode} (${re
 
 private fun megabytes(bytes: Long) = "%.1f MB".format(bytes / 1_048_576.0)
 
-/** The new things, the first few at once and the rest on demand. */
-@Composable
-private fun Changes(changes: List<dev.welles.musicmanager.core.api.AppChange>) {
-    if (changes.isEmpty()) return
-    var all by rememberSaveable { mutableStateOf(false) }
-    val shown = if (all) changes else changes.take(FIRST)
-    Column(Modifier.animateContentSize(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text("Neu", style = MaterialTheme.typography.labelLarge)
-        shown.forEach { Text("• ${it.text}", style = MaterialTheme.typography.bodySmall) }
-        if (changes.size > FIRST) {
-            TextButton(onClick = { all = !all }) { Text(if (all) "Weniger anzeigen" else "${changes.size - FIRST} weitere anzeigen") }
-        }
-    }
-}
-
 @Composable
 private fun Banner(
     modifier: Modifier,
@@ -140,5 +120,3 @@ private fun Banner(
         }
     }
 }
-
-private const val FIRST = 3
