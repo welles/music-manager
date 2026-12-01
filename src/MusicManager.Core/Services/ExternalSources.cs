@@ -92,7 +92,8 @@ public sealed class SpotifyClient(HttpClient http, IOptions<MusicManagerOptions>
         using var request = new HttpRequestMessage(HttpMethod.Get, $"https://api.spotify.com/v1/search?type=artist&limit=5&q={Uri.EscapeDataString(name)}");
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await TokenAsync(ct));
         using var response = await http.SendAsync(request, ct);
-        if (!response.IsSuccessStatusCode) return null;
+        // An error (rate limit, Spotify down) is not "no picture": that would be kept for a month.
+        response.EnsureSuccessStatusCode();
         using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
         foreach (var a in doc.RootElement.GetProperty("artists").GetProperty("items").EnumerateArray())
         {
@@ -159,6 +160,8 @@ public sealed class DeezerClient(HttpClient http, ILogger<DeezerClient> logger)
     public async Task<string?> FindArtistImageAsync(string name, CancellationToken ct)
     {
         using var doc = JsonDocument.Parse(await http.GetStringAsync($"https://api.deezer.com/search/artist?limit=5&q={Uri.EscapeDataString(name)}", ct));
+        // Deezer answers its errors (e.g. the quota of 50 requests in 5 s) with 200 and an "error" object: not "no picture".
+        if (doc.RootElement.TryGetProperty("error", out var error)) throw new HttpRequestException($"Deezer: {error}");
         if (!doc.RootElement.TryGetProperty("data", out var data)) return null;
         foreach (var a in data.EnumerateArray())
         {

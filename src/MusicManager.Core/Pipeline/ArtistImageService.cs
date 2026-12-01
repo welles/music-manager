@@ -35,8 +35,22 @@ public sealed class ArtistImageService(
     /// <summary>Artists without an image are looked up again after this time.</summary>
     private static readonly TimeSpan RetryNotFound = TimeSpan.FromDays(30);
 
-    /// <summary>The library's artists are checked for missing pictures this often (new artists come with new songs).</summary>
-    private static readonly TimeSpan PrefetchEvery = TimeSpan.FromHours(6);
+    /// <summary>
+    /// The library's artists are checked for missing pictures this often (new artists come with new songs, the setting
+    /// may be switched on); a cheap query when nothing is missing.
+    /// </summary>
+    private static readonly TimeSpan PrefetchEvery = TimeSpan.FromHours(1);
+
+    /// <summary>Pause between prefetched lookups.</summary>
+    private static readonly TimeSpan PrefetchGap = TimeSpan.FromMilliseconds(500);
+
+    /// <summary>After this many prefetched lookups failed in a row, the prefetch pauses for <see cref="PrefetchPause"/>.</summary>
+    private const int PrefetchMaxFailures = 3;
+
+    private static readonly TimeSpan PrefetchPause = TimeSpan.FromMinutes(30);
+
+    private int _prefetchFailures;
+    private DateTimeOffset _prefetchPausedUntil;
 
     /// <summary>Artists asked for (a page, the app): before <see cref="_prefetch"/>.</summary>
     private readonly Channel<(string Name, string? MbId)> _queue = Channel.CreateUnbounded<(string, string?)>();
@@ -123,6 +137,7 @@ public sealed class ArtistImageService(
             await Task.Delay(TimeSpan.FromMinutes(1), stoppingToken);
             while (!stoppingToken.IsCancellationRequested)
             {
+                var wait = PrefetchEvery;
                 try
                 {
                     await PrefetchAsync(stoppingToken);
@@ -130,20 +145,33 @@ public sealed class ArtistImageService(
                 catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
                 {
                     logger.LogWarning(ex, "Queueing the library's artists for pictures failed");
+                    wait = RetryFailed;
                 }
 
-                await Task.Delay(PrefetchEvery, stoppingToken);
+                await Task.Delay(wait, stoppingToken);
             }
         }, stoppingToken);
 
         while (!stoppingToken.IsCancellationRequested)
         {
             (string Name, string? MbId) item;
-            if (!_queue.Reader.TryRead(out item) && !_prefetch.Reader.TryRead(out item))
+            var prefetched = false;
+            var paused = DateTimeOffset.UtcNow < _prefetchPausedUntil;
+            if (!_queue.Reader.TryRead(out item))
             {
-                await Task.WhenAny(_queue.Reader.WaitToReadAsync(stoppingToken).AsTask(), _prefetch.Reader.WaitToReadAsync(stoppingToken).AsTask());
-                stoppingToken.ThrowIfCancellationRequested();
-                continue;
+                if (paused || !_prefetch.Reader.TryRead(out item))
+                {
+                    // Waits for either; the other wait is called off, so no waiters pile up.
+                    using var wake = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+                    await Task.WhenAny(
+                        _queue.Reader.WaitToReadAsync(wake.Token).AsTask(),
+                        paused ? Task.Delay(_prefetchPausedUntil - DateTimeOffset.UtcNow, wake.Token) : _prefetch.Reader.WaitToReadAsync(wake.Token).AsTask());
+                    wake.Cancel();
+                    stoppingToken.ThrowIfCancellationRequested();
+                    continue;
+                }
+
+                prefetched = true;
             }
 
             var (name, mbId) = item;
@@ -153,11 +181,24 @@ public sealed class ArtistImageService(
             {
                 if ((await settingsService.GetAsync(stoppingToken)).ArtistImagesEnabled)
                     await FetchAsync(name, mbId, stoppingToken);
+                if (prefetched)
+                {
+                    _prefetchFailures = 0;
+                    // Gently: the sources have quotas, and the import shares MusicBrainz.
+                    await Task.Delay(PrefetchGap, stoppingToken);
+                }
             }
             catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
             {
                 logger.LogWarning(ex, "Artist image for {Artist} failed", name);
                 _failedAt[KeyOf(name)] = DateTimeOffset.UtcNow;
+                // A source down (MusicBrainz busy, a quota): the prefetch waits instead of failing artist after artist.
+                if (prefetched && ++_prefetchFailures >= PrefetchMaxFailures)
+                {
+                    _prefetchFailures = 0;
+                    _prefetchPausedUntil = DateTimeOffset.UtcNow + PrefetchPause;
+                    logger.LogInformation("Artist images: prefetching paused for {Minutes} min after repeated failures", (int)PrefetchPause.TotalMinutes);
+                }
             }
             finally
             {
