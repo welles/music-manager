@@ -191,7 +191,7 @@ public sealed class PlayHistoryService(IDbContextFactory<AppDbContext> dbFactory
             if (e.At < from || e.At > now) continue;
             var song = catalog.Song(e.SongId);
             var title = song?.Title ?? e.Title;
-            var artist = song?.DisplayArtist ?? e.Artist;
+            var artist = song?.ArtistLine ?? e.Artist;
             HistoryKind? kind = e.Kind switch
             {
                 PlayEventKind.Played => HistoryKind.Played,
