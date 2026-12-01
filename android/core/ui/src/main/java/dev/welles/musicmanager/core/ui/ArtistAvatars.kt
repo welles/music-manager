@@ -13,6 +13,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -42,12 +49,31 @@ fun ArtistAvatar(artist: AvatarArtist, size: Dp, modifier: Modifier = Modifier) 
             initials(artist.name), color = MaterialTheme.colorScheme.onSecondaryContainer, maxLines = 1,
             style = TextStyle(fontSize = fontSize, fontWeight = FontWeight.SemiBold),
         )
-        val url = artist.imageUrl
-        if (url != null && !recentlyMissing(url)) {
-            AsyncImage(url, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, onError = { error ->
-                // Only "there is none" (404); a network error is tried again with the next showing.
-                if ((error.result.throwable as? HttpException)?.response?.code == 404) missing[url] = System.currentTimeMillis()
-            })
+        val url = artist.imageUrl ?: return@Box
+        // Bumped to load again: after a wait (see [missing]) a new request, as a failed one is not repeated by itself.
+        var attempt by remember(url) { mutableIntStateOf(0) }
+        val until = missing[url]?.until?.takeIf { it > System.currentTimeMillis() }
+        if (until == null) {
+            key(attempt) {
+                AsyncImage(url, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, onError = { error ->
+                    // Only "there is none (yet)" (404); a network error is tried again with the next showing.
+                    val response = (error.result.throwable as? HttpException)?.response
+                    if (response?.code == 404) {
+                        val pending = response.headers["X-Artist-Image"] == "pending"
+                        // Several rows of one artist fail together: the first sets the wait, the others keep it.
+                        missing.compute(url) { _, before ->
+                            if (before != null && before.until > System.currentTimeMillis()) before else Missing.after(before, pending)
+                        }
+                        attempt++
+                    }
+                })
+            }
+        } else {
+            // Shown while waiting: asks again by itself, so a picture the server has found meanwhile appears.
+            LaunchedEffect(url, until, attempt) {
+                delay(until - System.currentTimeMillis())
+                attempt++
+            }
         }
     }
 }
@@ -85,14 +111,26 @@ fun ArtistLine(
 private const val MAX = 3
 
 /**
- * Pictures the server had not got (404, which no image cache keeps), with when: not asked for again for a while, or
- * every row scrolled into view would ask anew. Afterwards again, as the server looks for missing pictures meanwhile.
+ * Pictures the server had not got (404, which no image cache keeps), with until when they are not asked for again:
+ * otherwise every row scrolled into view would ask anew. One the server is still looking up ("pending") comes soon, so
+ * it is asked for again after seconds (longer each time, the lookups of a whole library can take minutes); one it found
+ * none for only after minutes (it looks again in a while).
  */
-private val missing = java.util.concurrent.ConcurrentHashMap<String, Long>()
+private val missing = java.util.concurrent.ConcurrentHashMap<String, Missing>()
 
-private fun recentlyMissing(url: String) = missing[url]?.let { System.currentTimeMillis() - it < RETRY_MS } == true
+private class Missing(val until: Long, val tries: Int) {
+    companion object {
+        fun after(before: Missing?, pending: Boolean): Missing {
+            val tries = if (pending) (before?.tries ?: 0) + 1 else 0
+            val wait = if (pending) minOf(PENDING_MS shl (tries - 1).coerceAtMost(5), NONE_MS) else NONE_MS
+            return Missing(System.currentTimeMillis() + wait, tries)
+        }
+    }
+}
 
-private const val RETRY_MS = 5 * 60_000L
+private const val PENDING_MS = 5_000L
+
+private const val NONE_MS = 5 * 60_000L
 
 /** "Alpha Band" → "AB", "Ølaf" → "Ø"; letters and digits only. */
 fun initials(name: String): String =

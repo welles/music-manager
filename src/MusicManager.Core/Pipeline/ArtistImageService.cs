@@ -55,6 +55,9 @@ public sealed class ArtistImageService(
         return null;
     }
 
+    /// <summary>Whether a lookup for the artist is waiting or running: its picture may come in a moment.</summary>
+    public bool IsPending(string name) => _queued.ContainsKey(KeyOf(name));
+
     public void Enqueue(string name, string? mbArtistId)
     {
         if (_queued.TryAdd(KeyOf(name), 0))
