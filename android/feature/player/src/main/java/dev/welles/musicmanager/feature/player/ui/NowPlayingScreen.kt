@@ -168,6 +168,7 @@ fun NowPlayingScreen(
                     )
                 }
                 if (song.id in offline) OfflineMark()
+                PlayCountedMark(state.countedSongId == song.id)
                 ReportButton(song, connection.actions, snackbar, actionScope)
                 IconButton(onClick = {
                     scope.launch { connection.setFavorite(song, !starred)?.let { snackbar.showSnackbar(it) } }
@@ -196,8 +197,6 @@ fun NowPlayingScreen(
             Row(Modifier.fillMaxWidth()) {
                 val shown = dragging?.let { (it * duration).toLong() } ?: position.longValue
                 Text(formatDuration(shown / 1000), style = MaterialTheme.typography.labelMedium)
-                Spacer(Modifier.weight(1f))
-                PlayCounted(state.countedSongId == song.id)
                 Spacer(Modifier.weight(1f))
                 Text(formatDuration(state.durationMs / 1000), style = MaterialTheme.typography.labelMedium)
             }
@@ -283,14 +282,15 @@ private fun QueueList(
 }
 
 /**
- * Whether this play has counted for the statistics yet: once half the song (at most four minutes) was listened to,
- * see [dev.welles.musicmanager.feature.player.PlayRule].
+ * Whether this play has counted for the statistics yet (outlined: not yet; filled: counted): once half the song (at
+ * most four minutes) was listened to, see [dev.welles.musicmanager.feature.player.PlayRule].
  */
 @Composable
-private fun PlayCounted(counted: Boolean) {
-    val color = if (counted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Icon(if (counted) Icons.Default.CheckCircle else Icons.Outlined.CheckCircle, null, Modifier.size(14.dp), tint = color)
-        Text(if (counted) "Als Play gezählt" else "Noch nicht gezählt", style = MaterialTheme.typography.labelSmall, color = color)
-    }
+private fun PlayCountedMark(counted: Boolean) {
+    Icon(
+        if (counted) Icons.Default.CheckCircle else Icons.Outlined.CheckCircle,
+        if (counted) "Als Play gezählt" else "Noch nicht als Play gezählt",
+        Modifier.padding(end = 4.dp).size(16.dp),
+        tint = if (counted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+    )
 }

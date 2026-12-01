@@ -10,6 +10,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.LabelOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -27,25 +28,38 @@ import androidx.compose.ui.unit.dp
 import dev.welles.musicmanager.feature.player.ReplayGainStatus
 import java.util.Locale
 
-/** A small chip with what ReplayGain does to the playing song; tapped, it explains the values. */
+/**
+ * A small chip with what ReplayGain does to the playing song: the icon says whether the song has a tag (equalizer),
+ * has none (crossed-out tag: the value for untagged songs applies) or ReplayGain is off (greyed); the text is only
+ * the change in dB. Tapped, it explains the values.
+ */
 @Composable
 fun ReplayGainBadge(status: ReplayGainStatus, modifier: Modifier = Modifier) {
     var details by rememberSaveable { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
+    val icon = when (status) {
+        ReplayGainStatus.Off, is ReplayGainStatus.Tagged -> Icons.Default.GraphicEq
+        is ReplayGainStatus.Untagged -> Icons.Default.LabelOff
+    }
     val (label, color) = when (status) {
-        ReplayGainStatus.Off -> "ReplayGain aus" to colors.onSurfaceVariant
-        is ReplayGainStatus.Untagged -> "Kein ReplayGain · ${db(status.appliedDb)}" to colors.tertiary
-        is ReplayGainStatus.Tagged -> "ReplayGain ${db(status.appliedDb)}${if (status.limited) " (begrenzt)" else ""}" to colors.primary
+        ReplayGainStatus.Off -> null to colors.onSurfaceVariant.copy(alpha = 0.5f)
+        is ReplayGainStatus.Untagged -> db(status.appliedDb) to colors.tertiary
+        is ReplayGainStatus.Tagged -> db(status.appliedDb) to colors.primary
+    }
+    val description = when (status) {
+        ReplayGainStatus.Off -> "ReplayGain aus"
+        is ReplayGainStatus.Untagged -> "Kein ReplayGain-Tag"
+        is ReplayGainStatus.Tagged -> if (status.limited) "ReplayGain, begrenzt" else "ReplayGain"
     }
     // Compact: the player's column does not scroll, so the badge takes no more room than a line of text.
     Row(
         modifier.clip(CircleShape).clickable(onClickLabel = "ReplayGain erklären") { details = true }
-            .border(1.dp, colors.outlineVariant, CircleShape).padding(horizontal = 10.dp, vertical = 4.dp),
+            .border(1.dp, colors.outlineVariant, CircleShape).padding(horizontal = if (label == null) 6.dp else 10.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Icon(Icons.Default.GraphicEq, null, Modifier.size(16.dp), tint = color)
-        Text(label, style = MaterialTheme.typography.labelMedium, color = color)
+        Icon(icon, description, Modifier.size(16.dp), tint = color)
+        if (label != null) Text(label, style = MaterialTheme.typography.labelMedium, color = color)
     }
     if (details) {
         AlertDialog(
