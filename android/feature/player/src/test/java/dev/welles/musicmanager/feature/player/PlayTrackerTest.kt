@@ -142,4 +142,22 @@ class PlayTrackerTest {
         restarted.onPlaying(true)
         assertEquals(listOf(started("tr-1"), started("tr-2")), events)
     }
+
+    @Test
+    fun markingByHandCountsOnceAndNotAgainAtTheThreshold() {
+        tracker.onItem("tr-1", 200_000, playing = false)
+        play(10_000)
+        tracker.markPlayed()
+        tracker.markPlayed()
+        play(150_000)
+        assertEquals(listOf(started("tr-1"), played("tr-1")), events)
+    }
+
+    @Test
+    fun markingASongNotYetPlayingStartsIt() {
+        tracker.onItem("tr-1", 200_000, playing = false)
+        tracker.markPlayed()
+        tracker.onPlaying(true)
+        assertEquals(listOf(started("tr-1"), played("tr-1")), events)
+    }
 }
