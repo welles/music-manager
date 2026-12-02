@@ -642,16 +642,16 @@ class PlaybackService : MediaLibraryService() {
 
     private inner class LibraryCallback : MediaLibrarySession.Callback {
         override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
-            // Heart and report only for this app, its notification and the car: no other app may report or favorite.
+            // Heart, report and counting a play by hand only for this app, its notification and the car: no other app
+            // may report, favorite or write plays.
             val trusted = controller.packageName == packageName || controller.packageName == SYSTEM_UI ||
                 session.isMediaNotificationController(controller) ||
                 session.isAutomotiveController(controller) || session.isAutoCompanionController(controller)
             val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon()
-                .apply { if (trusted) add(FAVORITE).add(REPORT) }
+                .apply { if (trusted) add(FAVORITE).add(REPORT).add(COUNTED) }
                 // Playing and queueing, and the connection display: what any controller may do anyway.
                 .apply { ITEM_ACTIONS.forEach { add(SessionCommand(it, Bundle.EMPTY)) } }
                 .add(CONNECTION)
-                .add(COUNTED)
                 .build()
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(commands)
@@ -672,7 +672,7 @@ class PlaybackService : MediaLibraryService() {
             }
             if (customCommand == COUNTED) {
                 // The hourglass counts the play by hand; the check (already counted) is only a display.
-                tracker.markPlayed()
+                if (SongItems.song(player.currentMediaItem) != null) tracker.markPlayed()
                 return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
             }
             if (customCommand != FAVORITE && customCommand != REPORT) {
