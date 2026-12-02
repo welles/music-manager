@@ -200,12 +200,7 @@ class PlaybackService : MediaLibraryService() {
         // The connection display beside the player follows the pings.
         connectionJob = scope.launch { connection.reading.collect { updateButtons() } }
         // The car marks the songs of the queue that are on the phone; what is preloaded or removed changes that.
-        offlineJob = scope.launch {
-            deps.offline.songs.collect {
-                markOffline()
-                updateButtons()
-            }
-        }
+        offlineJob = scope.launch { deps.offline.songs.collect { markOffline() } }
         scope.launch {
             // Parts of songs skipped last time; before anything plays, as a part may be written while playing.
             withContext(Dispatchers.IO) { deps.offline.removeIncomplete(except = emptySet()) }
@@ -412,7 +407,7 @@ class PlaybackService : MediaLibraryService() {
             // connection display first, as it warns of a dead zone.
             connectionButton(),
             countedButton(),
-        ) + listOfNotNull(offlineButton())
+        )
     }
 
     /** While [markOffline] replaces items: no other song has come, nothing to preload anew. */
@@ -470,20 +465,6 @@ class PlaybackService : MediaLibraryService() {
             .setDisplayName(if (counted) "Als Play gezählt" else "Als Play zählen")
             .setSessionCommand(COUNTED)
             .setEnabled(song != null)
-            .build()
-    }
-
-    /**
-     * In the car, beside the play-counted mark: the song is on the phone. Last and only then, so the others keep their
-     * places. A button and not the metadata's mark, which the car shows before the title and only when a song comes.
-     */
-    private fun offlineButton(): CommandButton? {
-        val id = SongItems.song(player.currentMediaItem)?.id ?: return null
-        if (id !in deps.offline.songs.value) return null
-        return CommandButton.Builder(CommandButton.ICON_UNDEFINED)
-            .setCustomIconResId(R.drawable.offline_done)
-            .setDisplayName("Offline verfügbar")
-            .setSessionCommand(OFFLINE)
             .build()
     }
 
@@ -671,7 +652,6 @@ class PlaybackService : MediaLibraryService() {
                 // Playing and queueing, and the connection display: what any controller may do anyway.
                 .apply { ITEM_ACTIONS.forEach { add(SessionCommand(it, Bundle.EMPTY)) } }
                 .add(CONNECTION)
-                .add(OFFLINE)
                 .build()
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(commands)
@@ -690,8 +670,6 @@ class PlaybackService : MediaLibraryService() {
                 // A tap on the display checks right away.
                 return scope.future { connection.check(); SessionResult(SessionResult.RESULT_SUCCESS) }
             }
-            // Only a display.
-            if (customCommand == OFFLINE) return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
             if (customCommand == COUNTED) {
                 // The hourglass counts the play by hand; the check (already counted) is only a display.
                 // The app names the song it showed: a tap that arrives after the next one began counts nothing.
@@ -990,7 +968,6 @@ class PlaybackService : MediaLibraryService() {
         val FAVORITE = SessionCommand("dev.welles.musicmanager.FAVORITE", Bundle.EMPTY)
         val CONNECTION = SessionCommand("dev.welles.musicmanager.CONNECTION", Bundle.EMPTY)
         val COUNTED = SessionCommand(ACTION_COUNTED, Bundle.EMPTY)
-        val OFFLINE = SessionCommand("dev.welles.musicmanager.OFFLINE", Bundle.EMPTY)
         val ITEM_ACTIONS = setOf(LibraryTree.ACTION_PLAY, LibraryTree.ACTION_SHUFFLE, LibraryTree.ACTION_PLAY_NEXT, LibraryTree.ACTION_QUEUE)
 
         /** `androidx.media.utils.MediaConstants`: the entry of a browse action, and what the car does after it. */
