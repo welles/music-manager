@@ -454,7 +454,7 @@ class PlaybackService : MediaLibraryService() {
         updateButtons()
     }
 
-    /** Shows in the car whether the play has counted yet; a tap does nothing. */
+    /** Shows in the car whether the play has counted yet; a tap on the hourglass counts it by hand. */
     private fun countedButton(): CommandButton {
         val song = SongItems.song(player.currentMediaItem)
         val counted = song != null && song.id == countedSong
@@ -462,7 +462,7 @@ class PlaybackService : MediaLibraryService() {
         val builder = if (counted) CommandButton.Builder(CommandButton.ICON_CHECK_CIRCLE_FILLED)
         else CommandButton.Builder(CommandButton.ICON_UNDEFINED).setCustomIconResId(R.drawable.counted_pending)
         return builder
-            .setDisplayName(if (counted) "Als Play gezählt" else "Noch nicht als Play gezählt")
+            .setDisplayName(if (counted) "Als Play gezählt" else "Als Play zählen")
             .setSessionCommand(COUNTED)
             .setEnabled(song != null)
             .build()
@@ -670,8 +670,11 @@ class PlaybackService : MediaLibraryService() {
                 // A tap on the display checks right away.
                 return scope.future { connection.check(); SessionResult(SessionResult.RESULT_SUCCESS) }
             }
-            // Only a display.
-            if (customCommand == COUNTED) return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+            if (customCommand == COUNTED) {
+                // The hourglass counts the play by hand; the check (already counted) is only a display.
+                tracker.markPlayed()
+                return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+            }
             if (customCommand != FAVORITE && customCommand != REPORT) {
                 return Futures.immediateFuture(SessionResult(SessionError(SessionError.ERROR_NOT_SUPPORTED, "Unknown command")))
             }

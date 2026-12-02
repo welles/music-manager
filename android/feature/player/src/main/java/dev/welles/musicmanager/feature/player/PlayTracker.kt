@@ -81,6 +81,22 @@ class PlayTracker(
         onItem(songId, durationMs, playing)
     }
 
+    /**
+     * Counts the current song as played right away, by hand (a tap on the mark in the car); it was started then, too.
+     * Nothing for a song already counted.
+     */
+    fun markPlayed() {
+        val id = songId ?: return
+        if (played) return
+        accumulate(elapsed())
+        if (!started) {
+            started = true
+            report(id, PlayEvent.Started, wallClock())
+        }
+        played = true
+        report(id, PlayEvent.Played, wallClock())
+    }
+
     fun onPlaying(playing: Boolean) {
         val now = elapsed()
         val id = songId ?: return
