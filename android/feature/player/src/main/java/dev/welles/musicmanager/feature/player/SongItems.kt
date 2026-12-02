@@ -26,8 +26,8 @@ object SongItems {
 
     /**
      * `MediaDescriptionCompat.EXTRA_DOWNLOAD_STATUS` with `STATUS_DOWNLOADED`: Android Auto shows its "downloaded" mark
-     * beside such a song in lists and the queue, and in "now playing" beside the artist (when the song comes:
-     * the car is told of changed extras only with another song).
+     * beside such a song in lists and the queue, and in "now playing" beside the artist (only as of when the
+     * song comes: the car is not told of changed extras of the song that plays).
      */
     const val DOWNLOAD_STATUS = "android.media.extra.DOWNLOAD_STATUS"
 
