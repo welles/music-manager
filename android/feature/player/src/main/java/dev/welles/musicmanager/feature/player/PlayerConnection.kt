@@ -7,6 +7,7 @@ import androidx.core.content.ContextCompat
 import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
+import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import dev.welles.musicmanager.core.api.MusicManagerApi
@@ -186,6 +187,11 @@ class PlayerConnection(
 
     /** Sets or removes the favorite on the server; on failure the heart goes back and the message is returned. */
     suspend fun setFavorite(song: Song, starred: Boolean): String? = actions.setFavorite(song, starred)
+
+    /** Counts the current song's play by hand, as if it had been listened to long enough ([PlayRule]). */
+    fun markPlayed() {
+        controller?.sendCustomCommand(SessionCommand(ACTION_COUNTED, Bundle.EMPTY), Bundle.EMPTY)
+    }
 
     /** The songs of the queue, read again only when it changes (it can hold thousands). */
     private var queue: List<Song> = emptyList()
