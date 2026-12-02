@@ -30,7 +30,10 @@ object SongItems {
      */
     const val DOWNLOAD_STATUS = "android.media.extra.DOWNLOAD_STATUS"
 
-    /** `MediaMetadataCompat.METADATA_KEY_DOWNLOAD_STATUS`: the same mark in "now playing" (extras are copied as they are). */
+    /**
+     * `MediaMetadataCompat.METADATA_KEY_DOWNLOAD_STATUS`: the same mark in "now playing", before the title. No longer
+     * set (a button beside the others shows it there), only removed from items that may still carry it.
+     */
     private const val METADATA_DOWNLOAD_STATUS = "android.media.metadata.DOWNLOAD_STATUS"
     const val STATUS_DOWNLOADED = 2L
 
@@ -85,9 +88,8 @@ object SongItems {
     fun withOffline(item: MediaItem, offline: Boolean): MediaItem {
         if (isOffline(item) == offline) return item
         val extras = Bundle(item.mediaMetadata.extras ?: Bundle.EMPTY)
-        for (key in listOf(DOWNLOAD_STATUS, METADATA_DOWNLOAD_STATUS)) {
-            if (offline) extras.putLong(key, STATUS_DOWNLOADED) else extras.remove(key)
-        }
+        if (offline) extras.putLong(DOWNLOAD_STATUS, STATUS_DOWNLOADED) else extras.remove(DOWNLOAD_STATUS)
+        extras.remove(METADATA_DOWNLOAD_STATUS)
         // The tag too: the player compares items without their extras and would not pass the change on; the tag
         // counts there, but not for whether the item can be swapped while it plays (only the URI does).
         return item.buildUpon().setMediaMetadata(item.mediaMetadata.buildUpon().setExtras(extras).build()).setTag(offline).build()

@@ -1,5 +1,7 @@
 package dev.welles.musicmanager.feature.player.ui
 
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
 import dev.welles.musicmanager.core.ui.ArtistLine
 import dev.welles.musicmanager.core.ui.OfflineMark
 import dev.welles.musicmanager.feature.player.PlayerSettings
@@ -168,7 +170,7 @@ fun NowPlayingScreen(
                     )
                 }
                 if (song.id in offline) OfflineMark()
-                PlayCountedMark(state.countedSongId == song.id)
+                PlayCountedMark(state.countedSongId == song.id, onCount = connection::markPlayed)
                 ReportButton(song, connection.actions, snackbar, actionScope)
                 IconButton(onClick = {
                     scope.launch { connection.setFavorite(song, !starred)?.let { snackbar.showSnackbar(it) } }
@@ -283,14 +285,16 @@ private fun QueueList(
 
 /**
  * Whether this play has counted for the statistics yet (an hourglass: not yet; a filled check circle: counted): once half the song (at
- * most four minutes) was listened to, see [dev.welles.musicmanager.feature.player.PlayRule].
+ * most four minutes) was listened to, see [dev.welles.musicmanager.feature.player.PlayRule]. A tap on the hourglass
+ * counts it right away.
  */
 @Composable
-private fun PlayCountedMark(counted: Boolean) {
+private fun PlayCountedMark(counted: Boolean, onCount: () -> Unit) {
     Icon(
         if (counted) Icons.Default.CheckCircle else Icons.Outlined.HourglassEmpty,
         if (counted) "Als Play gezählt" else "Noch nicht als Play gezählt",
-        Modifier.padding(end = 4.dp).size(16.dp),
+        Modifier.clip(CircleShape).clickable(enabled = !counted, onClickLabel = "Als Play zählen", onClick = onCount)
+            .padding(6.dp).size(16.dp),
         tint = if (counted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
     )
 }

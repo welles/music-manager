@@ -50,8 +50,8 @@ import dev.welles.musicmanager.core.ui.Cover
 import kotlinx.coroutines.launch
 
 private val sortLabels = listOf(
-    AlbumSort.Alphabetical to "A–Z",
     AlbumSort.Newest to "Neu hinzugefügt",
+    AlbumSort.Alphabetical to "A–Z",
     AlbumSort.Recent to "Zuletzt gehört",
     AlbumSort.Frequent to "Oft gehört",
     AlbumSort.Starred to "Favoriten",
@@ -60,7 +60,7 @@ private val sortLabels = listOf(
 
 /** Albums of the library page by page, in the chosen order. */
 class AlbumsViewModel(private val api: MusicManagerApi) : ViewModel() {
-    var sort by mutableStateOf(AlbumSort.Alphabetical)
+    var sort by mutableStateOf(AlbumSort.Newest)
         private set
     val albums = mutableStateListOf<Album>()
     var loading by mutableStateOf(false)
