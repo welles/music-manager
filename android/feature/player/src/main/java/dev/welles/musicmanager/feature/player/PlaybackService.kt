@@ -694,7 +694,10 @@ class PlaybackService : MediaLibraryService() {
             if (customCommand == OFFLINE) return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
             if (customCommand == COUNTED) {
                 // The hourglass counts the play by hand; the check (already counted) is only a display.
-                if (SongItems.song(player.currentMediaItem) != null) tracker.markPlayed()
+                // The app names the song it showed: a tap that arrives after the next one began counts nothing.
+                val current = SongItems.song(player.currentMediaItem)?.id
+                val meant = args.getString(EXTRA_COUNT_SONG)
+                if (current != null && (meant == null || meant == current)) tracker.markPlayed()
                 return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
             }
             if (customCommand != FAVORITE && customCommand != REPORT) {
@@ -1035,3 +1038,6 @@ internal const val EXTRA_COUNTED_SONG = "dev.welles.musicmanager.COUNTED_SONG"
 
 /** Custom command: count the current song's play by hand (the hourglass in the car and in the app's player). */
 internal const val ACTION_COUNTED = "dev.welles.musicmanager.COUNTED"
+
+/** Argument of [ACTION_COUNTED]: the song meant (the car sends none). */
+internal const val EXTRA_COUNT_SONG = "dev.welles.musicmanager.COUNT_SONG"
