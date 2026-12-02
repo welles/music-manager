@@ -1,5 +1,7 @@
 package dev.welles.musicmanager.feature.player.ui
 
+import androidx.compose.ui.semantics.Role
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.clip
 import dev.welles.musicmanager.core.ui.ArtistLine
@@ -170,7 +172,7 @@ fun NowPlayingScreen(
                     )
                 }
                 if (song.id in offline) OfflineMark()
-                PlayCountedMark(state.countedSongId == song.id, onCount = connection::markPlayed)
+                PlayCountedMark(state.countedSongId == song.id, onCount = { connection.markPlayed(song.id) })
                 ReportButton(song, connection.actions, snackbar, actionScope)
                 IconButton(onClick = {
                     scope.launch { connection.setFavorite(song, !starred)?.let { snackbar.showSnackbar(it) } }
@@ -293,7 +295,9 @@ private fun PlayCountedMark(counted: Boolean, onCount: () -> Unit) {
     Icon(
         if (counted) Icons.Default.CheckCircle else Icons.Outlined.HourglassEmpty,
         if (counted) "Als Play gezählt" else "Noch nicht als Play gezählt",
-        Modifier.clip(CircleShape).clickable(enabled = !counted, onClickLabel = "Als Play zählen", onClick = onCount)
+        // A full touch target: the report button is right beside it, and a counted play cannot be taken back.
+        Modifier.minimumInteractiveComponentSize().clip(CircleShape)
+            .clickable(enabled = !counted, onClickLabel = "Als Play zählen", role = Role.Button, onClick = onCount)
             .padding(6.dp).size(16.dp),
         tint = if (counted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
     )
