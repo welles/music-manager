@@ -51,7 +51,7 @@ class CoverProvider : ContentProvider() {
          */
         private fun file(context: Context, uri: Uri): File {
             val coverId = uri.lastPathSegment?.takeIf { ID.matches(it) } ?: throw FileNotFoundException(uri.toString())
-            (context.applicationContext as PlayerHost).playerDependencies.offline.coverFile(coverId)?.let { return it }
+            (context.applicationContext as PlayerHost).playerDependencies.offline.coverFile(coverId)?.takeIf { it.isFile }?.let { return it }
             // Two sizes only: any app may ask, and every size would be another download and cache file.
             val size = if ((uri.getQueryParameter("size")?.toIntOrNull() ?: DEFAULT_SIZE) <= SMALL_SIZE) SMALL_SIZE else DEFAULT_SIZE
             return downloaded(context, coverId, size)

@@ -69,8 +69,9 @@ class OfflineCache(context: Context) {
 
     init {
         thread(name = "OfflineCache.load") {
-            _songs.value = load()
+            // The covers first: listing them is quick, and the first images ask for them right away.
             refreshCovers()
+            _songs.value = load()
             loaded.countDown()
         }
     }
