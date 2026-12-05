@@ -93,6 +93,8 @@ class MusicManagerApp : Application(), PlayerHost, SingletonImageLoader.Factory 
             add(OfflineCoverInterceptor { container.offline })
             add(OkHttpNetworkFetcherFactory(callFactory = { container.imageCalls }))
         }
+        // The offline covers' interceptor looks at files: not on the main thread.
+        .interceptorCoroutineContext(kotlinx.coroutines.Dispatchers.IO)
         .crossfade(true)
         .build()
 

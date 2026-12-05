@@ -19,7 +19,8 @@ class OfflineCoverInterceptor(private val offline: () -> OfflineCache) : Interce
         val file = offline().coverFile(coverId) ?: return chain.proceed()
         val kept = suspend { chain.withRequest(chain.request.newBuilder().data(file).build()).proceed() }
         val size = url.queryParameter("size")?.toIntOrNull()
-        if (size != null && size <= KEPT_SIZE) return kept()
+        // The kept copy gone meanwhile (removed while loading) or unreadable: the server's, as without it.
+        if (size != null && size <= KEPT_SIZE) return kept().takeIf { it !is ErrorResult } ?: chain.proceed()
         val result = chain.proceed()
         return if (result is ErrorResult) kept() else result
     }
