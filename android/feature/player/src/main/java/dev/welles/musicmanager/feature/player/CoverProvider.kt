@@ -2,6 +2,7 @@ package dev.welles.musicmanager.feature.player
 
 import android.content.ContentProvider
 import android.content.ContentValues
+import android.content.Context
 import android.database.Cursor
 import android.net.Uri
 import android.os.ParcelFileDescriptor
@@ -25,36 +26,7 @@ class CoverProvider : ContentProvider() {
 
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
         if (mode != "r") throw SecurityException("Covers are read-only")
-        val coverId = uri.lastPathSegment?.takeIf { ID.matches(it) } ?: throw FileNotFoundException(uri.toString())
-        // Two sizes only: any app may ask, and every size would be another download and cache file.
-        val size = if ((uri.getQueryParameter("size")?.toIntOrNull() ?: DEFAULT_SIZE) <= SMALL_SIZE) SMALL_SIZE else DEFAULT_SIZE
-        val file = File(context!!.cacheDir, "covers/$coverId-$size.jpg")
-        if (!file.exists()) download(coverId, size, file)
-        return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
-    }
-
-    private fun download(coverId: String, size: Int, file: File) {
-        val deps = (context!!.applicationContext as PlayerHost).playerDependencies
-        // Started for this request, the app has not read its server yet (a binder thread may wait for it).
-        runCatching { runBlocking { withTimeout(SERVER_WAIT_MS) { deps.awaitServer() } } }
-        val url = runCatching { deps.api.coverUrl(coverId, size) }.getOrNull() ?: throw FileNotFoundException("No server")
-        try {
-            client(deps.httpClient).newCall(Request.Builder().url(url).build()).execute().use { response ->
-                if (!response.isSuccessful) throw FileNotFoundException("Cover $coverId: ${response.code}")
-                file.parentFile!!.mkdirs()
-                // A file of its own per download: the car, the system and the player may ask for the same cover at once.
-                val temp = File.createTempFile(file.name, ".tmp", file.parentFile)
-                try {
-                    temp.outputStream().use { response.body.byteStream().copyTo(it) }
-                    if (!temp.renameTo(file) && !file.exists()) throw FileNotFoundException("Cover $coverId not saved")
-                } finally {
-                    temp.delete()
-                }
-            }
-        } catch (e: java.io.IOException) {
-            Log.w("CoverProvider", "Cover $coverId not loaded", e)
-            throw FileNotFoundException(e.message)
-        }
+        return ParcelFileDescriptor.open(file(context!!, uri), ParcelFileDescriptor.MODE_READ_ONLY)
     }
 
     override fun getType(uri: Uri) = "image/jpeg"
@@ -64,6 +36,49 @@ class CoverProvider : ContentProvider() {
     override fun update(uri: Uri, values: ContentValues?, selection: String?, args: Array<out String>?) = 0
 
     companion object {
+        /**
+         * Loads the cover [uri] names into the cache ahead, so it is there at once when it is asked for: the car shows
+         * the old cover until it has read the new one. Blocks; nothing happens when it cannot be loaded.
+         */
+        fun prefetch(context: Context, uri: Uri) {
+            if (uri.authority != authority) return
+            runCatching { file(context, uri) }
+        }
+
+        /** The cached file of the cover [uri] names, downloaded first when it is not there yet. */
+        private fun file(context: Context, uri: Uri): File {
+            val coverId = uri.lastPathSegment?.takeIf { ID.matches(it) } ?: throw FileNotFoundException(uri.toString())
+            // Two sizes only: any app may ask, and every size would be another download and cache file.
+            val size = if ((uri.getQueryParameter("size")?.toIntOrNull() ?: DEFAULT_SIZE) <= SMALL_SIZE) SMALL_SIZE else DEFAULT_SIZE
+            val file = File(context.cacheDir, "covers/$coverId-$size.jpg")
+            if (!file.exists()) download(context, coverId, size, file)
+            return file
+        }
+
+        private fun download(context: Context, coverId: String, size: Int, file: File) {
+            val deps = (context.applicationContext as PlayerHost).playerDependencies
+            // Started for this request, the app has not read its server yet (a binder thread may wait for it).
+            runCatching { runBlocking { withTimeout(SERVER_WAIT_MS) { deps.awaitServer() } } }
+            val url = runCatching { deps.api.coverUrl(coverId, size) }.getOrNull() ?: throw FileNotFoundException("No server")
+            try {
+                client(deps.httpClient).newCall(Request.Builder().url(url).build()).execute().use { response ->
+                    if (!response.isSuccessful) throw FileNotFoundException("Cover $coverId: ${response.code}")
+                    file.parentFile!!.mkdirs()
+                    // A file of its own per download: the car, the system and the player may ask for the same cover at once.
+                    val temp = File.createTempFile(file.name, ".tmp", file.parentFile)
+                    try {
+                        temp.outputStream().use { response.body.byteStream().copyTo(it) }
+                        if (!temp.renameTo(file) && !file.exists()) throw FileNotFoundException("Cover $coverId not saved")
+                    } finally {
+                        temp.delete()
+                    }
+                }
+            } catch (e: java.io.IOException) {
+                Log.w("CoverProvider", "Cover $coverId not loaded", e)
+                throw FileNotFoundException(e.message)
+            }
+        }
+
         private const val DEFAULT_SIZE = 600
         private const val SMALL_SIZE = 200
         private const val SERVER_WAIT_MS = 3_000L

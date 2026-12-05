@@ -94,4 +94,41 @@ class LibraryTreeTest {
         // A song of a folder is only that song, not its folder.
         assertEquals(listOf("tr-3"), tree.songsOf("album:al-2|tr-3").map { it.id })
     }
+
+    private val playlists = """[{"id":"pl-smart-favoriten","name":"Favoriten","kind":"smart"},""" +
+        """{"id":"pl-3","name":"Roadtrip 2026","kind":"user"}]"""
+
+    @Test
+    fun theFavoritesPlayByTheirUsualNames() = runTest {
+        serve(
+            mapOf(
+                "playlists/pl-smart-favoriten" to """{"id":"pl-smart-favoriten","name":"Favoriten","kind":"smart","songs":[${song("tr-5")},${song("tr-6")}]}""",
+                "playlists" to playlists,
+                "search" to """{"artists":[],"albums":[],"songs":[${song("tr-9")}]}""",
+            ),
+        )
+        for (query in listOf("meine Favoriten", "Favoriten", "meine Lieblingslieder", "Favoriten-Playlist", "my favorites")) {
+            assertEquals(query, listOf("tr-5", "tr-6"), tree.playFromSearch(query).map { it.id })
+        }
+    }
+
+    @Test
+    fun aPlaylistPlaysByItsName() = runTest {
+        serve(
+            mapOf(
+                "playlists/pl-3" to """{"id":"pl-3","name":"Roadtrip 2026","kind":"user","songs":[${song("tr-7")}]}""",
+                "playlists" to playlists,
+                "search" to """{"artists":[],"albums":[],"songs":[${song("tr-9")}]}""",
+            ),
+        )
+        assertEquals(listOf("tr-7"), tree.playFromSearch("die Playlist Roadtrip 2026").map { it.id })
+        // Not a playlist's name: the search decides.
+        assertEquals(listOf("tr-9"), tree.playFromSearch("Roadtrip").map { it.id })
+    }
+
+    @Test
+    fun withoutPlaylistsTheSearchStillWorks() = runTest {
+        serve(mapOf("search" to """{"artists":[],"albums":[],"songs":[${song("tr-9")}]}"""))
+        assertEquals(listOf("tr-9"), tree.playFromSearch("meine Favoriten").map { it.id })
+    }
 }

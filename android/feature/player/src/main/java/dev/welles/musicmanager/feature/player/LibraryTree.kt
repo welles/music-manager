@@ -136,13 +136,15 @@ class LibraryTree(
     }
 
     /**
-     * Songs for a voice request ("Hey Google, spiele … in Music Manager"): the matching songs, else the best album,
+     * Songs for a voice request ("Hey Google, spiele … in Music Manager"): a playlist of that name ("meine Favoriten",
+     * "die Playlist Roadtrip"; favorite songs by their usual names too), else the matching songs, else the best album,
      * else the best artist's albums. Without a query (just "play music"): recently played albums.
      */
     suspend fun playFromSearch(query: String): List<Song> {
         if (query.isBlank()) {
             return api.albums(AlbumSort.Recent, 0, 5).flatMap { api.album(it.id).songs.orEmpty() }
         }
+        playlistFor(query)?.let { playlist -> api.playlist(playlist.id).songs.orEmpty().takeIf { it.isNotEmpty() }?.let { return it } }
         val result = api.search(query, SEARCH_COUNT)
         // A name that matches an artist or album exactly means that one, not songs that happen to contain the words.
         result.artists.firstOrNull { it.name.equals(query, ignoreCase = true) }?.let { return artistSongs(it) }
@@ -150,6 +152,16 @@ class LibraryTree(
         if (result.songs.isNotEmpty()) return result.songs
         result.albums.firstOrNull()?.let { return api.album(it.id).songs.orEmpty() }
         return result.artists.firstOrNull()?.let { artistSongs(it) }.orEmpty()
+    }
+
+    /** The playlist a voice request names, if it names one; the favorites also by words like "Lieblingslieder". */
+    private suspend fun playlistFor(query: String): Playlist? {
+        val wanted = spoken(query)
+        if (wanted.isEmpty()) return null
+        val playlists = runCatching { api.playlists(PLAYLISTS_TIMEOUT_MS) }
+            .getOrElse { if (it is CancellationException) throw it else return null }
+        if (wanted in FAVORITE_WORDS) playlists.firstOrNull { it.id == FAVORITES }?.let { return it }
+        return playlists.firstOrNull { spoken(it.name) == wanted }
     }
 
     private suspend fun artistSongs(artist: Artist): List<Song> =
@@ -226,6 +238,25 @@ class LibraryTree(
         private const val PLAYLISTS_TIMEOUT_MS = 5_000L
         private const val ALBUM = "album"
         private const val ARTIST = "artist"
+        /** The server's smart playlist of the favorite songs. */
+        private const val FAVORITES = "pl-smart-favoriten"
+
+        /** What the favorites are called when spoken (after [spoken]). */
+        private val FAVORITE_WORDS = setOf(
+            "favoriten", "favorit", "favoritenliste", "favorisierte lieder", "favorisierte songs", "favorisierten lieder",
+            "lieblingslieder", "lieblingssongs", "lieblingstitel", "lieblingsmusik", "lieblingsstücke", "lieblinge",
+            "favorites", "favourites", "favorite songs", "favourite songs", "liked songs",
+        )
+
+        /** Words around a playlist's name in a request: "meine", "die Playlist …", "… Wiedergabeliste". */
+        private val FILLER = Regex("^((meine|meinen|meiner|mein|my|die|den|der|das|the|playlist|wiedergabeliste)\\s+)+|(\\s+(playlist|wiedergabeliste))+$")
+
+        /** A name as it is compared with a request: lower case, no punctuation, no filler words. */
+        internal fun spoken(text: String): String {
+            val plain = text.lowercase(java.util.Locale.GERMAN).replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+            return plain.replace(FILLER, "").trim()
+        }
+
         private const val SEARCH = "search"
         const val PLAY_ALL = "playall"
         const val SHUFFLE_ALL = "shuffleall"
