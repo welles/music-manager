@@ -131,4 +131,43 @@ class LibraryTreeTest {
         serve(mapOf("search" to """{"artists":[],"albums":[],"songs":[${song("tr-9")}]}"""))
         assertEquals(listOf("tr-9"), tree.playFromSearch("meine Favoriten").map { it.id })
     }
+
+    @Test
+    fun aPlaylistOfTheUserNamedLikeTheFavoritesIsThatOne() = runTest {
+        serve(
+            mapOf(
+                "playlists/pl-4" to """{"id":"pl-4","name":"Lieblingslieder","kind":"user","songs":[${song("tr-8")}]}""",
+                "playlists" to """[{"id":"pl-smart-favoriten","name":"Favoriten","kind":"smart"},{"id":"pl-4","name":"Lieblingslieder","kind":"user"}]""",
+                "search" to """{"artists":[],"albums":[],"songs":[${song("tr-9")}]}""",
+            ),
+        )
+        assertEquals(listOf("tr-8"), tree.playFromSearch("meine Lieblingslieder").map { it.id })
+    }
+
+    @Test
+    fun anArtistOfThatNameBeatsAPlaylistUnlessThePlaylistIsAskedFor() = runTest {
+        serve(
+            mapOf(
+                "playlists/pl-5" to """{"id":"pl-5","name":"Gamma Solo","kind":"user","songs":[${song("tr-7")}]}""",
+                "playlists" to """[{"id":"pl-5","name":"Gamma Solo","kind":"user"}]""",
+                "search" to """{"artists":[{"id":"ar-1","name":"Gamma Solo"}],"albums":[],"songs":[]}""",
+                "artists/ar-1" to """{"id":"ar-1","name":"Gamma Solo","albums":[{"id":"al-3","name":"C","artist":"Gamma Solo"}]}""",
+                "albums/al-3" to """{"id":"al-3","name":"C","artist":"Gamma Solo","songs":[${song("tr-1", "al-3")}]}""",
+            ),
+        )
+        assertEquals(listOf("tr-1"), tree.playFromSearch("Gamma Solo").map { it.id })
+        assertEquals(listOf("tr-7"), tree.playFromSearch("die Playlist Gamma Solo").map { it.id })
+    }
+
+    @Test
+    fun aPlaylistThatCannotBeLoadedLeavesItToTheSearch() = runTest {
+        serve(
+            mapOf(
+                "playlists" to playlists,
+                "search" to """{"artists":[],"albums":[],"songs":[${song("tr-9")}]}""",
+            ),
+        )
+        // The list names the favorites, but loading them fails (404 here).
+        assertEquals(listOf("tr-9"), tree.playFromSearch("meine Favoriten").map { it.id })
+    }
 }
