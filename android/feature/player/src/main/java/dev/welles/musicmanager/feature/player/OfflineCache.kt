@@ -12,6 +12,8 @@ import dev.welles.musicmanager.core.api.Song
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import kotlin.concurrent.thread
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -34,11 +36,15 @@ data class CachedSong(
 /**
  * The songs kept on the phone: the audio in Media3's cache (filled while playing and by preloading), and an index of
  * the songs that are there completely. Only those count as offline; parts of skipped songs are cleaned up with the
- * rest. When the index is larger than the limit, the songs not played for the longest time are removed.
+ * rest. Each song keeps its cover too (one file per cover, shared by the songs of an album); covers count toward the
+ * limit and go with the last song that uses them. When everything is larger than the limit, the songs not played for
+ * the longest time are removed.
  */
 @OptIn(UnstableApi::class)
 class OfflineCache(context: Context) {
+    private val appContext = context.applicationContext
     private val dir = File(context.filesDir, "offline")
+    private val coversDir = File(dir, "covers")
     private val indexFile = File(dir, "index.json")
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -52,7 +58,64 @@ class OfflineCache(context: Context) {
     init {
         thread(name = "OfflineCache.load") {
             _songs.value = load()
+            _coverBytes.value = coverSizes().values.sum()
             loaded.countDown()
+        }
+    }
+
+    private val _coverBytes = MutableStateFlow(0L)
+
+    /** Covers the server does not have (this run): not asked for again with every preload. */
+    private val missing: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+    /** The room the kept covers take (part of the limit). */
+    val coverBytes: StateFlow<Long> = _coverBytes.asStateFlow()
+
+    /** The kept cover of [coverId], if there is one: the car and the app show it without the server. */
+    fun coverFile(coverId: String?): File? =
+        coverId?.takeIf(CoverProvider::isId)?.let { File(coversDir, "$it.jpg") }?.takeIf { it.isFile }
+
+    /**
+     * Keeps the cover of [song], an offline song, if it is not kept yet. Loads it from the server (blocks, outside the
+     * lock: the other changes need not wait for it); false when it cannot be had ([keepCovers] tries again later).
+     */
+    fun keepCover(song: Song): Boolean {
+        val id = song.coverId ?: return true
+        if (id in missing || coverFile(id) != null) return true
+        val fetched = try {
+            CoverProvider.fetch(appContext, id) ?: return false
+        } catch (e: CoverMissing) {
+            // The server has none: shown as the note, like online; not asked again until the next start.
+            missing += id
+            return true
+        }
+        synchronized(this) {
+            // Removed meanwhile: not needed anymore.
+            if (_songs.value.values.none { it.song.coverId == id }) return true
+            runCatching {
+                coversDir.mkdirs()
+                val temp = File.createTempFile(id, ".tmp", coversDir)
+                try {
+                    fetched.copyTo(temp, overwrite = true)
+                    if (!temp.renameTo(File(coversDir, "$id.jpg"))) error("rename failed")
+                } finally {
+                    temp.delete()
+                }
+            }.onFailure { Log.w("OfflineCache", "Cannot keep the cover $id", it) }
+            _coverBytes.value = coverSizes().values.sum()
+        }
+        return true
+    }
+
+    /**
+     * Keeps the covers of the offline songs that have none yet (songs kept before covers were, a failed load). Stops at
+     * the first that cannot be loaded: without the server, every other one would wait for its timeout too.
+     */
+    suspend fun keepCovers() {
+        loaded.await()
+        for (song in _songs.value.values.map { it.song }.distinctBy { it.coverId }) {
+            currentCoroutineContext().ensureActive()
+            if (!keepCover(song)) return
         }
     }
 
@@ -86,6 +149,10 @@ class OfflineCache(context: Context) {
         return true
     }
 
+    /** [completed], and the song's cover with it. */
+    fun completedWithCover(song: Song, key: String, limitBytes: Long, keep: Set<String>): Boolean =
+        completed(song, key, limitBytes, keep).also { if (it) keepCover(song) }
+
     /** The song is being played: it goes to the back of the line for removal. */
     @Synchronized
     fun played(songId: String) {
@@ -101,26 +168,33 @@ class OfflineCache(context: Context) {
         songIds.forEach { id -> keysOf(id).forEach(cache::removeResource) }
         _songs.update { it - songIds.toSet() }
         save()
+        dropUnusedCovers()
     }
 
     /**
-     * Removes the songs played longest ago until the cache (parts of songs included) fits into [limitBytes]; [keep]
-     * (the playing song and the next ones) stay.
+     * Removes the songs played longest ago until the cache (parts of songs and covers included) fits into
+     * [limitBytes]; [keep] (the playing song and the next ones) stay. A cover goes with the last song that uses it.
      */
     @Synchronized
     fun trim(limitBytes: Long, keep: Set<String>) {
         loaded.await()
-        var total = maxOf(cache.cacheSpace, _songs.value.values.sumOf { it.bytes })
+        val covers = coverSizes()
+        var total = maxOf(cache.cacheSpace, _songs.value.values.sumOf { it.bytes }) + covers.values.sum()
         if (total <= limitBytes) return
-        val removed = mutableListOf<String>()
+        val removed = mutableSetOf<String>()
         for (entry in _songs.value.values.filter { it.song.id !in keep }.sortedBy { it.lastPlayed }) {
             if (total <= limitBytes) break
             keysOf(entry.song.id).forEach(cache::removeResource)
             total -= entry.bytes
             removed += entry.song.id
+            val coverId = entry.song.coverId
+            if (coverId != null && _songs.value.values.none { it.song.id !in removed && it.song.coverId == coverId }) {
+                total -= covers[coverId] ?: 0
+            }
         }
-        _songs.update { it - removed.toSet() }
+        _songs.update { it - removed }
         save()
+        dropUnusedCovers()
     }
 
     /**
@@ -138,7 +212,20 @@ class OfflineCache(context: Context) {
             _songs.update { it - gone.toSet() }
             save()
         }
+        dropUnusedCovers()
     }
+
+    /** Removes the covers no offline song uses anymore (and parts of covers whose loading was cut off). */
+    @Synchronized
+    private fun dropUnusedCovers() {
+        val used = _songs.value.values.mapNotNull { it.song.coverId }.toSet()
+        coversDir.listFiles()?.filter { it.extension != "jpg" || it.nameWithoutExtension !in used }?.forEach { it.delete() }
+        _coverBytes.value = coverSizes().values.sum()
+    }
+
+    /** The kept covers and their sizes, by cover ID. */
+    private fun coverSizes(): Map<String, Long> =
+        coversDir.listFiles()?.filter { it.extension == "jpg" }?.associate { it.nameWithoutExtension to it.length() }.orEmpty()
 
     private fun keysOf(songId: String) = cache.keys.filter { songIdOf(it) == songId }
 

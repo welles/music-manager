@@ -45,15 +45,42 @@ class CoverProvider : ContentProvider() {
             runCatching { file(context, uri) }
         }
 
-        /** The cached file of the cover [uri] names, downloaded first when it is not there yet. */
+        /**
+         * The file of the cover [uri] names: the one kept with an offline song (also without the server), else the
+         * cached download, loaded first when it is not there yet.
+         */
         private fun file(context: Context, uri: Uri): File {
             val coverId = uri.lastPathSegment?.takeIf { ID.matches(it) } ?: throw FileNotFoundException(uri.toString())
+            (context.applicationContext as PlayerHost).playerDependencies.offline.coverFile(coverId)?.let { return it }
             // Two sizes only: any app may ask, and every size would be another download and cache file.
             val size = if ((uri.getQueryParameter("size")?.toIntOrNull() ?: DEFAULT_SIZE) <= SMALL_SIZE) SMALL_SIZE else DEFAULT_SIZE
+            return downloaded(context, coverId, size)
+        }
+
+        /** The cover in [size] in the cache, downloaded first when it is not there yet. */
+        private fun downloaded(context: Context, coverId: String, size: Int): File {
             val file = File(context.cacheDir, "covers/$coverId-$size.jpg")
             if (!file.exists()) download(context, coverId, size, file)
             return file
         }
+
+        /**
+         * The cover to keep with an offline song (the size the car shows): a file to copy; [CoverMissing] when the
+         * server has none, null when it cannot be reached.
+         */
+        internal fun fetch(context: Context, coverId: String): File? {
+            if (!ID.matches(coverId)) throw CoverMissing("Not a cover ID: $coverId")
+            return try {
+                downloaded(context, coverId, DEFAULT_SIZE)
+            } catch (e: CoverMissing) {
+                throw e
+            } catch (e: Exception) {
+                null
+            }
+        }
+
+        /** Whether [coverId] is a cover ID of the server (and safe as a file name). */
+        fun isId(coverId: String): Boolean = ID.matches(coverId)
 
         private fun download(context: Context, coverId: String, size: Int, file: File) {
             val deps = (context.applicationContext as PlayerHost).playerDependencies
@@ -62,7 +89,7 @@ class CoverProvider : ContentProvider() {
             val url = runCatching { deps.api.coverUrl(coverId, size) }.getOrNull() ?: throw FileNotFoundException("No server")
             try {
                 client(deps.httpClient).newCall(Request.Builder().url(url).build()).execute().use { response ->
-                    if (!response.isSuccessful) throw FileNotFoundException("Cover $coverId: ${response.code}")
+                    if (!response.isSuccessful) throw CoverMissing("Cover $coverId: ${response.code}")
                     file.parentFile!!.mkdirs()
                     // A file of its own per download: the car, the system and the player may ask for the same cover at once.
                     val temp = File.createTempFile(file.name, ".tmp", file.parentFile)
@@ -73,6 +100,8 @@ class CoverProvider : ContentProvider() {
                         temp.delete()
                     }
                 }
+            } catch (e: CoverMissing) {
+                throw e
             } catch (e: java.io.IOException) {
                 Log.w("CoverProvider", "Cover $coverId not loaded", e)
                 throw FileNotFoundException(e.message)
@@ -106,3 +135,6 @@ class CoverProvider : ContentProvider() {
         }
     }
 }
+
+/** The server answered, but has no such cover (or refuses it): trying again does not help. */
+class CoverMissing(message: String) : FileNotFoundException(message)
