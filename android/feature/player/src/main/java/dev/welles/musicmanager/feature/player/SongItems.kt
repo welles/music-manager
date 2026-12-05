@@ -17,7 +17,7 @@ import kotlinx.serialization.json.Json
 object SongItems {
     const val SCHEME = "musicmanager"
     private const val SONG = "song"
-    private const val COVER_SIZE = 600
+    const val COVER_SIZE = 600
     private val json = Json { ignoreUnknownKeys = true }
 
     /** `androidx.car.app.mediaextensions.MetadataExtras`: the subtitle and description link to these browse nodes. */

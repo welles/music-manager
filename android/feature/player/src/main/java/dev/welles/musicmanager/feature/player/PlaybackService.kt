@@ -105,6 +105,7 @@ class PlaybackService : MediaLibraryService() {
 
     /** Loads the next songs of the queue into the cache, one after another. */
     private var preloadJob: Job? = null
+    private var coverJob: Job? = null
 
     /** The song that was playing: played through, it is in the cache completely. */
     private var previous: Song? = null
@@ -279,7 +280,24 @@ class PlaybackService : MediaLibraryService() {
      * (no server); the next change tries again.
      */
     @OptIn(DelicateCoroutinesApi::class)
+    /**
+     * The covers of the playing and the next songs are loaded ahead: the car shows the old cover until it has read the
+     * new one, so at a change of song it must be on the phone already. Also without preloading and on mobile data
+     * (covers are small).
+     */
+    private fun prefetchCovers() {
+        val uris = upcoming(COVERS_AHEAD).mapNotNull { CoverProvider.uri(it.coverId, SongItems.COVER_SIZE) }
+        coverJob?.cancel()
+        coverJob = scope.launch(Dispatchers.IO) {
+            for (uri in uris) {
+                ensureActive()
+                CoverProvider.prefetch(this@PlaybackService, uri)
+            }
+        }
+    }
+
     private fun preload() {
+        prefetchCovers()
         val before = preloadJob
         before?.cancel()
         val all = upcoming(settings.preloadCount)
@@ -968,6 +986,8 @@ class PlaybackService : MediaLibraryService() {
         val FAVORITE = SessionCommand("dev.welles.musicmanager.FAVORITE", Bundle.EMPTY)
         val CONNECTION = SessionCommand("dev.welles.musicmanager.CONNECTION", Bundle.EMPTY)
         val COUNTED = SessionCommand(ACTION_COUNTED, Bundle.EMPTY)
+        /** How many of the next songs have their cover on the phone ahead. */
+        const val COVERS_AHEAD = 2
         val ITEM_ACTIONS = setOf(LibraryTree.ACTION_PLAY, LibraryTree.ACTION_SHUFFLE, LibraryTree.ACTION_PLAY_NEXT, LibraryTree.ACTION_QUEUE)
 
         /** `androidx.media.utils.MediaConstants`: the entry of a browse action, and what the car does after it. */
