@@ -55,6 +55,9 @@ class OfflineCache(context: Context) {
     // Before the loading thread starts (see init), which sets it.
     private val _coverBytes = MutableStateFlow(0L)
 
+    /** The IDs of the kept covers: [coverFile] answers without touching the disk (the app asks for every image). */
+    private val kept: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
     /** Covers the server does not have (this run): not asked for again with every preload. */
     private val missing: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
@@ -67,14 +70,13 @@ class OfflineCache(context: Context) {
     init {
         thread(name = "OfflineCache.load") {
             _songs.value = load()
-            _coverBytes.value = coverSizes().values.sum()
+            refreshCovers()
             loaded.countDown()
         }
     }
 
     /** The kept cover of [coverId], if there is one: the car and the app show it without the server. */
-    fun coverFile(coverId: String?): File? =
-        coverId?.takeIf(CoverProvider::isId)?.let { File(coversDir, "$it.jpg") }?.takeIf { it.isFile }
+    fun coverFile(coverId: String?): File? = coverId?.takeIf { it in kept }?.let { File(coversDir, "$it.jpg") }
 
     /**
      * Keeps the cover of [song], an offline song, if it is not kept yet. Loads it from the server (blocks, outside the
@@ -103,7 +105,7 @@ class OfflineCache(context: Context) {
                     temp.delete()
                 }
             }.onFailure { Log.w("OfflineCache", "Cannot keep the cover $id", it) }
-            _coverBytes.value = coverSizes().values.sum()
+            refreshCovers()
         }
         return true
     }
@@ -221,7 +223,15 @@ class OfflineCache(context: Context) {
     private fun dropUnusedCovers() {
         val used = _songs.value.values.mapNotNull { it.song.coverId }.toSet()
         coversDir.listFiles()?.filter { it.extension != "jpg" || it.nameWithoutExtension !in used }?.forEach { it.delete() }
-        _coverBytes.value = coverSizes().values.sum()
+        refreshCovers()
+    }
+
+    /** [kept] and [coverBytes] as the covers folder is now. */
+    private fun refreshCovers() {
+        val sizes = coverSizes()
+        kept.retainAll(sizes.keys)
+        kept.addAll(sizes.keys)
+        _coverBytes.value = sizes.values.sum()
     }
 
     /** The kept covers and their sizes, by cover ID. */
