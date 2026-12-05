@@ -79,9 +79,6 @@ class CoverProvider : ContentProvider() {
             }
         }
 
-        /** Whether [coverId] is a cover ID of the server (and safe as a file name). */
-        fun isId(coverId: String): Boolean = ID.matches(coverId)
-
         private fun download(context: Context, coverId: String, size: Int, file: File) {
             val deps = (context.applicationContext as PlayerHost).playerDependencies
             // Started for this request, the app has not read its server yet (a binder thread may wait for it).
