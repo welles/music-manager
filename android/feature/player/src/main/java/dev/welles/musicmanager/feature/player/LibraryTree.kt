@@ -148,7 +148,7 @@ class LibraryTree(
         if (query.isBlank()) {
             return api.albums(AlbumSort.Recent, 0, 5).flatMap { api.album(it.id).songs.orEmpty() }
         }
-        // Both at once: the playlists must not delay the search (a dead zone).
+        // Both at once: in a dead zone the wait is the longer of the two, not both.
         val (playlists, result) = coroutineScope {
             val lists = async { playlistsOrEmpty() }
             val found = api.search(query, SEARCH_COUNT)
@@ -158,14 +158,20 @@ class LibraryTree(
         // A playlist of its own name first: one the user called "Lieblingslieder" is that one, not the favorites.
         val named = playlists.firstOrNull { wanted.isNotEmpty() && spoken(it.name) == wanted }
         val favorites = playlists.firstOrNull { it.id == FAVORITES }?.takeIf { wanted in FAVORITE_WORDS }
-        val playlist = named ?: favorites
-        if (playlist != null && (favorites != null || PLAYLIST_WORD.containsMatchIn(query.lowercase(Locale.GERMAN)))) {
-            songsOf(playlist)?.let { return it }
+        val candidates = listOfNotNull(named, favorites).distinct()
+        // Each asked for once: an empty one (or one that cannot be had) leaves it to the next, then to the search.
+        var tried = false
+        suspend fun fromPlaylists(): List<Song>? {
+            if (tried) return null
+            tried = true
+            for (p in candidates) songsOf(p)?.let { return it }
+            return null
         }
+        if (favorites != null || PLAYLIST_WORD.containsMatchIn(query.lowercase(Locale.GERMAN))) fromPlaylists()?.let { return it }
         // A name that matches an artist or album exactly means that one, not songs that happen to contain the words.
         result.artists.firstOrNull { it.name.equals(query, ignoreCase = true) }?.let { return artistSongs(it) }
         result.albums.firstOrNull { it.name.equals(query, ignoreCase = true) }?.let { return api.album(it.id).songs.orEmpty() }
-        playlist?.let { p -> songsOf(p)?.let { return it } }
+        fromPlaylists()?.let { return it }
         if (result.songs.isNotEmpty()) return result.songs
         result.albums.firstOrNull()?.let { return api.album(it.id).songs.orEmpty() }
         return result.artists.firstOrNull()?.let { artistSongs(it) }.orEmpty()

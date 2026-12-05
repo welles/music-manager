@@ -170,4 +170,17 @@ class LibraryTreeTest {
         // The list names the favorites, but loading them fails (404 here).
         assertEquals(listOf("tr-9"), tree.playFromSearch("meine Favoriten").map { it.id })
     }
+
+    @Test
+    fun anEmptyPlaylistOfThatNameLeavesItToTheFavorites() = runTest {
+        serve(
+            mapOf(
+                "playlists/pl-4" to """{"id":"pl-4","name":"Lieblingslieder","kind":"user","songs":[]}""",
+                "playlists/pl-smart-favoriten" to """{"id":"pl-smart-favoriten","name":"Favoriten","kind":"smart","songs":[${song("tr-5")}]}""",
+                "playlists" to """[{"id":"pl-smart-favoriten","name":"Favoriten","kind":"smart"},{"id":"pl-4","name":"Lieblingslieder","kind":"user"}]""",
+                "search" to """{"artists":[],"albums":[],"songs":[${song("tr-9")}]}""",
+            ),
+        )
+        assertEquals(listOf("tr-5"), tree.playFromSearch("meine Lieblingslieder").map { it.id })
+    }
 }
