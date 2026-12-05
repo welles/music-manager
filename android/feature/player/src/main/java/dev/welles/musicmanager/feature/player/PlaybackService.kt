@@ -225,6 +225,7 @@ class PlaybackService : MediaLibraryService() {
         saveQueueNow()
         settingsJob?.cancel()
         preloadJob?.cancel()
+        coverJob?.cancel()
         favoritesJob?.cancel()
         connectionJob?.cancel()
         offlineJob?.cancel()
@@ -273,14 +274,6 @@ class PlaybackService : MediaLibraryService() {
     }
 
     /**
-     * Loads the next [PlayerSettings.preloadCount] songs completely into the cache, one after another (only what is
-     * missing); starts over whenever the queue or the playing song changes. The playing song is not loaded here: the
-     * player loads it itself (both at once would fetch it twice), and it counts once it has played through. On Wi-Fi,
-     * songs kept in a mobile quality are loaded again as the original. Stops at the first song that cannot be reached
-     * (no server); the next change tries again.
-     */
-    @OptIn(DelicateCoroutinesApi::class)
-    /**
      * The covers of the playing and the next songs are loaded ahead: the car shows the old cover until it has read the
      * new one, so at a change of song it must be on the phone already. Also without preloading and on mobile data
      * (covers are small).
@@ -291,11 +284,19 @@ class PlaybackService : MediaLibraryService() {
         coverJob = scope.launch(Dispatchers.IO) {
             for (uri in uris) {
                 ensureActive()
-                CoverProvider.prefetch(this@PlaybackService, uri)
+                CoverProvider.prefetch(applicationContext, uri)
             }
         }
     }
 
+    /**
+     * Loads the next [PlayerSettings.preloadCount] songs completely into the cache, one after another (only what is
+     * missing); starts over whenever the queue or the playing song changes. The playing song is not loaded here: the
+     * player loads it itself (both at once would fetch it twice), and it counts once it has played through. On Wi-Fi,
+     * songs kept in a mobile quality are loaded again as the original. Stops at the first song that cannot be reached
+     * (no server); the next change tries again.
+     */
+    @OptIn(DelicateCoroutinesApi::class)
     private fun preload() {
         prefetchCovers()
         val before = preloadJob
