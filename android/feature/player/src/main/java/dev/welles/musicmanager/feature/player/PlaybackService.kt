@@ -318,7 +318,7 @@ class PlaybackService : MediaLibraryService() {
             // Songs played through first: their audio is complete, but not owned yet, so the cleanup would take it.
             while (true) {
                 val (song, key) = played.poll() ?: break
-                offline.completed(song, key, limit, keep)
+                offline.completedWithCover(song, key, limit, keep)
             }
             // Cancelled meanwhile: the cleanup below would go by the old queue.
             ensureActive()
@@ -334,12 +334,15 @@ class PlaybackService : MediaLibraryService() {
                 if (have == want) continue
                 // Not complete though loaded: someone else (the player, buffering it ahead) held it meanwhile; once more.
                 var result = load(song, want)
-                if (result == Loaded.Done && !offline.completed(song, want, limit, keep)) {
+                if (result == Loaded.Done && !offline.completedWithCover(song, want, limit, keep)) {
                     result = load(song, want)
-                    if (result == Loaded.Done) offline.completed(song, want, limit, keep)
+                    if (result == Loaded.Done) offline.completedWithCover(song, want, limit, keep)
                 }
                 if (result == Loaded.Unreachable) break
             }
+            // Offline songs without their cover (kept before covers were, or it could not be loaded then): after the
+            // songs, which matter more.
+            offline.keepCovers()
         }
     }
 

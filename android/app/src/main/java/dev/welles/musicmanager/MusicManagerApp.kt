@@ -84,9 +84,15 @@ class MusicManagerApp : Application(), PlayerHost, SingletonImageLoader.Factory 
 
     override val playerDependencies: PlayerDependencies get() = container
 
-    /** Covers come through the app's client, with the keys and the Cloudflare token. */
+    /**
+     * Covers come through the app's client, with the keys and the Cloudflare token; those kept with offline songs from
+     * the phone ([OfflineCoverInterceptor]).
+     */
     override fun newImageLoader(context: PlatformContext): ImageLoader = ImageLoader.Builder(context)
-        .components { add(OkHttpNetworkFetcherFactory(callFactory = { container.imageCalls })) }
+        .components {
+            add(OfflineCoverInterceptor { container.offline })
+            add(OkHttpNetworkFetcherFactory(callFactory = { container.imageCalls }))
+        }
         .crossfade(true)
         .build()
 

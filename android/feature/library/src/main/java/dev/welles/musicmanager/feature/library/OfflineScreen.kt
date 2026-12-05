@@ -53,14 +53,15 @@ import kotlinx.coroutines.withContext
 
 /**
  * The songs kept on the phone, as a playlist of the app's own: they play without the server (no internet, a dead
- * zone). With the room they take, and buttons to remove one or all. Works without the server: everything shown comes
- * from the phone (covers only as far as they are in the image cache).
+ * zone). With the room they take (covers included), and buttons to remove one or all. Works without the server:
+ * everything shown comes from the phone, the covers too.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun OfflineScreen(context: LibraryContext, onBack: () -> Unit) {
     val cache = context.player.offline
     val index by cache.songs.collectAsStateWithLifecycle()
+    val coverBytes by cache.coverBytes.collectAsStateWithLifecycle()
     // Most recently played first: what is listened to now is at the top.
     val entries = index.values.sortedByDescending { it.lastPlayed }
     val songs = entries.map { it.song }
@@ -85,7 +86,7 @@ fun OfflineScreen(context: LibraryContext, onBack: () -> Unit) {
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OfflineCover(Modifier.size(160.dp))
                     Text(
-                        "${entries.size} Titel · ${formatDuration(songs.sumOf { it.duration.toLong() })} · ${formatBytes(entries.sumOf { it.bytes })}",
+                        "${entries.size} Titel · ${formatDuration(songs.sumOf { it.duration.toLong() })} · ${formatBytes(entries.sumOf { it.bytes } + coverBytes)}",
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     if (songs.isEmpty()) {
@@ -160,12 +161,13 @@ fun formatBytes(bytes: Long): String =
 @Composable
 fun OfflineEntry(context: LibraryContext, onOpen: () -> Unit) {
     val index by context.player.offline.songs.collectAsStateWithLifecycle()
+    val coverBytes by context.player.offline.coverBytes.collectAsStateWithLifecycle()
     Row(Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically) {
         OfflineCover(Modifier.size(52.dp))
         Column(Modifier.padding(start = 16.dp)) {
             Text("Offline verfügbar", fontWeight = FontWeight.Medium)
-            Text("${index.size} Titel · ${formatBytes(index.values.sumOf { it.bytes })}", style = MaterialTheme.typography.bodySmall,
+            Text("${index.size} Titel · ${formatBytes(index.values.sumOf { it.bytes } + coverBytes)}", style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
