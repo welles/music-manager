@@ -89,7 +89,10 @@ class CoverProvider : ContentProvider() {
             val url = runCatching { deps.api.coverUrl(coverId, size) }.getOrNull() ?: throw FileNotFoundException("No server")
             try {
                 client(deps.httpClient).newCall(Request.Builder().url(url).build()).execute().use { response ->
-                    if (!response.isSuccessful) throw CoverMissing("Cover $coverId: ${response.code}")
+                    // Only "not there" means the server has none; a refusal (expired token, a redirect) or a server
+                    // error may pass, so that is like not reaching it.
+                    if (response.code == 404 || response.code == 410) throw CoverMissing("Cover $coverId: ${response.code}")
+                    if (!response.isSuccessful) throw FileNotFoundException("Cover $coverId: ${response.code}")
                     file.parentFile!!.mkdirs()
                     // A file of its own per download: the car, the system and the player may ask for the same cover at once.
                     val temp = File.createTempFile(file.name, ".tmp", file.parentFile)

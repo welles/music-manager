@@ -52,6 +52,15 @@ class OfflineCache(context: Context) {
 
     private val _songs = MutableStateFlow<Map<String, CachedSong>>(emptyMap())
 
+    // Before the loading thread starts (see init), which sets it.
+    private val _coverBytes = MutableStateFlow(0L)
+
+    /** Covers the server does not have (this run): not asked for again with every preload. */
+    private val missing: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+    /** The room the kept covers take (part of the limit). */
+    val coverBytes: StateFlow<Long> = _coverBytes.asStateFlow()
+
     /** The index is read in the background (the app's start must not wait for it); changes wait for it. */
     private val loaded = CountDownLatch(1)
 
@@ -62,14 +71,6 @@ class OfflineCache(context: Context) {
             loaded.countDown()
         }
     }
-
-    private val _coverBytes = MutableStateFlow(0L)
-
-    /** Covers the server does not have (this run): not asked for again with every preload. */
-    private val missing: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
-
-    /** The room the kept covers take (part of the limit). */
-    val coverBytes: StateFlow<Long> = _coverBytes.asStateFlow()
 
     /** The kept cover of [coverId], if there is one: the car and the app show it without the server. */
     fun coverFile(coverId: String?): File? =
@@ -94,7 +95,7 @@ class OfflineCache(context: Context) {
             if (_songs.value.values.none { it.song.coverId == id }) return true
             runCatching {
                 coversDir.mkdirs()
-                val temp = File.createTempFile(id, ".tmp", coversDir)
+                val temp = File.createTempFile("cover", ".tmp", coversDir)
                 try {
                     fetched.copyTo(temp, overwrite = true)
                     if (!temp.renameTo(File(coversDir, "$id.jpg"))) error("rename failed")
