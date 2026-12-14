@@ -158,6 +158,15 @@ uninstalled once). The workflow takes it from the secrets `ANDROID_KEYSTORE_BASE
 `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`. Without them the app is only built and
 tested, and the image has no APK.
 
+Google Play: the app comes in two flavors. `selfhosted` (the default) is the APK above; `play` is the bundle for the
+internal test track of Google Play, which updates the app itself and does not allow it to install its own updates, so
+that build has no self-update and none of its permissions. The workflow builds both; a push to main whose
+`versionCode` is newer than the internal track's uploads the bundle there (the secret `PLAY_SERVICE_ACCOUNT_JSON`, the
+JSON key of a Google Cloud service account invited to the Play Console with release rights; without it nothing is
+uploaded). The release key is Play's upload key; Play signs the app with its own key, so a selfhosted install and a
+Play install of the app do not replace each other: switching needs an uninstall. The first release of the app was
+uploaded by hand in the Play Console.
+
 In the app, set the server address, `MusicManager__AppApiKey` and, behind Cloudflare Access, the service token's
 client ID and secret (the same kind of service token as for Symfonium).
 
@@ -177,7 +186,7 @@ albums, artists), folders and songs; a tap on a song plays its folder from there
 ("Hey Google, spiele … in Music Manager") look in the library: an exact artist or album name plays that, otherwise the
 matching songs. Heart and flag sit next to the controls. Covers reach the car and the system's media controls through
 the app's content provider (`content://<package>.covers/<id>`), which fetches them with the app's keys. The browse
-tree is checked by `CarBrowseTest` (instrumented, against a set-up app: `./gradlew :app:assembleDebugAndroidTest`,
+tree is checked by `CarBrowseTest` (instrumented, against a set-up app: `./gradlew :app:assembleSelfhostedDebugAndroidTest`,
 install, then `adb shell am instrument -w -e class dev.welles.musicmanager.CarBrowseTest
 dev.welles.musicmanager.debug.test/androidx.test.runner.AndroidJUnitRunner`). In the Desktop Head Unit it needs the
 Android Auto app from the Play Store (the emulator's stub is not enough).
@@ -192,7 +201,7 @@ that comes before the same client's next start belongs to its start, however lon
 of the current song survives a restart of the app. Reports that cannot be sent (no network) are kept on the phone and
 sent later with their original time.
 
-Development: Android Studio or `cd android && ./gradlew :app:assembleDebug` (needs the Android SDK, `ANDROID_HOME`);
+Development: Android Studio or `cd android && ./gradlew :app:assembleSelfhostedDebug` (needs the Android SDK, `ANDROID_HOME`);
 unit tests with `./gradlew testDebugUnitTest`. Debug builds install next to the release build
 (`dev.welles.musicmanager.debug`) and may use plain HTTP: run the server with `MusicManager__AppApiKey` set, forward
 its port with `adb reverse tcp:5163 tcp:5163` and enter `http://localhost:5163` in the app.
