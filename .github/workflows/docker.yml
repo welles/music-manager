@@ -43,6 +43,8 @@ jobs:
       contents: read
     outputs:
       signed: ${{ steps.sign.outputs.signed }}
+      code: ${{ steps.version.outputs.code }}
+      bundle: ${{ steps.bundle.outcome }}
     defaults:
       run:
         working-directory: android
@@ -85,7 +87,19 @@ jobs:
           MM_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           MM_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: >
-          ./gradlew --no-daemon testDebugUnitTest :app:assembleSelfhostedRelease :app:bundlePlayRelease
+          ./gradlew --no-daemon testDebugUnitTest :app:testSelfhostedDebugUnitTest :app:assembleSelfhostedRelease
+          -PversionCode=${{ steps.version.outputs.code }} -PversionName=${{ steps.version.outputs.name }}
+
+      # Its own step: a failing Play build holds back neither the APK nor the image.
+      - name: Play bundle
+        id: bundle
+        continue-on-error: true
+        env:
+          MM_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          MM_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          MM_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: >
+          ./gradlew --no-daemon :app:bundlePlayRelease
           -PversionCode=${{ steps.version.outputs.code }} -PversionName=${{ steps.version.outputs.name }}
 
       - name: Collect APK
@@ -107,49 +121,70 @@ jobs:
       # The bundle for Google Play (play flavor: no self-update), signed with the release key as Play's upload key
       # (Play re-signs it with its own app signing key). Not part of the image: the play job uploads it.
       - uses: actions/upload-artifact@v5
-        if: steps.sign.outputs.signed == 'true'
+        if: steps.sign.outputs.signed == 'true' && steps.bundle.outcome == 'success'
         with:
           name: android-play-bundle
           path: android/app/build/outputs/bundle/playRelease/app-play-release.aab
           retention-days: 30
 
   play:
-    # A push to main that changed the app (android/) puts its bundle into the internal test track of Google Play,
-    # which updates the testers' devices from there; a manual run uploads the current one again. Needs the secret
-    # PLAY_SERVICE_ACCOUNT_JSON (a Google Cloud service account invited to the Play Console with release rights); without
-    # it the job does nothing. The first release of the app is uploaded by hand in the Play Console: the API cannot
-    # create the app. A server-only change gives no new versionCode, and Play takes each versionCode once: such a push
-    # uploads nothing.
+    # The bundle of a push to main goes into the internal test track of Google Play, which updates the testers' devices
+    # from there; a manual run on main does the same. Uploaded only when its versionCode is newer than the track's:
+    # a server-only change gives no new one (Play takes each versionCode once), and a run that was cancelled or failed
+    # is made up by the next one. Needs the secret PLAY_SERVICE_ACCOUNT_JSON (the key of a Google Cloud service account
+    # invited to the Play Console with release rights); without it the job does nothing. The first release of the app
+    # is uploaded by hand in the Play Console: the API cannot create the app.
     needs: apk
     if: >-
-      needs.apk.outputs.signed == 'true'
-      && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch')
+      needs.apk.outputs.signed == 'true' && needs.apk.outputs.bundle == 'success' && github.ref == 'refs/heads/main'
+      && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    env:
+      PACKAGE: dev.welles.musicmanager
     steps:
-      - uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
-
-      - name: New app version?
-        id: check
+      - name: Service account
+        id: account
         env:
           PLAY_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
-          BEFORE: ${{ github.event.before }}
         run: |
           if [ -z "$PLAY_JSON" ]; then
             echo "::notice::PLAY_SERVICE_ACCOUNT_JSON not set; nothing is uploaded to Google Play."
-            echo "upload=false" >> "$GITHUB_OUTPUT"; exit 0
+            echo "set=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "set=true" >> "$GITHUB_OUTPUT"
           fi
-          last=$(git log -1 --format=%H -- android)
-          # On a push: only when the last app change came with this push (it is not already in the commit before it).
-          if [ "$GITHUB_EVENT_NAME" = push ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null \
-            && git merge-base --is-ancestor "$last" "$BEFORE"; then
-            echo "::notice::No app change in this push; nothing is uploaded to Google Play."
-            echo "upload=false" >> "$GITHUB_OUTPUT"; exit 0
+
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        id: auth
+        if: steps.account.outputs.set == 'true'
+        with:
+          credentials_json: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/androidpublisher
+          create_credentials_file: false
+
+      - name: Newer than the internal track?
+        id: check
+        if: steps.account.outputs.set == 'true'
+        env:
+          TOKEN: ${{ steps.auth.outputs.access_token }}
+          CODE: ${{ needs.apk.outputs.code }}
+        run: |
+          api="https://androidpublisher.googleapis.com/androidpublisher/v3/applications/$PACKAGE/edits"
+          auth=(-H "Authorization: Bearer $TOKEN")
+          edit=$(curl -sSf -X POST "${auth[@]}" "$api" | jq -r .id)
+          latest=$(curl -sSf "${auth[@]}" "$api/$edit/tracks/internal" \
+            | jq '[.releases[]?.versionCodes[]? | tonumber] | max // 0')
+          curl -sSf -X DELETE "${auth[@]}" "$api/$edit" > /dev/null
+          echo "Internal track: $latest, this build: $CODE"
+          if [ "$CODE" -gt "$latest" ]; then
+            echo "upload=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::versionCode $CODE is already on Google Play (internal: $latest); nothing is uploaded."
+            echo "upload=false" >> "$GITHUB_OUTPUT"
           fi
-          echo "upload=true" >> "$GITHUB_OUTPUT"
 
       - uses: actions/download-artifact@v5
         if: steps.check.outputs.upload == 'true'
@@ -159,10 +194,10 @@ jobs:
 
       - name: Upload to the internal test track
         if: steps.check.outputs.upload == 'true'
-        uses: r0adkll/upload-google-play@v1
+        uses: r0adkll/upload-google-play@e738b9dd8f2476ea806d921b64aacd24f34515a5 # v1.1.5
         with:
           serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
-          packageName: dev.welles.musicmanager
+          packageName: ${{ env.PACKAGE }}
           releaseFiles: play/app-play-release.aab
           track: internal
           status: completed
