@@ -133,7 +133,8 @@ jobs:
     # a server-only change gives no new one (Play takes each versionCode once), and a run that was cancelled or failed
     # is made up by the next one. Needs the secret PLAY_SERVICE_ACCOUNT_JSON (the key of a Google Cloud service account
     # invited to the Play Console with release rights); without it the job does nothing. The first release of the app
-    # is uploaded by hand in the Play Console: the API cannot create the app.
+    # is uploaded by hand in the Play Console and rolled out to the internal track: the API cannot create the app, and
+    # on an app never rolled out anywhere it only takes drafts.
     needs: apk
     if: >-
       needs.apk.outputs.signed == 'true' && needs.apk.outputs.bundle == 'success' && github.ref == 'refs/heads/main'
@@ -144,39 +145,41 @@ jobs:
     env:
       PACKAGE: dev.welles.musicmanager
     steps:
-      - name: Service account
-        id: account
-        env:
-          PLAY_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
-        run: |
-          if [ -z "$PLAY_JSON" ]; then
-            echo "::notice::PLAY_SERVICE_ACCOUNT_JSON not set; nothing is uploaded to Google Play."
-            echo "set=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "set=true" >> "$GITHUB_OUTPUT"
-          fi
-
-      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
-        id: auth
-        if: steps.account.outputs.set == 'true'
-        with:
-          credentials_json: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
-          token_format: access_token
-          access_token_scopes: https://www.googleapis.com/auth/androidpublisher
-          create_credentials_file: false
-
       - name: Newer than the internal track?
         id: check
-        if: steps.account.outputs.set == 'true'
+        shell: bash
         env:
-          TOKEN: ${{ steps.auth.outputs.access_token }}
+          PLAY_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
           CODE: ${{ needs.apk.outputs.code }}
         run: |
+          set -euo pipefail
+          if [ -z "$PLAY_JSON" ]; then
+            echo "::notice::PLAY_SERVICE_ACCOUNT_JSON not set; nothing is uploaded to Google Play."
+            echo "upload=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+
+          # An access token straight from the service account's key (a signed JWT exchanged at Google's token
+          # endpoint): it needs no IAM roles in Google Cloud, only the account's rights in the Play Console.
+          b64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
+          key="$RUNNER_TEMP/play-key.pem"
+          (umask 077; jq -r .private_key <<< "$PLAY_JSON" > "$key")
+          now=$(date +%s)
+          header=$(printf '{"alg":"RS256","typ":"JWT"}' | b64url)
+          claims=$(jq -nc --arg iss "$(jq -r .client_email <<< "$PLAY_JSON")" --argjson iat "$now" \
+            '{iss: $iss, scope: "https://www.googleapis.com/auth/androidpublisher",
+              aud: "https://oauth2.googleapis.com/token", iat: $iat, exp: ($iat + 600)}' | b64url)
+          signature=$(printf '%s.%s' "$header" "$claims" | openssl dgst -sha256 -sign "$key" | b64url)
+          rm -f "$key"
+          token=$(curl -sSf https://oauth2.googleapis.com/token \
+            --data-urlencode grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer \
+            --data-urlencode "assertion=$header.$claims.$signature" | jq -er .access_token)
+          echo "::add-mask::$token"
+
           api="https://androidpublisher.googleapis.com/androidpublisher/v3/applications/$PACKAGE/edits"
-          auth=(-H "Authorization: Bearer $TOKEN")
-          edit=$(curl -sSf -X POST "${auth[@]}" "$api" | jq -r .id)
+          auth=(-H "Authorization: Bearer $token")
+          edit=$(curl -sSf -X POST -d '' "${auth[@]}" "$api" | jq -er .id)
           latest=$(curl -sSf "${auth[@]}" "$api/$edit/tracks/internal" \
-            | jq '[.releases[]?.versionCodes[]? | tonumber] | max // 0')
+            | jq -e '[.releases[]?.versionCodes[]? | tonumber] | max // 0')
           curl -sSf -X DELETE "${auth[@]}" "$api/$edit" > /dev/null
           echo "Internal track: $latest, this build: $CODE"
           if [ "$CODE" -gt "$latest" ]; then
