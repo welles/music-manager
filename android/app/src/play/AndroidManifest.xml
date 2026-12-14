@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Google Play updates the app itself and does not allow it to install its own updates: the self-update's
+     permissions and receiver (feature/update) are left out of this build. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" tools:node="remove" />
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" tools:node="remove" />
+
+    <application>
+        <receiver
+            android:name="dev.welles.musicmanager.feature.update.InstallResultReceiver"
+            tools:node="remove" />
+    </application>
+</manifest>

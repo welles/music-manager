@@ -85,14 +85,14 @@ jobs:
           MM_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           MM_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: >
-          ./gradlew --no-daemon testDebugUnitTest :app:assembleRelease
+          ./gradlew --no-daemon testDebugUnitTest :app:assembleSelfhostedRelease :app:bundlePlayRelease
           -PversionCode=${{ steps.version.outputs.code }} -PversionName=${{ steps.version.outputs.name }}
 
       - name: Collect APK
         if: steps.sign.outputs.signed == 'true'
         run: |
           mkdir -p ../android-dist
-          cp app/build/outputs/apk/release/app-release.apk ../android-dist/music-manager.apk
+          cp app/build/outputs/apk/selfhosted/release/app-selfhosted-release.apk ../android-dist/music-manager.apk
           printf '{"versionCode": %s, "versionName": "%s"}\n' "${{ steps.version.outputs.code }}" "${{ steps.version.outputs.name }}" \
             > ../android-dist/version.json
           cat ../android-dist/version.json
@@ -103,6 +103,69 @@ jobs:
           name: android-app
           path: android-dist/
           retention-days: 7
+
+      # The bundle for Google Play (play flavor: no self-update), signed with the release key as Play's upload key
+      # (Play re-signs it with its own app signing key). Not part of the image: the play job uploads it.
+      - uses: actions/upload-artifact@v5
+        if: steps.sign.outputs.signed == 'true'
+        with:
+          name: android-play-bundle
+          path: android/app/build/outputs/bundle/playRelease/app-play-release.aab
+          retention-days: 30
+
+  play:
+    # A push to main that changed the app (android/) puts its bundle into the internal test track of Google Play,
+    # which updates the testers' devices from there; a manual run uploads the current one again. Needs the secret
+    # PLAY_SERVICE_ACCOUNT_JSON (a Google Cloud service account invited to the Play Console with release rights); without
+    # it the job does nothing. The first release of the app is uploaded by hand in the Play Console: the API cannot
+    # create the app. A server-only change gives no new versionCode, and Play takes each versionCode once: such a push
+    # uploads nothing.
+    needs: apk
+    if: >-
+      needs.apk.outputs.signed == 'true'
+      && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: New app version?
+        id: check
+        env:
+          PLAY_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ -z "$PLAY_JSON" ]; then
+            echo "::notice::PLAY_SERVICE_ACCOUNT_JSON not set; nothing is uploaded to Google Play."
+            echo "upload=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          last=$(git log -1 --format=%H -- android)
+          # On a push: only when the last app change came with this push (it is not already in the commit before it).
+          if [ "$GITHUB_EVENT_NAME" = push ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null \
+            && git merge-base --is-ancestor "$last" "$BEFORE"; then
+            echo "::notice::No app change in this push; nothing is uploaded to Google Play."
+            echo "upload=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          echo "upload=true" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/download-artifact@v5
+        if: steps.check.outputs.upload == 'true'
+        with:
+          name: android-play-bundle
+          path: play/
+
+      - name: Upload to the internal test track
+        if: steps.check.outputs.upload == 'true'
+        uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: dev.welles.musicmanager
+          releaseFiles: play/app-play-release.aab
+          track: internal
+          status: completed
 
   image:
     # A failed app build does not hold back the server: the image then ships without an APK and the app is simply

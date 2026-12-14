@@ -72,7 +72,7 @@ class AppContainer(app: Application) : PlayerDependencies {
     /** The screens' connection to the playback service (connected while the app is visible). */
     val player = PlayerConnection(app, api, songActions, offline)
 
-    val updater = Updater(app, scope, api, httpClient, BuildConfig.VERSION_CODE, enabled = !BuildConfig.DEBUG).also(Updater::register)
+    val updater = Updater(app, scope, api, httpClient, BuildConfig.VERSION_CODE, enabled = !BuildConfig.DEBUG && BuildConfig.SELF_UPDATE).also(Updater::register)
 }
 
 class MusicManagerApp : Application(), PlayerHost, SingletonImageLoader.Factory {
