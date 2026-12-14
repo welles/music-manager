@@ -38,6 +38,22 @@ android {
         }
     }
 
+    // Two ways out: "selfhosted" is the APK the server image brings along, which updates itself from the server;
+    // "play" is the bundle for Google Play, which updates it there. Play does not allow an app to install its own
+    // updates, so that build has no self-update and none of its permissions (src/play/AndroidManifest.xml).
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("selfhosted") {
+            dimension = "distribution"
+            isDefault = true
+            buildConfigField("boolean", "SELF_UPDATE", "true")
+        }
+        create("play") {
+            dimension = "distribution"
+            buildConfigField("boolean", "SELF_UPDATE", "false")
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
