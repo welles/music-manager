@@ -1,6 +1,7 @@
 @page "/meldungen"
 @inherits LivePage
 @using MusicManager.Core.Catalog
+@using MusicManager.Core.Services
 @inject SongReportService Reports
 @inject LibraryCatalog Catalog
 @inject SettingsService SettingsService
@@ -9,6 +10,8 @@
 @inject IDialogService Dialogs
 @inject ISnackbar Snackbar
 @inject LibraryTrashService LibraryTrash
+@inject SpotifyUserClient Spotify
+@inject SpotifyLikes SpotifyLikes
 
 <PageTitle>Meldungen – Music Manager</PageTitle>
 
@@ -57,6 +60,7 @@
     private List<SongReport> _reports = [];
     private Dictionary<string, LibraryTrack> _tracks = new(StringComparer.Ordinal);
     private int _window;
+    private bool _spotify;
 
     private List<SongReport> Open => _reports.Where(r => r.ResolvedAt == null).ToList();
     private List<SongReport> Done => _reports.Where(r => r.ResolvedAt != null).ToList();
@@ -68,6 +72,7 @@
         _tracks = (await Catalog.GetTracksAsync()).Where(t => t.SongId != null && ids.Contains(t.SongId))
             .GroupBy(t => t.SongId!, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
         _window = (await SettingsService.GetAsync()).ReportUnstarSeconds;
+        _spotify = Spotify.IsConfigured && await Spotify.AccountAsync() != null;
     }
 
     private RenderFragment Card(SongReport r) => __builder =>
@@ -113,6 +118,11 @@
                     <ActionButton Variant="Variant.Outlined" Size="Size.Small" StartIcon="@Icons.Material.Filled.Delete"
                                   OnClick="() => MoveToTrash(r, track)">Papierkorb</ActionButton>
                 }
+                @if (_spotify)
+                {
+                    <ActionButton Variant="Variant.Outlined" Size="Size.Small" StartIcon="@Icons.Material.Filled.FavoriteBorder"
+                                  OnClick="() => LikeOnSpotify(r)">Spotify-Lieblingssong</ActionButton>
+                }
                 <MudSpacer />
                 @if (r.ResolvedAt == null)
                 {
@@ -151,6 +161,22 @@
         if (moved.Count == 0) return;
         if (r.ResolvedAt == null) await Reports.SetResolvedAsync(r.Id, true);
         await ReloadAsync();
+    }
+
+    /// <summary>Adds the song to the liked songs on Spotify, the list of songs to download (again).</summary>
+    private async Task LikeOnSpotify(SongReport r)
+    {
+        try
+        {
+            var liked = await SpotifyLikes.LikeAsync(r);
+            Snackbar.Add(liked.AlreadyLiked
+                ? $"„{liked.Title}“ von {liked.Artist} ist schon in deinen Spotify-Lieblingssongs."
+                : $"„{liked.Title}“ von {liked.Artist} ist jetzt in deinen Spotify-Lieblingssongs.", liked.AlreadyLiked ? Severity.Info : Severity.Success);
+        }
+        catch (Exception e) when (e is SpotifyException or HttpRequestException or TaskCanceledException)
+        {
+            Snackbar.Add(e is SpotifyException ? e.Message : $"Spotify nicht erreichbar: {e.Message}", Severity.Error);
+        }
     }
 
     private async Task Delete(SongReport r)

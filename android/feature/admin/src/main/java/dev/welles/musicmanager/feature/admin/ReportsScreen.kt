@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -44,6 +45,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -102,6 +104,14 @@ fun ReportsScreen(
     // Leaving the page (and on rotation, which is harmless): save what was typed, against the notes loaded last.
     val lastNotes by rememberUpdatedState((model.state.collectAsStateWithLifecycle().value as? Load.Done)?.value.orEmpty().associate { it.id to it.note })
     DisposableEffect(notes) { onDispose { notes.saveAll(lastNotes) } }
+    // The Spotify button only with a connected account; the server says when the login lacks the right to save.
+    val spotify by produceState(false, api) {
+        value = try {
+            api.spotify().account != null
+        } catch (_: ApiException) {
+            false
+        }
+    }
     LifecycleResumeEffect(model) {
         model.refresh()
         onPauseOrDispose {}
@@ -155,6 +165,19 @@ fun ReportsScreen(
                                 note = notes.text(report),
                                 onNote = { notes.edit(report, it) },
                                 onPlay = onPlay,
+                                onSpotify = if (!spotify) null else ({
+                                    scope.launch {
+                                        try {
+                                            val liked = api.likeOnSpotify(report.id)
+                                            snackbar.showSnackbar(
+                                                if (liked.alreadyLiked) "„${liked.title}“ ist schon in deinen Spotify-Lieblingssongs"
+                                                else "„${liked.title}“ ist jetzt in deinen Spotify-Lieblingssongs",
+                                            )
+                                        } catch (e: ApiException) {
+                                            snackbar.showSnackbar(e.message ?: "Fehler")
+                                        }
+                                    }
+                                }),
                                 onEdit = onEdit,
                                 onRetag = onRetag,
                                 onResolve = { resolved ->
@@ -200,6 +223,8 @@ private fun ReportCard(
     note: String,
     onNote: (String) -> Unit,
     onPlay: (Song) -> Unit,
+    /** Adds the song to the Spotify liked songs; null without a Spotify account. */
+    onSpotify: (() -> Unit)?,
     onEdit: (String) -> Unit,
     onRetag: (String) -> Unit,
     onResolve: (Boolean) -> Unit,
@@ -254,6 +279,12 @@ private fun ReportCard(
                     OutlinedButton(onClick = { confirm = "trash" }) {
                         Icon(Icons.Default.DeleteOutline, null, Modifier.size(ButtonDefaults.IconSize))
                         Text("Papierkorb", Modifier.padding(start = 6.dp))
+                    }
+                }
+                if (onSpotify != null) {
+                    OutlinedButton(onClick = onSpotify) {
+                        Icon(Icons.Default.FavoriteBorder, null, Modifier.size(ButtonDefaults.IconSize))
+                        Text("Spotify-Lieblingssong", Modifier.padding(start = 6.dp))
                     }
                 }
                 if (report.resolvedAt == null) {

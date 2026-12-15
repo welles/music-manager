@@ -200,6 +200,11 @@ private fun AccountCard(o: SpotifyOverview, busy: Boolean, onConnect: () -> Unit
                 }
                 else -> {
                     Text("Verbunden als ${account.displayName ?: account.userId}", style = MaterialTheme.typography.titleSmall)
+                    if (!account.canSaveLikedSongs) {
+                        Text("Um gemeldete Songs zu deinen Spotify-Lieblingssongs hinzuzufügen, braucht der Music Manager eine neue Erlaubnis.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        OutlinedButton(onClick = onConnect) { Text("Neu mit Spotify verbinden") }
+                    }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             "Fehlende Titel aller Playlists in der Spotify-Playlist „${o.missingPlaylistName}“ sammeln", Modifier.weight(1f),

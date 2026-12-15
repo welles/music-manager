@@ -67,6 +67,14 @@ else if (_account == null)
     </MudPaper>
 }
 
+@if (_account is { CanSaveLikedSongs: false })
+{
+    <MudAlert Severity="Severity.Info" Dense="true" Class="mb-4">
+        Um gemeldete Songs zu deinen Spotify-Lieblingssongs hinzuzufügen, braucht der Music Manager eine neue Erlaubnis.
+        <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Primary" OnClick="Connect">Neu mit Spotify verbinden</MudButton>
+    </MudAlert>
+}
+
 @if (_account != null)
 {
     <MudPaper Outlined="true" Class="pa-3 mb-4">

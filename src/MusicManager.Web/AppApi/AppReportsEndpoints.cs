@@ -1,6 +1,7 @@
 using MusicManager.Core.Catalog;
 using MusicManager.Core.Data;
 using MusicManager.Core.Pipeline;
+using MusicManager.Core.Services;
 
 namespace MusicManager.Web.AppApi;
 
@@ -16,6 +17,9 @@ public sealed record ReportChangeRequest(string? Note, bool? Resolved);
 public sealed record TrashRequest(List<string> SongIds);
 
 public sealed record TrashResultDto(int Moved, IReadOnlyList<string> Errors);
+
+/// <summary>The Spotify track the reported song was added to the liked songs as; <c>AlreadyLiked</c>: it was there before.</summary>
+public sealed record SpotifyLikeDto(string TrackId, string Title, string Artist, bool AlreadyLiked);
 
 /// <summary>
 /// The "Meldungen" page in the app: the open reports and the last done ones, with note, done/reopen, delete and moving
@@ -51,6 +55,21 @@ public static class AppReportsEndpoints
             if (!(await reports.GetAsync(ct: ct)).Any(r => r.Id == id)) return AppApiEndpoints.NotFound("Report");
             await reports.DeleteAsync(id, ct);
             return Results.NoContent();
+        });
+
+        // Adds the reported song to the liked songs on Spotify (the owner's list of songs to download again).
+        api.MapPost("/reports/{id:int}/spotify-like", async (int id, SongReportService reports, SpotifyLikes likes, CancellationToken ct) =>
+        {
+            if ((await reports.GetAsync(ct: ct)).FirstOrDefault(r => r.Id == id) is not { } report) return AppApiEndpoints.NotFound("Report");
+            try
+            {
+                var liked = await likes.LikeAsync(report, ct);
+                return AppApiEndpoints.Json(new SpotifyLikeDto(liked.TrackId, liked.Title, liked.Artist, liked.AlreadyLiked));
+            }
+            catch (Exception e) when (e is SpotifyException or HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
+            {
+                return AppApiEndpoints.Error(StatusCodes.Status502BadGateway, e is SpotifyException ? e.Message : $"Spotify nicht erreichbar: {e.Message}");
+            }
         });
 
         // Moves songs of the library to the trash, as the web app's "Papierkorb" buttons do.

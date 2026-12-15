@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using MusicManager.Core.Catalog;
 using MusicManager.Core.Data;
 using MusicManager.Core.Pipeline;
 using MusicManager.Core.Services;
@@ -57,6 +58,11 @@ public sealed class SpotifyPlaylistTests : IDisposable
         public List<string>? Missing;
         public bool MissingFollowed = true;
 
+        // The liked songs as far as the button of reported songs writes them, and what it searched for.
+        public readonly List<string> Liked = [];
+        public readonly List<string> Searches = [];
+        public int LikeWrites;
+
         private static object Track(string field, string id, string title, string artist, int ms, string? isrc) => new Dictionary<string, object>
         {
             [field] = new
@@ -66,6 +72,29 @@ public sealed class SpotifyPlaylistTests : IDisposable
                 external_ids = isrc == null ? new Dictionary<string, string>() : new Dictionary<string, string> { ["isrc"] = isrc },
             },
         };
+
+        private static object TrackObject(string id, string title, string artist, int ms) => new
+        {
+            type = "track", id, name = title, duration_ms = ms, is_local = false, artists = new[] { new { name = artist } }, album = new { name = "Album" },
+        };
+
+        /// <summary>
+        /// Search: "Haus am See" by its ISRC; "Dickes B" by title and artist among a namesake of another band and a live
+        /// version of Seeed's.
+        /// </summary>
+        private string Search(string q)
+        {
+            Searches.Add(q);
+            var found = q == "isrc:DEA810800130" ? [TrackObject("s1", "Haus am See", "Peter Fox", 220000)]
+                : q.Contains("Dickes B") ?
+                [
+                    TrackObject("o1", "Dickes B", "Other Band", 245000),
+                    TrackObject("s3live", "Dickes B - Live", "Seeed", 300000),
+                    TrackObject("s3", "Dickes B (feat. Black Kappa)", "Seeed", 245000),
+                ]
+                : Array.Empty<object>();
+            return Json(new { tracks = new { items = found, total = found.Length } });
+        }
 
         private static string Json(object o) => JsonSerializer.Serialize(o);
 
@@ -90,6 +119,21 @@ public sealed class SpotifyPlaylistTests : IDisposable
                 ("image.test", _) => null,
                 _ => null,
             };
+
+            HttpResponseMessage Reply(HttpStatusCode status, string body) =>
+                new(status) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+            var query = System.Web.HttpUtility.ParseQueryString(url.Query);
+            if (path == "/v1/search") return Task.FromResult(Reply(HttpStatusCode.OK, Search(query["q"]!)));
+            if (path == "/v1/me/library/contains")
+                return Task.FromResult(Reply(HttpStatusCode.OK, Json(query["uris"]!.Split(',').Select(u => Liked.Contains(u["spotify:track:".Length..])).ToArray())));
+            if (path == "/v1/me/library" && request.Method == HttpMethod.Put)
+            {
+                if (!Scope.Contains("user-library-modify"))
+                    return Task.FromResult(Reply(HttpStatusCode.Forbidden, """{"error":{"status":403,"message":"Insufficient client scope"}}"""));
+                LikeWrites++;
+                Liked.AddRange(query["uris"]!.Split(',').Select(u => u["spotify:track:".Length..]).Where(id => !Liked.Contains(id)));
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+            }
 
             if (path == "/v1/me/tracks")
             {
@@ -431,5 +475,90 @@ public sealed class SpotifyPlaylistTests : IDisposable
 
         // Both missing tracks, by playlist name ("Der Abspül-Blues" before "Lieblingssongs"), each once.
         Assert.Equal(["s2", "l1"], _spotify.Missing);
+    }
+
+    private async Task<SongReport> ReportAsync(string songId, string? title = null, string? artist = null)
+    {
+        await using var db = await Get<IDbContextFactory<AppDbContext>>().CreateDbContextAsync();
+        var report = new SongReport { SongId = songId, Title = title, Artist = artist };
+        db.SongReports.Add(report);
+        await db.SaveChangesAsync();
+        return report;
+    }
+
+    [Fact]
+    public async Task AReportedSongIsAddedToTheLikedSongsByItsIsrcOnce()
+    {
+        await ConnectAsync();
+        await SeedLibraryAsync();
+        var report = await ReportAsync("tr-fox");
+        var likes = Get<SpotifyLikes>();
+
+        var first = await likes.LikeAsync(report);
+
+        Assert.Equal(("s1", "Haus am See", "Peter Fox", false), (first.TrackId, first.Title, first.Artist, first.AlreadyLiked));
+        Assert.Equal(["s1"], _spotify.Liked);
+        Assert.Equal(["isrc:DEA810800130"], _spotify.Searches);
+
+        // Pressed again: it is there already, nothing is written.
+        var again = await likes.LikeAsync(report);
+        Assert.True(again.AlreadyLiked);
+        Assert.Equal(1, _spotify.LikeWrites);
+    }
+
+    [Fact]
+    public async Task WithoutIsrcTheAppAddsTheSameTitleOfTheSameArtistNotANamesakeOrALiveVersion()
+    {
+        await ConnectAsync();
+        await SeedLibraryAsync();
+        var report = await ReportAsync("tr-seeed");
+        var client = _host.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", SubsonicTestHost.AppKey);
+
+        var response = await client.PostAsync($"/api/v1/reports/{report.Id}/spotify-like", null);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var liked = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
+        Assert.Equal("s3", liked.GetProperty("trackId").GetString());
+        Assert.False(liked.GetProperty("alreadyLiked").GetBoolean());
+        Assert.Equal(["s3"], _spotify.Liked);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsync("/api/v1/reports/999/spotify-like", null)).StatusCode);
+    }
+
+    [Fact]
+    public async Task ASongGoneFromTheLibraryIsLookedUpAsItWasReported()
+    {
+        await ConnectAsync();
+        var report = await ReportAsync("tr-gone", "Dickes B", "Seeed");
+
+        var liked = await Get<SpotifyLikes>().LikeAsync(report);
+
+        Assert.Equal("s3", liked.TrackId);
+    }
+
+    [Fact]
+    public async Task ASongSpotifyDoesNotHaveIsNotAddedAndSaysSo()
+    {
+        await ConnectAsync();
+        var report = await ReportAsync("tr-gone", "Gibt es nicht", "Niemand");
+
+        var error = await Assert.ThrowsAsync<SpotifyException>(() => Get<SpotifyLikes>().LikeAsync(report));
+
+        Assert.Contains("nicht zu finden", error.Message);
+        Assert.Empty(_spotify.Liked);
+    }
+
+    [Fact]
+    public async Task ALoginWithoutTheRightToSaveLikedSongsAsksToConnectAgain()
+    {
+        _spotify.Scope = "playlist-read-private playlist-read-collaborative playlist-modify-private user-library-read"; // a login from before
+        await ConnectAsync();
+        await SeedLibraryAsync();
+        var report = await ReportAsync("tr-fox");
+
+        var error = await Assert.ThrowsAsync<SpotifyException>(() => Get<SpotifyLikes>().LikeAsync(report));
+
+        Assert.Contains("neu mit Spotify verbinden", error.Message);
+        Assert.Empty(_spotify.Searches);
     }
 }

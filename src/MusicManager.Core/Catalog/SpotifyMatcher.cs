@@ -69,6 +69,20 @@ public sealed partial class SpotifyMatcher
         return names;
     }
 
+    /// <summary>The normalized single names of artist lines ("A &amp; B", "A • B", "A feat. B").</summary>
+    public static HashSet<string> NormalizeArtists(IEnumerable<string?> lines)
+    {
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var line in lines)
+        {
+            names.Add(NormalizeName(line));
+            foreach (var part in ArtistSeparator().Split(line ?? "")) names.Add(NormalizeName(part));
+        }
+
+        names.Remove("");
+        return names;
+    }
+
     /// <summary>
     /// Title without what differs between services but not between recordings: case, accents, punctuation, "(feat. …)",
     /// " - Remastered 2011", "(Radio Edit)" stays (another edit). Parts like "(Aerial Remix)" stay as well.
