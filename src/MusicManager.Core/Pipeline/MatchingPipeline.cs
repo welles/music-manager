@@ -607,12 +607,31 @@ public sealed partial class MatchingPipeline(
     // do not upload and analyze it again. Small; cleared when it grows.
     private readonly System.Collections.Concurrent.ConcurrentDictionary<(string, long, DateTime), IReadOnlyList<AudioGenre>> _audioGenres = new();
 
+    private DateTime _analyzerUnavailableUntil;
+
     private async Task<IReadOnlyList<AudioGenre>?> AnalyzeCachedAsync(string path, CancellationToken ct)
     {
         var info = new FileInfo(path);
         var key = (path, info.Exists ? info.Length : -1, info.Exists ? info.LastWriteTimeUtc : default);
         if (_audioGenres.TryGetValue(key, out var cached)) return cached;
-        var genres = (await analyzer.AnalyzeAsync(path, ct)).Genres;
+        // Recently unavailable: tagging goes on without waiting for it again.
+        if (DateTime.UtcNow < _analyzerUnavailableUntil)
+            throw new InvalidOperationException("Audioanalyse gerade nicht verfügbar");
+
+        IReadOnlyList<AudioGenre> genres;
+        try
+        {
+            // Tagging (the pipeline, a click in the review) waits at most a minute, also behind the background pass.
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromMinutes(1));
+            genres = (await analyzer.AnalyzeAsync(path, timeout.Token)).Genres;
+        }
+        catch (Exception ex) when (ex is not AnalyzerFileException && !ct.IsCancellationRequested)
+        {
+            _analyzerUnavailableUntil = DateTime.UtcNow.AddMinutes(5);
+            throw;
+        }
+
         if (_audioGenres.Count >= 200) _audioGenres.Clear();
         _audioGenres[key] = genres;
         return genres;

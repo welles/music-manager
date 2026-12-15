@@ -311,8 +311,11 @@ public class MoodPlaylistTests
         }
 
         // The share is away: the index is empty, and later only one song of twenty came back so far.
-        Assert.True(await Service(app, new FakeAnalyzer()).PassAsync(CancellationToken.None));
+        var away = Service(app, new FakeAnalyzer());
+        Assert.True(await away.PassAsync(CancellationToken.None));
         Assert.Equal(20, (await AnalysesAsync(app)).Count);
+        // Kept, but not counted as analyzed songs of the library.
+        Assert.Equal((0, 0), (away.State.Analyzed, away.State.Songs));
         await app.SeedAsync([Song(1)]);
         await Service(app, new FakeAnalyzer()).PassAsync(CancellationToken.None);
         Assert.Equal(20, (await AnalysesAsync(app)).Count);
