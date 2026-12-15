@@ -57,6 +57,7 @@ public sealed class AudioAnalysisService(
     // Since when analyses of songs not in the library are kept (the library may be away).
     private DateTime? _orphansKeptSince;
     private volatile bool _retryFailed;
+    private volatile bool _clearAttempts;
 
     private readonly SemaphoreSlim _trigger = new(0, 1);
     private long _version;
@@ -77,6 +78,7 @@ public sealed class AudioAnalysisService(
     public void RunNow()
     {
         _retryFailed = true;
+        _clearAttempts = true;
         try
         {
             if (_trigger.CurrentCount == 0) _trigger.Release();
@@ -119,11 +121,17 @@ public sealed class AudioAnalysisService(
                 {
                     // Fully done (nothing left, service reachable): the next pass waits for a change of the library.
                     if (await PassAsync(stoppingToken)) seenIndex = index;
-                    else wait = Retry;
+                    else
+                    {
+                        // Not done (also a pass asked for by hand): try again after the wait, even without a change.
+                        seenIndex = -1;
+                        wait = Retry;
+                    }
                 }
                 catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
                 {
                     logger.LogError(ex, "Audio analysis pass failed");
+                    seenIndex = -1;
                     wait = Retry;
                 }
                 finally
@@ -151,6 +159,15 @@ public sealed class AudioAnalysisService(
     /// </summary>
     internal async Task<bool> PassAsync(CancellationToken ct)
     {
+        // "Jetzt prüfen" (retry the failed songs) holds until a pass got through.
+        var retryFailed = _retryFailed;
+        var done = await PassCoreAsync(retryFailed, ct);
+        if (done && retryFailed) _retryFailed = false;
+        return done;
+    }
+
+    private async Task<bool> PassCoreAsync(bool retryFailed, CancellationToken ct)
+    {
         string version;
         try
         {
@@ -170,10 +187,10 @@ public sealed class AudioAnalysisService(
             return false;
         }
 
-        var retryFailed = _retryFailed;
-        _retryFailed = false;
-        if (retryFailed)
+        // The attempts start anew once per "jetzt prüfen", not in every pass until it got through.
+        if (_clearAttempts)
         {
+            _clearAttempts = false;
             _serviceFailures.Clear();
             _demoted.Clear();
         }

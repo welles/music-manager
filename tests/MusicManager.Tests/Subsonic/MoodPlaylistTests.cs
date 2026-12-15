@@ -366,6 +366,29 @@ public class MoodPlaylistTests
     }
 
     [Fact]
+    public async Task ARetryAskedForByHandHoldsUntilAPassGetsThrough()
+    {
+        using var app = new SubsonicTestHost();
+        await app.SeedAsync([Song(1)]);
+        var path = Path.Combine(app.LibraryRoot, Song(1).RelativePath);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        await File.WriteAllTextAsync(path, "broken");
+        var fake = new FakeAnalyzer();
+        var service = Service(app, fake);
+        Assert.True(await service.PassAsync(CancellationToken.None));
+        Assert.NotNull((await AnalysesAsync(app))["tr-01"].Error);
+
+        // "Jetzt prüfen" while the service restarts: the pass fails, the retry is not forgotten.
+        await File.WriteAllTextAsync(path, "audio");
+        service.RunNow();
+        fake.Down = true;
+        Assert.False(await service.PassAsync(CancellationToken.None));
+        fake.Down = false;
+        Assert.True(await service.PassAsync(CancellationToken.None));
+        Assert.Null((await AnalysesAsync(app))["tr-01"].Error);
+    }
+
+    [Fact]
     public async Task AnEmptiedLibraryKeepsTheAnalyses()
     {
         using var app = new SubsonicTestHost();
