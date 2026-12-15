@@ -380,7 +380,9 @@ and styles. Music Manager sends it the audio file (it needs no access to the lib
 per song on a few cores, and keeps the result in the database (table `AudioAnalyses`, by song ID).
 After the start and whenever the library changed, new songs, songs with new audio (another
 fingerprint) and songs analyzed by an older version of the service are analyzed in the background,
-newest first; *Einstellungen* shows the progress. A lost database only means a new analysis.
+newest first; *Einstellungen* shows the progress. A file the service cannot decode is marked as
+failed (tried again with new audio, a new version or "Audioanalyse jetzt prüfen"); a file that cannot be read
+or a failure of the service itself is only tried again later. A lost database only means a new analysis.
 
 From the values come the **mood playlists** (`src/MusicManager.Core/Catalog/Moods.cs`, thresholds
 set on 400 songs of the library; a song can fit several moods or none): Gute Laune, Sommer, Groove,

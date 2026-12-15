@@ -195,12 +195,45 @@ public class MoodPlaylistTests
         }
 
         var fake = new FakeAnalyzer();
-        Assert.True(await Service(app, fake).PassAsync(CancellationToken.None));
+        var service = Service(app, fake);
 
+        // The others are analyzed; tr-03 stays pending (not done) and is tried again in the next passes.
+        Assert.False(await service.PassAsync(CancellationToken.None));
         var analyses = await AnalysesAsync(app);
         Assert.Equal(2, fake.Analyzed);
-        Assert.Equal("Analyse fehlgeschlagen: connection reset", analyses["tr-03"].Error);
-        Assert.Null(analyses["tr-01"].Error);
+        Assert.Equal(["tr-01", "tr-02"], analyses.Keys.Order());
+
+        // Stored as failed only after a few attempts, then the pass is done.
+        for (var i = 2; i < AudioAnalysisService.MaxServiceFailures; i++)
+            Assert.False(await service.PassAsync(CancellationToken.None));
+        Assert.True(await service.PassAsync(CancellationToken.None));
+        Assert.Equal("Analyse fehlgeschlagen: connection reset", (await AnalysesAsync(app))["tr-03"].Error);
+        Assert.True(await service.PassAsync(CancellationToken.None));
+
+        // "Audioanalyse jetzt prüfen" tries the failed songs again; this time it works.
+        await File.WriteAllTextAsync(Path.Combine(app.LibraryRoot, songs[2].RelativePath), "audio");
+        service.RunNow();
+        Assert.True(await service.PassAsync(CancellationToken.None));
+        Assert.Null((await AnalysesAsync(app))["tr-03"].Error);
+        Assert.Equal(3, fake.Analyzed);
+    }
+
+    [Fact]
+    public async Task AnUnreadableLibraryFileIsNotStoredAsFailed()
+    {
+        using var app = new SubsonicTestHost();
+        await app.SeedAsync([Song(1)]); // no file on disk: the share is away
+        var fake = new FakeAnalyzer();
+        var service = Service(app, fake);
+
+        Assert.False(await service.PassAsync(CancellationToken.None));
+        Assert.Empty(await AnalysesAsync(app));
+
+        var path = Path.Combine(app.LibraryRoot, Song(1).RelativePath);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        await File.WriteAllTextAsync(path, "audio");
+        Assert.True(await service.PassAsync(CancellationToken.None));
+        Assert.Null((await AnalysesAsync(app))["tr-01"].Error);
     }
 
     [Fact]

@@ -38,6 +38,13 @@ public sealed class AudioAnalysisService(
     private static readonly TimeSpan Retry = TimeSpan.FromMinutes(5);
     internal static TimeSpan HealthRetryDelay = TimeSpan.FromSeconds(5);
 
+    /// <summary>A song the service fails on this often (while it stays healthy) is stored as failed.</summary>
+    internal const int MaxServiceFailures = 3;
+
+    // Failures in the service per song and audio (in memory: a restart gives every song new attempts).
+    private readonly Dictionary<(string SongId, string AudioKey), int> _serviceFailures = new();
+    private volatile bool _retryFailed;
+
     private readonly SemaphoreSlim _trigger = new(0, 1);
     private long _version;
     private volatile bool _running;
@@ -53,9 +60,10 @@ public sealed class AudioAnalysisService(
     public AudioAnalysisState State =>
         new(analyzer.Enabled, _running, _progress, _total, _counts.Analyzed, _counts.Failed, _counts.Songs, _error);
 
-    /// <summary>Starts a pass now instead of waiting for the next change of the library.</summary>
+    /// <summary>Starts a pass now instead of waiting for the next change of the library; it tries the failed songs again.</summary>
     public void RunNow()
     {
+        _retryFailed = true;
         try
         {
             if (_trigger.CurrentCount == 0) _trigger.Release();
@@ -143,7 +151,10 @@ public sealed class AudioAnalysisService(
             return false;
         }
 
-        var (pending, waiting) = await PendingAsync(version, ct);
+        var retryFailed = _retryFailed;
+        _retryFailed = false;
+        if (retryFailed) _serviceFailures.Clear();
+        var (pending, waiting) = await PendingAsync(version, retryFailed, ct);
         await CountAsync(version, ct);
         if (pending.Count == 0) return waiting == 0;
 
@@ -166,12 +177,21 @@ public sealed class AudioAnalysisService(
                     var r = await analyzer.AnalyzeAsync(storage.LibraryPath(song.RelativePath), ct);
                     Fill(analysis, r);
                 }
-                catch (Exception ex) when (ex is AnalyzerFileException or IOException or UnauthorizedAccessException)
+                catch (AnalyzerFileException ex)
                 {
-                    // The file itself is the problem (damaged, gone since the index read it, not readable): remembered, not
-                    // tried every pass.
+                    // The service cannot decode the file (damaged, too short): remembered, tried again with new audio, a new
+                    // version or "Audioanalyse jetzt prüfen".
                     logger.LogWarning("Could not analyze {Path}: {Message}", song.RelativePath, ex.Message);
                     analysis.Error = ex.Message;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // Reading the library file failed (gone since the index read it, the share briefly away): not stored,
+                    // the next pass tries again.
+                    logger.LogWarning("Could not read {Path}: {Message}", song.RelativePath, ex.Message);
+                    waiting++;
+                    _progress++;
+                    continue;
                 }
                 catch (Exception ex) when (!ct.IsCancellationRequested)
                 {
@@ -185,7 +205,18 @@ public sealed class AudioAnalysisService(
                         return false;
                     }
 
-                    logger.LogWarning("Could not analyze {Path}: {Message}", song.RelativePath, ex.Message);
+                    // Timeout, or the song made the service restart: tried again in the next passes, stored as failed only
+                    // after a few attempts, so it cannot hold up the songs after it for ever.
+                    var failures = _serviceFailures[(song.SongId, song.AudioKey)] = _serviceFailures.GetValueOrDefault((song.SongId, song.AudioKey)) + 1;
+                    logger.LogWarning("Could not analyze {Path} (attempt {Attempt}): {Message}", song.RelativePath, failures, ex.Message);
+                    if (failures < MaxServiceFailures)
+                    {
+                        waiting++;
+                        _progress++;
+                        continue;
+                    }
+
+                    _serviceFailures.Remove((song.SongId, song.AudioKey));
                     analysis.Error = $"Analyse fehlgeschlagen: {ex.Message}";
                 }
 
@@ -248,7 +279,8 @@ public sealed class AudioAnalysisService(
     }
 
     /// <summary>Songs to analyze, and the number of songs that wait for their fingerprint.</summary>
-    private async Task<(List<Candidate> Pending, int Waiting)> PendingAsync(string version, CancellationToken ct)
+    /// <param name="retryFailed">Songs stored as failed are analyzed again too.</param>
+    private async Task<(List<Candidate> Pending, int Waiting)> PendingAsync(string version, bool retryFailed, CancellationToken ct)
     {
         var settings = await settingsService.GetAsync(ct);
         await using var db = await dbFactory.CreateDbContextAsync(ct);
@@ -256,7 +288,7 @@ public sealed class AudioAnalysisService(
             .OrderByDescending(e => e.AddedAt).ThenByDescending(e => e.Id)
             .Select(e => new { e.SongId, e.RelativePath, e.Fingerprint, e.FingerprintFailed, e.FileSize, e.FileModifiedUtc })
             .ToListAsync(ct);
-        var done = await db.AudioAnalyses.AsNoTracking().Select(a => new { a.SongId, a.AudioKey, a.Version })
+        var done = await db.AudioAnalyses.AsNoTracking().Select(a => new { a.SongId, a.AudioKey, a.Version, Failed = a.Error != null })
             .ToDictionaryAsync(a => a.SongId, ct);
 
         var pending = new List<Candidate>();
@@ -270,7 +302,7 @@ public sealed class AudioAnalysisService(
                 continue;
             }
 
-            if (done.TryGetValue(s.SongId!, out var d) && d.AudioKey == key && d.Version == version) continue;
+            if (done.TryGetValue(s.SongId!, out var d) && d.AudioKey == key && d.Version == version && !(retryFailed && d.Failed)) continue;
             pending.Add(new Candidate(s.SongId!, s.RelativePath, key));
         }
 
