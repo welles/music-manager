@@ -87,6 +87,13 @@ public class MoodPlaylistTests
             Assert.Equal("ext=m4a", request.RequestUri.Query.TrimStart('?'));
             var body = Encoding.UTF8.GetString(await request.Content!.ReadAsByteArrayAsync(ct));
             if (body == "broken") return Json(new { error = "cannot decode" }, HttpStatusCode.UnprocessableEntity);
+            // The analyzer restarted in the middle of this song; it answers again afterwards.
+            if (body == "crash") throw new HttpRequestException("connection reset");
+            if (body == "crash-down")
+            {
+                Down = true;
+                throw new HttpRequestException("connection reset");
+            }
             Analyzed++;
             return Json(new
             {
@@ -170,6 +177,83 @@ public class MoodPlaylistTests
         Assert.False(await service.PassAsync(CancellationToken.None));
         Assert.StartsWith("Audioanalyse nicht erreichbar", service.State.Error);
         Assert.Empty(await AnalysesAsync(app));
+    }
+
+    [Fact]
+    public async Task ASongThatFailsInTheServiceDoesNotHoldUpTheOthers()
+    {
+        AudioAnalysisService.HealthRetryDelay = TimeSpan.Zero;
+        using var app = new SubsonicTestHost();
+        // Newest first: tr-03 (crash) comes before tr-02 and tr-01.
+        var songs = Enumerable.Range(1, 3).Select(i => { var s = Song(i); s.AddedAt = DateTimeOffset.UtcNow.AddMinutes(i); return s; }).ToList();
+        await app.SeedAsync(songs);
+        foreach (var s in songs)
+        {
+            var path = Path.Combine(app.LibraryRoot, s.RelativePath);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            await File.WriteAllTextAsync(path, s.SongId == "tr-03" ? "crash" : "audio");
+        }
+
+        var fake = new FakeAnalyzer();
+        Assert.True(await Service(app, fake).PassAsync(CancellationToken.None));
+
+        var analyses = await AnalysesAsync(app);
+        Assert.Equal(2, fake.Analyzed);
+        Assert.Equal("Analyse fehlgeschlagen: connection reset", analyses["tr-03"].Error);
+        Assert.Null(analyses["tr-01"].Error);
+    }
+
+    [Fact]
+    public async Task AServiceThatStaysDownStopsThePass()
+    {
+        AudioAnalysisService.HealthRetryDelay = TimeSpan.Zero;
+        using var app = new SubsonicTestHost();
+        await app.SeedAsync([Song(1)]);
+        var path = Path.Combine(app.LibraryRoot, Song(1).RelativePath);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        await File.WriteAllTextAsync(path, "crash-down");
+        var service = Service(app, new FakeAnalyzer());
+
+        Assert.False(await service.PassAsync(CancellationToken.None));
+        Assert.StartsWith("Audioanalyse nicht erreichbar", service.State.Error);
+        Assert.Empty(await AnalysesAsync(app));
+    }
+
+    [Fact]
+    public async Task SongsWaitingForTheirFingerprintMakeThePassTryAgain()
+    {
+        using var app = new SubsonicTestHost();
+        var song = Song(1);
+        song.Fingerprint = null;
+        await app.SeedAsync([song]);
+        var path = Path.Combine(app.LibraryRoot, song.RelativePath);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        await File.WriteAllTextAsync(path, "audio");
+        var fake = new FakeAnalyzer();
+        var service = Service(app, fake);
+
+        // Not done: the fingerprint pass does not change the index version, so the service has to come back by itself.
+        Assert.False(await service.PassAsync(CancellationToken.None));
+        Assert.Equal(0, fake.Analyzed);
+
+        await using (var db = await app.Get<IDbContextFactory<AppDbContext>>().CreateDbContextAsync())
+            await db.Library.ExecuteUpdateAsync(u => u.SetProperty(e => e.Fingerprint, "fp-1"));
+        Assert.True(await service.PassAsync(CancellationToken.None));
+        Assert.Equal(1, fake.Analyzed);
+    }
+
+    [Fact]
+    public async Task SwitchingOffTheAudioGenresChangesTheRulesVersionTheDefaultDoesNot()
+    {
+        using var app = new SubsonicTestHost();
+        var settings = app.Get<SettingsService>();
+        var before = await settings.GetRulesVersionAsync();
+        var s = await settings.GetCopyAsync();
+        Assert.True(s.UseAudioGenres);
+        s.UseAudioGenres = false;
+        await settings.SaveAsync(s);
+
+        Assert.NotEqual(before, await settings.GetRulesVersionAsync());
     }
 
     [Fact]
