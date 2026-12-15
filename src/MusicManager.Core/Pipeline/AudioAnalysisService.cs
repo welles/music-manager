@@ -37,6 +37,7 @@ public sealed class AudioAnalysisService(
     private static readonly TimeSpan Idle = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan Retry = TimeSpan.FromMinutes(5);
     internal static TimeSpan HealthRetryDelay = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan HealthTimeout = TimeSpan.FromSeconds(10);
 
     /// <summary>A song the service fails on this often (while it stays healthy) is left out until a restart or "jetzt prüfen".</summary>
     internal const int MaxServiceFailures = 3;
@@ -144,7 +145,12 @@ public sealed class AudioAnalysisService(
         string version;
         try
         {
-            version = await analyzer.GetVersionAsync(ct);
+            using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct))
+            {
+                timeout.CancelAfter(HealthTimeout);
+                version = await analyzer.GetVersionAsync(timeout.Token);
+            }
+
             _error = null;
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
@@ -186,9 +192,10 @@ public sealed class AudioAnalysisService(
                 }
 
                 var analysis = new AudioAnalysis { SongId = song.SongId, AudioKey = song.AudioKey, Version = version, AnalyzedAt = DateTimeOffset.UtcNow };
+                var path = storage.LibraryPath(song.RelativePath);
                 try
                 {
-                    var r = await analyzer.AnalyzeAsync(storage.LibraryPath(song.RelativePath), ct);
+                    var r = await analyzer.AnalyzeAsync(path, ct);
                     Fill(analysis, r);
                     streak.Clear();
                     readStreak.Clear();
@@ -202,7 +209,9 @@ public sealed class AudioAnalysisService(
                     logger.LogWarning("Could not analyze {Path}: {Message}", song.RelativePath, ex.Message);
                     analysis.Error = ex.Message;
                 }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                // Also a failed upload of a file that cannot be read now: the share went away while it was sent.
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+                                           || (ex is HttpRequestException && !ct.IsCancellationRequested && !Readable(path)))
                 {
                     // Reading the library file failed (gone since the index read it, the share briefly away): not stored,
                     // the next passes try again; after a few attempts it is left out like a song the service fails on.
@@ -286,6 +295,20 @@ public sealed class AudioAnalysisService(
         return waiting == 0;
     }
 
+    private static bool Readable(string path)
+    {
+        try
+        {
+            using var file = File.OpenRead(path);
+            file.ReadByte();
+            return true;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
     /// <summary>The service answers again with the same version (after a restart it gets 90 seconds to load its models).</summary>
     private async Task<bool> HealthyAsync(string version, CancellationToken ct)
     {
@@ -293,7 +316,10 @@ public sealed class AudioAnalysisService(
         {
             try
             {
-                return await analyzer.GetVersionAsync(ct) == version;
+                // Its own short timeout: a service that takes connections but does not answer must not stall the pass.
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                timeout.CancelAfter(HealthTimeout);
+                return await analyzer.GetVersionAsync(timeout.Token) == version;
             }
             catch (Exception) when (!ct.IsCancellationRequested)
             {
@@ -350,9 +376,12 @@ public sealed class AudioAnalysisService(
             pending.Add(new Candidate(s.SongId!, s.RelativePath, key));
         }
 
-        // Analyses of songs that left the library.
+        // Analyses of songs that left the library. Not when most would go: an empty or half-mounted library (the share away)
+        // would otherwise cost the analysis of every song; the songs come back with their IDs.
         var gone = done.Keys.Except(songs.Select(s => s.SongId!)).ToList();
-        if (gone.Count > 0)
+        if (gone.Count > 0 && (songs.Count == 0 || (gone.Count > 10 && gone.Count * 2 > done.Count)))
+            logger.LogWarning("Audio analysis: {Count} of {Total} analyses belong to songs not in the library; kept, the library may be away", gone.Count, done.Count);
+        else if (gone.Count > 0)
         {
             foreach (var chunk in gone.Chunk(500))
                 await db.AudioAnalyses.Where(a => chunk.Contains(a.SongId)).ExecuteDeleteAsync(ct);

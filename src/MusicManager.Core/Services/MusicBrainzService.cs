@@ -119,16 +119,16 @@ public sealed class MusicBrainzService : IDisposable
         }, ct);
 
     /// <summary>All genre names MusicBrainz knows (lower case) – tells genres apart from other Last.fm tags.</summary>
-    /// <summary>Tests: the genre names MusicBrainz knows, without asking it.</summary>
-    internal void SeedGenreNames(IEnumerable<string> names) =>
-        _cache["genres:all"] = names.Select(n => n.Trim().ToLowerInvariant()).ToHashSet(StringComparer.Ordinal);
-
     public Task<HashSet<string>> GetGenreNamesAsync(CancellationToken ct) =>
         Run("genres:all", async () =>
         {
             var names = await _query.GetAllGenreNamesAsync(ct);
             return names.Select(n => n.Trim().ToLowerInvariant()).Where(n => n.Length > 0).ToHashSet(StringComparer.Ordinal);
         }, ct);
+
+    /// <summary>Tests: the genre names MusicBrainz knows, without asking it.</summary>
+    internal void SeedGenreNames(IEnumerable<string> names) =>
+        _cache["genres:all"] = names.Select(n => n.Trim().ToLowerInvariant()).ToHashSet(StringComparer.Ordinal);
 
     private static RecordingMatch WithScore(RecordingMatch r, double score, string source) => new()
     {
