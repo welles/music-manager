@@ -11,9 +11,10 @@ namespace MusicManager.Tests.AppApi;
 /// <summary>The app's setup JSON / QR code in the web app's settings: only for the owner, never for a service token.</summary>
 public class AppDevicesTests
 {
-    private static HttpClient Client(SubsonicTestHost app, bool devices = true) =>
+    private static HttpClient Client(SubsonicTestHost app, bool devices = true, bool onlyIncomplete = false) =>
         app.WithWebHostBuilder(b =>
         {
+            if (onlyIncomplete) b.UseSetting("MusicManager:Devices:tablet:ClientId", "id-tablet");
             if (!devices) return;
             b.UseSetting("MusicManager:Devices:phone:ClientId", "id-phone");
             b.UseSetting("MusicManager:Devices:phone:ClientSecret", "secret-phone");
@@ -79,5 +80,14 @@ public class AppDevicesTests
         using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         Assert.Equal(SubsonicTestHost.AppKey, json.RootElement.GetProperty("apiKey").GetString());
         Assert.Equal("", json.RootElement.GetProperty("clientId").GetString());
+    }
+
+    [Fact]
+    public async Task AnIncompleteDeviceDoesNotFallBackToTheEntryWithoutToken()
+    {
+        using var app = new SubsonicTestHost();
+        var client = Client(app, devices: false, onlyIncomplete: true);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/devices/{AppDevices.Fallback}/setup.json")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/devices/tablet/setup.json")).StatusCode);
     }
 }
