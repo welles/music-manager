@@ -239,7 +239,7 @@ public class MoodPlaylistTests
 
         var fake = new FakeAnalyzer();
         var service = Service(app, fake);
-        for (var i = 0; i < 2 * AudioAnalysisService.MaxServiceFailures; i++)
+        for (var i = 1; i < AudioAnalysisService.MaxServiceFailures; i++)
             Assert.False(await service.PassAsync(CancellationToken.None));
         Assert.StartsWith("Audioanalyse gestört", service.State.Error);
         Assert.False(service.State.Running);
@@ -274,7 +274,7 @@ public class MoodPlaylistTests
         var fake = new FakeAnalyzer();
         var service = Service(app, fake);
 
-        for (var i = 0; i < 2 * AudioAnalysisService.MaxServiceFailures; i++)
+        for (var i = 1; i < AudioAnalysisService.MaxServiceFailures; i++)
             Assert.False(await service.PassAsync(CancellationToken.None));
         Assert.StartsWith("Bibliothek nicht lesbar", service.State.Error);
 
@@ -303,6 +303,66 @@ public class MoodPlaylistTests
         Assert.True(await Service(app, fake).PassAsync(CancellationToken.None));
         Assert.Equal("empty file", (await AnalysesAsync(app))["tr-01"].Error);
         Assert.Equal(0, fake.Analyzed);
+    }
+
+    [Fact]
+    public async Task AnAlbumThatStopsPassAfterPassIsLeftOutSoTheOlderSongsGetTheirTurn()
+    {
+        AudioAnalysisService.HealthRetryDelay = TimeSpan.Zero;
+        using var app = new SubsonicTestHost();
+        // Newest first: five new songs the service fails on (one album), then an older one that works.
+        var songs = Enumerable.Range(1, 6).Select(i => { var s = Song(i); s.AddedAt = DateTimeOffset.UtcNow.AddMinutes(i); return s; }).ToList();
+        await app.SeedAsync(songs);
+        foreach (var s in songs)
+        {
+            var path = Path.Combine(app.LibraryRoot, s.RelativePath);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            await File.WriteAllTextAsync(path, s.SongId == "tr-01" ? "audio" : "crash");
+        }
+
+        var fake = new FakeAnalyzer();
+        var service = Service(app, fake);
+        for (var i = 0; i < AudioAnalysisService.MaxServiceFailures; i++)
+            Assert.False(await service.PassAsync(CancellationToken.None));
+        Assert.Equal(0, fake.Analyzed);
+
+        // Stopped the pass too often: the album is left out, the older song is analyzed.
+        Assert.True(await service.PassAsync(CancellationToken.None));
+        Assert.Equal(["tr-01"], (await AnalysesAsync(app)).Keys);
+
+        // "Audioanalyse jetzt prüfen" tries the album again.
+        foreach (var s in songs) await File.WriteAllTextAsync(Path.Combine(app.LibraryRoot, s.RelativePath), "audio");
+        service.RunNow();
+        Assert.True(await service.PassAsync(CancellationToken.None));
+        Assert.Equal(6, (await AnalysesAsync(app)).Count);
+    }
+
+    [Fact]
+    public async Task AnalysesOfReallyRemovedSongsGoAfterTheGracePeriod()
+    {
+        using var app = new SubsonicTestHost();
+        await using (var db = await app.Get<IDbContextFactory<AppDbContext>>().CreateDbContextAsync())
+        {
+            db.AudioAnalyses.AddRange(Enumerable.Range(1, 20).Select(i => Happy($"tr-{i:00}")));
+            await db.SaveChangesAsync();
+        }
+
+        await app.SeedAsync([Song(1)]);
+        var service = Service(app, new FakeAnalyzer());
+        await service.PassAsync(CancellationToken.None);
+        Assert.Equal(20, (await AnalysesAsync(app)).Count);
+
+        var grace = AudioAnalysisService.OrphanGrace;
+        try
+        {
+            AudioAnalysisService.OrphanGrace = TimeSpan.Zero;
+            await service.PassAsync(CancellationToken.None);
+            Assert.Equal(["tr-01"], (await AnalysesAsync(app)).Keys);
+        }
+        finally
+        {
+            AudioAnalysisService.OrphanGrace = grace;
+        }
     }
 
     [Fact]

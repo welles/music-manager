@@ -626,9 +626,9 @@ public sealed partial class MatchingPipeline(
             timeout.CancelAfter(TimeSpan.FromMinutes(1));
             genres = (await analyzer.AnalyzeAsync(path, timeout.Token)).Genres;
         }
-        // Only when the service itself failed (connection, error answer): a slow file or a local read error says nothing
-        // about it, the next file is asked again.
-        catch (Exception ex) when (ex is HttpRequestException or System.Net.Http.HttpIOException && !ct.IsCancellationRequested)
+        // Only when the service cannot be reached (connection lost or refused): an error answer for one file, a slow file or
+        // a local read error says nothing about the others, the next file is asked again.
+        catch (Exception ex) when ((ex is HttpRequestException { StatusCode: null } or System.Net.Http.HttpIOException) && !ct.IsCancellationRequested)
         {
             _analyzerUnavailableUntil = DateTime.UtcNow.AddMinutes(5);
             throw;

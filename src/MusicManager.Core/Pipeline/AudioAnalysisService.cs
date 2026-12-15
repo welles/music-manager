@@ -38,6 +38,7 @@ public sealed class AudioAnalysisService(
     private static readonly TimeSpan Retry = TimeSpan.FromMinutes(5);
     internal static TimeSpan HealthRetryDelay = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan HealthTimeout = TimeSpan.FromSeconds(10);
+    internal static TimeSpan OrphanGrace = TimeSpan.FromDays(1);
 
     /// <summary>A song the service fails on this often (while it stays healthy) is left out until a restart or "jetzt prüfen".</summary>
     internal const int MaxServiceFailures = 3;
@@ -48,6 +49,13 @@ public sealed class AudioAnalysisService(
     // Failures in the service per song and audio. Only in memory, never stored: a broken service must not mark songs
     // as failed for good; a restart or "Audioanalyse jetzt prüfen" gives every song new attempts.
     private readonly Dictionary<(string SongId, string AudioKey), int> _serviceFailures = new();
+
+    // How often a song was in a streak that stopped a pass. Songs that stop pass after pass are bad themselves (an album that
+    // makes the service fail), not the service: they are left out then, so the songs after them get their turn.
+    private readonly Dictionary<(string SongId, string AudioKey), int> _streakAborts = new();
+
+    // Since when analyses of songs not in the library are kept (the library may be away).
+    private DateTime? _orphansKeptSince;
     private volatile bool _retryFailed;
 
     private readonly SemaphoreSlim _trigger = new(0, 1);
@@ -164,7 +172,11 @@ public sealed class AudioAnalysisService(
 
         var retryFailed = _retryFailed;
         _retryFailed = false;
-        if (retryFailed) _serviceFailures.Clear();
+        if (retryFailed)
+        {
+            _serviceFailures.Clear();
+            _streakAborts.Clear();
+        }
         var (pending, waiting) = await PendingAsync(version, retryFailed, ct);
         await CountAsync(version, ct);
         // Songs left out after failing too often are not work for this pass.
@@ -224,8 +236,7 @@ public sealed class AudioAnalysisService(
                     if (readStreak.Count >= MaxConsecutiveServiceFailures)
                     {
                         // Many files in a row: the library is away, not the files. Their attempts do not count.
-                        foreach (var k in readStreak)
-                            if (--_serviceFailures[k] <= 0) _serviceFailures.Remove(k);
+                        UndoStreak(readStreak);
                         logger.LogWarning("Audio analysis stopped: {Count} library files in a row not readable", readStreak.Count);
                         _error = $"Bibliothek nicht lesbar: {ex.Message}";
                         return false;
@@ -267,8 +278,7 @@ public sealed class AudioAnalysisService(
                     {
                         // Every song fails although /health answers: the service is broken, not the songs. Their attempts
                         // do not count; the pass stops and tries again later.
-                        foreach (var k in streak)
-                            if (--_serviceFailures[k] <= 0) _serviceFailures.Remove(k);
+                        UndoStreak(streak);
                         logger.LogWarning("Audio analysis stopped: {Count} songs in a row failed", streak.Count);
                         _error = $"Audioanalyse gestört: {ex.Message}";
                         return false;
@@ -306,6 +316,17 @@ public sealed class AudioAnalysisService(
 
         logger.LogInformation("Audio analysis: {Count} songs analyzed", _progress);
         return waiting == 0;
+    }
+
+    /// <summary>A streak stopped the pass: its attempts do not count, unless the same songs stopped it too often already.</summary>
+    private void UndoStreak(List<(string, string)> streak)
+    {
+        foreach (var k in streak)
+        {
+            var aborts = _streakAborts[k] = _streakAborts.GetValueOrDefault(k) + 1;
+            if (aborts >= MaxServiceFailures) _serviceFailures[k] = MaxServiceFailures;
+            else if (--_serviceFailures[k] <= 0) _serviceFailures.Remove(k);
+        }
     }
 
     private static bool Readable(string path)
@@ -394,7 +415,11 @@ public sealed class AudioAnalysisService(
         // Analyses of songs that left the library. Not when most would go: an empty or half-mounted library (the share away)
         // would otherwise cost the analysis of every song; the songs come back with their IDs.
         var gone = done.Keys.Except(songs.Select(s => s.SongId!)).ToList();
-        if (gone.Count > 0 && (songs.Count == 0 || (gone.Count > 10 && gone.Count * 2 > done.Count)))
+        var suspicious = gone.Count > 0 && (songs.Count == 0 || (gone.Count > 10 && gone.Count * 2 > done.Count));
+        // Still so after a day: the songs were really removed, the analyses go.
+        if (!suspicious) _orphansKeptSince = null;
+        else _orphansKeptSince ??= DateTime.UtcNow;
+        if (suspicious && DateTime.UtcNow - _orphansKeptSince < OrphanGrace)
             logger.LogWarning("Audio analysis: {Count} of {Total} analyses belong to songs not in the library; kept, the library may be away", gone.Count, done.Count);
         else if (gone.Count > 0)
         {
