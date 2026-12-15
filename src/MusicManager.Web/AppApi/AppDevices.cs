@@ -28,6 +28,9 @@ public sealed class AppDevices(IConfiguration config, IOptions<MusicManagerOptio
 
     private bool AnyDevice => Sections.Any();
 
+    /// <summary>Incomplete devices already logged: the list is read on every render of the settings page.</summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> _warned = new(StringComparer.OrdinalIgnoreCase);
+
     private IReadOnlyList<(string Name, Token Token)> Configured
     {
         get
@@ -36,7 +39,7 @@ public sealed class AppDevices(IConfiguration config, IOptions<MusicManagerOptio
             foreach (var section in Sections)
             {
                 if (TokenOf(section) is { } token) devices.Add((section.Key, token));
-                else log.LogWarning("Device {Device} has no ClientId or ClientSecret (MusicManager__Devices__{Device}__…): left out", section.Key, section.Key);
+                else if (_warned.TryAdd(section.Key, true)) log.LogWarning("Device {Device} has no ClientId or ClientSecret (MusicManager__Devices__{Device}__…): left out", section.Key, section.Key);
             }
             return devices.OrderBy(d => d.Item1, StringComparer.OrdinalIgnoreCase).ToList();
         }
