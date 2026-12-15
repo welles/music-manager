@@ -159,6 +159,11 @@ fun SetupScreen(container: AppContainer, onDone: () -> Unit) {
                         val text = try {
                             clipboard.getClipEntry()?.clipData?.takeIf { it.itemCount > 0 }
                                 ?.getItemAt(0)?.coerceToText(context)?.toString()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            error = "Zwischenablage: ${e.message ?: e.javaClass.simpleName}"
+                            return@launch
                         } finally {
                             reading = false
                         }
