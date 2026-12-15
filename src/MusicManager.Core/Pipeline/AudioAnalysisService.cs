@@ -354,7 +354,7 @@ public sealed class AudioAnalysisService(
         }
     }
 
-    private static bool Readable(string path)
+    internal static bool Readable(string path)
     {
         try
         {
@@ -480,7 +480,7 @@ public sealed class AudioAnalysisService(
     private bool _unpublished;
 
     /// <summary>Lets <see cref="Catalog.MediaCatalog"/> rebuild with the stored analyses.</summary>
-    private void PublishCatalog()
+    internal void PublishCatalog()
     {
         _published = DateTime.UtcNow;
         _unpublished = false;
