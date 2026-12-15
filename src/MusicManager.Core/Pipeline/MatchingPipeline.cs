@@ -632,11 +632,18 @@ public sealed partial class MatchingPipeline(
             _audioGenres[key] = [];
             throw;
         }
-        // Only when the service cannot be reached (connection lost or refused): an error answer for one file, a slow file or
-        // a local read error says nothing about the others, the next file is asked again.
-        catch (Exception ex) when ((ex is HttpRequestException { StatusCode: null } or System.Net.Http.HttpIOException) && !ct.IsCancellationRequested)
+        // The service cannot be reached (connection lost or refused, and the file itself is readable): the next files do not
+        // wait for it again. An error answer for one file says nothing about the others, the next file is asked again.
+        catch (Exception ex) when ((ex is HttpRequestException { StatusCode: null } or System.Net.Http.HttpIOException) && !ct.IsCancellationRequested
+                                   && AudioAnalysisService.Readable(path))
         {
             _analyzerUnavailableUntil = DateTime.UtcNow.AddMinutes(5);
+            throw;
+        }
+        // No answer within the minute (hung, or busy with a long song): a shorter pause, so the next files do not wait a minute each.
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            _analyzerUnavailableUntil = DateTime.UtcNow.AddMinutes(2);
             throw;
         }
 

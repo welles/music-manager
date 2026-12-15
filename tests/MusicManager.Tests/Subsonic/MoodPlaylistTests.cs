@@ -389,6 +389,26 @@ public class MoodPlaylistTests
     }
 
     [Fact]
+    public async Task TheCatalogTakesUpAnalysesStoredAfterItWasBuilt()
+    {
+        using var app = new SubsonicTestHost();
+        await app.SeedAsync(Enumerable.Range(1, 12).Select(Song));
+        static List<string?> Names(JsonElement r) =>
+            r.GetProperty("playlists").GetProperty("playlist").EnumerateArray().Select(p => p.GetProperty("name").GetString()).ToList();
+        Assert.DoesNotContain("Gute Laune", Names(await app.CallAsync("getPlaylists")));
+
+        await using (var db = await app.Get<IDbContextFactory<AppDbContext>>().CreateDbContextAsync())
+        {
+            db.AudioAnalyses.AddRange(Enumerable.Range(1, 12).Select(i => Happy($"tr-{i:00}")));
+            await db.SaveChangesAsync();
+        }
+
+        // The index did not change; only the analysis service says new analyses are there.
+        app.Get<AudioAnalysisService>().PublishCatalog();
+        Assert.Contains("Gute Laune", Names(await app.CallAsync("getPlaylists")));
+    }
+
+    [Fact]
     public async Task AnEmptiedLibraryKeepsTheAnalyses()
     {
         using var app = new SubsonicTestHost();
