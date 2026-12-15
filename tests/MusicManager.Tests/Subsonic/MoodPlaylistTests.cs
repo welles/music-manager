@@ -239,7 +239,7 @@ public class MoodPlaylistTests
 
         var fake = new FakeAnalyzer();
         var service = Service(app, fake);
-        for (var i = 1; i < AudioAnalysisService.MaxServiceFailures; i++)
+        for (var i = 0; i < 3 * AudioAnalysisService.MaxServiceFailures; i++) // a long outage
             Assert.False(await service.PassAsync(CancellationToken.None));
         Assert.StartsWith("Audioanalyse gestört", service.State.Error);
         Assert.False(service.State.Running);
@@ -274,7 +274,7 @@ public class MoodPlaylistTests
         var fake = new FakeAnalyzer();
         var service = Service(app, fake);
 
-        for (var i = 1; i < AudioAnalysisService.MaxServiceFailures; i++)
+        for (var i = 0; i < 3 * AudioAnalysisService.MaxServiceFailures; i++) // a long outage
             Assert.False(await service.PassAsync(CancellationToken.None));
         Assert.StartsWith("Bibliothek nicht lesbar", service.State.Error);
 
@@ -306,7 +306,7 @@ public class MoodPlaylistTests
     }
 
     [Fact]
-    public async Task AnAlbumThatStopsPassAfterPassIsLeftOutSoTheOlderSongsGetTheirTurn()
+    public async Task AnAlbumThatStopsThePassIsTakenLastSoTheOlderSongsGetTheirTurn()
     {
         AudioAnalysisService.HealthRetryDelay = TimeSpan.Zero;
         using var app = new SubsonicTestHost();
@@ -322,12 +322,12 @@ public class MoodPlaylistTests
 
         var fake = new FakeAnalyzer();
         var service = Service(app, fake);
-        for (var i = 0; i < AudioAnalysisService.MaxServiceFailures; i++)
-            Assert.False(await service.PassAsync(CancellationToken.None));
+        // The album stops the first pass before anything worked: could be the service, nothing counted.
+        Assert.False(await service.PassAsync(CancellationToken.None));
         Assert.Equal(0, fake.Analyzed);
 
-        // Stopped the pass too often: the album is left out, the older song is analyzed.
-        Assert.True(await service.PassAsync(CancellationToken.None));
+        // The next pass takes the album last: the older song is analyzed, the album still fails (not done).
+        Assert.False(await service.PassAsync(CancellationToken.None));
         Assert.Equal(["tr-01"], (await AnalysesAsync(app)).Keys);
 
         // "Audioanalyse jetzt prüfen" tries the album again.

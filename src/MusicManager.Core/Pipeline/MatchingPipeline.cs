@@ -626,6 +626,12 @@ public sealed partial class MatchingPipeline(
             timeout.CancelAfter(TimeSpan.FromMinutes(1));
             genres = (await analyzer.AnalyzeAsync(path, timeout.Token)).Genres;
         }
+        catch (AnalyzerFileException)
+        {
+            // Undecodable: remembered as "no genres", so previews of the same file do not upload it again.
+            _audioGenres[key] = [];
+            throw;
+        }
         // Only when the service cannot be reached (connection lost or refused): an error answer for one file, a slow file or
         // a local read error says nothing about the others, the next file is asked again.
         catch (Exception ex) when ((ex is HttpRequestException { StatusCode: null } or System.Net.Http.HttpIOException) && !ct.IsCancellationRequested)
