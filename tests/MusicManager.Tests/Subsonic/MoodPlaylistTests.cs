@@ -261,6 +261,45 @@ public class MoodPlaylistTests
     }
 
     [Fact]
+    public async Task ALibraryThatIsAwayStopsThePassAndLeavesNoSongOut()
+    {
+        using var app = new SubsonicTestHost();
+        var songs = Enumerable.Range(1, 8).Select(Song).ToList();
+        await app.SeedAsync(songs); // no files: the share is away
+        var fake = new FakeAnalyzer();
+        var service = Service(app, fake);
+
+        for (var i = 0; i < 2 * AudioAnalysisService.MaxServiceFailures; i++)
+            Assert.False(await service.PassAsync(CancellationToken.None));
+        Assert.StartsWith("Bibliothek nicht lesbar", service.State.Error);
+
+        // Back: every song is analyzed, none was left out.
+        foreach (var s in songs)
+        {
+            var path = Path.Combine(app.LibraryRoot, s.RelativePath);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            await File.WriteAllTextAsync(path, "audio");
+        }
+
+        Assert.True(await service.PassAsync(CancellationToken.None));
+        Assert.Equal(8, fake.Analyzed);
+    }
+
+    [Fact]
+    public async Task AFileThatStaysUnreadableIsLeftOutAfterAFewPasses()
+    {
+        using var app = new SubsonicTestHost();
+        await app.SeedAsync([Song(1)]);
+        var service = Service(app, new FakeAnalyzer());
+
+        for (var i = 0; i < AudioAnalysisService.MaxServiceFailures; i++)
+            Assert.False(await service.PassAsync(CancellationToken.None));
+        // Left out now: the pass is done and does not come back every few minutes.
+        Assert.True(await service.PassAsync(CancellationToken.None));
+        Assert.Empty(await AnalysesAsync(app));
+    }
+
+    [Fact]
     public async Task AnUnreadableLibraryFileIsNotStoredAsFailed()
     {
         using var app = new SubsonicTestHost();

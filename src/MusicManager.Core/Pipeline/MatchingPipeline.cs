@@ -600,7 +600,22 @@ public sealed partial class MatchingPipeline(
             path = storage.LibraryPath(filed);
         }
 
-        return async c => (await analyzer.AnalyzeAsync(path, c)).Genres;
+        return c => AnalyzeCachedAsync(path, c);
+    }
+
+    // Genres of files analyzed for their tags, by path, size and time: previews and choosing a candidate of the same file
+    // do not upload and analyze it again. Small; cleared when it grows.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<(string, long, DateTime), IReadOnlyList<AudioGenre>> _audioGenres = new();
+
+    private async Task<IReadOnlyList<AudioGenre>?> AnalyzeCachedAsync(string path, CancellationToken ct)
+    {
+        var info = new FileInfo(path);
+        var key = (path, info.Exists ? info.Length : -1, info.Exists ? info.LastWriteTimeUtc : default);
+        if (_audioGenres.TryGetValue(key, out var cached)) return cached;
+        var genres = (await analyzer.AnalyzeAsync(path, ct)).Genres;
+        if (_audioGenres.Count >= 200) _audioGenres.Clear();
+        _audioGenres[key] = genres;
+        return genres;
     }
 
     private async Task<(TagSet Tags, GenreService.Result Genres)> BuildReleaseTagsCoreAsync(string releaseId, string recordingId, TagSet? source,
