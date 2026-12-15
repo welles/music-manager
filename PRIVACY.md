@@ -12,7 +12,8 @@ Nico Welles, Entwickler der App. Kontakt: nico@welles.email
 ## Kurz gesagt
 
 Music Manager ist der Player für einen selbst betriebenen Music-Manager-Server. Deine Daten sendet die App nur an den
-Server, dessen Adresse du selbst in der App einträgst. Der Entwickler betreibt keinen eigenen Server für die App,
+Server, dessen Adresse du selbst in der App einträgst (einzige Ausnahme: Vorschaubilder in der
+Verwaltung, siehe unten). Der Entwickler betreibt keinen eigenen Server für die App,
 erhält keine Daten von dir und nutzt keine Analyse-, Werbe- oder Tracking-Dienste.
 
 ## Was die App an deinen Server sendet
@@ -33,7 +34,7 @@ bestimmt dessen Betreiber, in der Regel du selbst.
 ## Vorschaubilder von anderen Diensten
 
 In der Verwaltung (Prüfung neuer Songs, Release-Suche, Spotify-Playlists) zeigt die App Vorschaubilder, die sie direkt
-bei Cover Art Archive bzw. Internet Archive, Spotify, Deezer oder YouTube abruft; dein Server nennt ihr dafür die
+derzeit bei Cover Art Archive bzw. Internet Archive, Spotify, Deezer oder YouTube abruft; dein Server nennt ihr dafür die
 Adressen. Dabei erfahren diese Dienste, wie bei jedem Bildabruf im Internet, deine IP-Adresse und welches Bild
 abgerufen wird. Zugangsdaten oder andere Daten aus der App erhalten sie nicht. Tippst du auf einen Spotify-Link,
 öffnet die App ihn in deinem Browser bzw. in der Spotify-App.
@@ -52,9 +53,10 @@ Auto und den Mediensteuerungen auf dem Gerät bereit, wie jede Musik-App.
 ## Speicherdauer und Löschung
 
 Der Entwickler speichert keine Daten von dir. Auf dem Gerät werden noch nicht gesendete Statistiken gelöscht, sobald
-der Server sie angenommen hat; offline gespeicherte Songs werden entfernt, wenn du sie löschst oder das eingestellte
+der Server sie angenommen oder endgültig abgelehnt hat; offline gespeicherte Songs werden entfernt, wenn du sie löschst oder das eingestellte
 Speicherlimit erreicht ist. Alle Daten der App werden gelöscht, wenn du die App deinstallierst oder ihre Daten in den
-Android-Einstellungen löschst. Die App ist von der Cloud-Sicherung von Android ausgenommen. Daten auf deinem Server
+Android-Einstellungen löschst. Die App ist von der Cloud-Sicherung von Android ausgenommen; bei einer direkten
+Übertragung auf ein neues Gerät kann Android die App-Daten aber mitnehmen. Daten auf deinem Server
 (Wiedergabe-Verlauf, Favoriten, Meldungen) löscht dessen Betreiber.
 
 ## Sicherheit
@@ -65,7 +67,7 @@ nicht verteilt werden.
 
 ## Berechtigungen
 
-Die App nutzt den Internetzugang (für deinen Server), den Netzwerkstatus (WLAN oder mobile Daten, für die Wahl der
+Die App nutzt den Internetzugang (für deinen Server und die oben genannten Vorschaubilder), den Netzwerkstatus (WLAN oder mobile Daten, für die Wahl der
 Streaming-Qualität), das Wachhalten des Geräts während der Wiedergabe und einen Vordergrunddienst zur Medienwiedergabe
 (damit die Musik im Hintergrund und in Android Auto weiterläuft). Die APK-Variante, die sich vom Server selbst
 aktualisiert, darf außerdem Updates installieren; die Version aus Google Play hat diese Berechtigung nicht.
