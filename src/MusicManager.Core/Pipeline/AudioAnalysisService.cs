@@ -194,8 +194,9 @@ public sealed class AudioAnalysisService(
             var index = indexer.Version;
             if (index != _staleCheckedIndex)
             {
-                await PendingAsync(null, null, ct);
-                _staleCheckedIndex = index;
+                var (_, stillWaiting) = await PendingAsync(null, null, ct);
+                // Songs still waiting for their fingerprint may turn out replaced later: check again on the next retry.
+                if (stillWaiting == 0) _staleCheckedIndex = index;
             }
             await CountAsync(null, ct);
             return false;
