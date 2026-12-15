@@ -40,6 +40,6 @@ services:
     image: ghcr.io/welles/music-manager-analyzer:latest
     container_name: music-manager-analyzer
     restart: unless-stopped
-    # The analysis uses every core it gets; keep some for the rest of the server.
-    cpus: 4
+    # The analysis uses every core it gets; keep some for the rest of the server (at most the host's cores).
+    cpus: ${ANALYZER_CPUS:-2}
     mem_limit: 3g

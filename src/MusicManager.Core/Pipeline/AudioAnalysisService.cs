@@ -228,6 +228,9 @@ public sealed class AudioAnalysisService(
                     // The service went away: keep what is done and try again later.
                     if (!await HealthyAsync(version, ct))
                     {
+                        // Counted for this song too: if it is what brings the service down, it is left out after a few
+                        // passes instead of being the first song of every pass.
+                        _serviceFailures[songKey] = _serviceFailures.GetValueOrDefault(songKey) + 1;
                         logger.LogWarning("Audio analysis stopped: {Message}", ex.Message);
                         _error = $"Audioanalyse nicht erreichbar: {ex.Message}";
                         return false;
@@ -283,10 +286,10 @@ public sealed class AudioAnalysisService(
         return waiting == 0;
     }
 
-    /// <summary>The service answers again with the same version (after a restart it gets a few seconds).</summary>
+    /// <summary>The service answers again with the same version (after a restart it gets 90 seconds to load its models).</summary>
     private async Task<bool> HealthyAsync(string version, CancellationToken ct)
     {
-        for (var attempt = 0; attempt < 6; attempt++)
+        for (var attempt = 0; attempt < 18; attempt++)
         {
             try
             {

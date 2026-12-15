@@ -318,6 +318,34 @@ public class MoodPlaylistTests
     }
 
     [Fact]
+    public async Task ASongThatBringsTheServiceDownIsLeftOutAfterAFewPasses()
+    {
+        AudioAnalysisService.HealthRetryDelay = TimeSpan.Zero;
+        using var app = new SubsonicTestHost();
+        // Newest first: tr-02 (takes the service down) comes before tr-01.
+        var songs = Enumerable.Range(1, 2).Select(i => { var s = Song(i); s.AddedAt = DateTimeOffset.UtcNow.AddMinutes(i); return s; }).ToList();
+        await app.SeedAsync(songs);
+        foreach (var s in songs)
+        {
+            var path = Path.Combine(app.LibraryRoot, s.RelativePath);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            await File.WriteAllTextAsync(path, s.SongId == "tr-02" ? "crash-down" : "audio");
+        }
+
+        var fake = new FakeAnalyzer();
+        var service = Service(app, fake);
+        for (var i = 0; i < AudioAnalysisService.MaxServiceFailures; i++)
+        {
+            fake.Down = false; // restarted between the passes
+            Assert.False(await service.PassAsync(CancellationToken.None));
+        }
+
+        fake.Down = false;
+        Assert.True(await service.PassAsync(CancellationToken.None));
+        Assert.Equal(["tr-01"], (await AnalysesAsync(app)).Keys);
+    }
+
+    [Fact]
     public async Task AServiceThatStaysDownStopsThePass()
     {
         AudioAnalysisService.HealthRetryDelay = TimeSpan.Zero;
