@@ -116,18 +116,19 @@ public sealed class GenreService(MusicBrainzService musicBrainz, LastFmClient la
         // 6. The audio itself: genres the analysis recognized, only names MusicBrainz knows.
         if (settings.UseAudioGenres && r.AudioGenres != null)
         {
-            IReadOnlyList<AudioGenre>? recognized = null;
+            // Fully optional: a failure (analyzer, or the genre list of MusicBrainz) only leaves a note.
+            Result? fromAudio = null;
             try
             {
-                recognized = await r.AudioGenres(ct);
+                if (await r.AudioGenres(ct) is { Count: > 0 } recognized)
+                    fromAudio = await FromAudioAsync(recognized, settings, ct);
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)
             {
                 notes.Add($"Audioanalyse fehlgeschlagen: {ex.Message}");
             }
 
-            if (recognized is { Count: > 0 } && await FromAudioAsync(recognized, settings, ct) is { } fromAudio)
-                return fromAudio with { Note = Note(null) };
+            if (fromAudio != null) return fromAudio with { Note = Note(null) };
         }
 
         // 7. Trial: Claude's own knowledge, only genres MusicBrainz knows.

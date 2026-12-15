@@ -191,13 +191,23 @@ public sealed class RetagService(
                 tags = TaggingRules.Apply(basis, rules, settings.ConvertPunctuation);
                 // A song without genres gets those of its audio analysis, unless its genres were removed on purpose (outside, or by
                 // hand in the app: source "manual").
-                if (settings.UseGenres && settings.UseAudioGenres && edit == null && !keepOutsideEdits && source != "manual" && tags.Genres.Count == 0
-                    && await StoredAudioGenres(entry, settings).Invoke(CancellationToken.None) is { Count: > 0 } recognized
-                    && await genres.FromAudioAsync(recognized, settings, CancellationToken.None) is { } fromAudio)
+                if (settings.UseGenres && settings.UseAudioGenres && edit == null && !keepOutsideEdits && source != "manual" && tags.Genres.Count == 0)
                 {
-                    tags.Genres = fromAudio.Genres;
-                    tags.GenreOrigin = fromAudio.Origin;
-                    preview.Method += ", Genres aus der Audioanalyse";
+                    try
+                    {
+                        if (await StoredAudioGenres(entry, settings).Invoke(CancellationToken.None) is { Count: > 0 } recognized
+                            && await genres.FromAudioAsync(recognized, settings, CancellationToken.None) is { } fromAudio)
+                        {
+                            tags.Genres = fromAudio.Genres;
+                            tags.GenreOrigin = fromAudio.Origin;
+                            preview.Method += ", Genres aus der Audioanalyse";
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        // Only an extra (e.g. MusicBrainz unreachable for its genre list): the rules still apply.
+                        logger.LogWarning("No audio genres for {Path}: {Message}", entry.RelativePath, ex.Message);
+                    }
                 }
             }
 

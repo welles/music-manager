@@ -419,6 +419,8 @@ public class MoodPlaylistTests
         Assert.False(await service.PassAsync(CancellationToken.None));
         Assert.StartsWith("Audioanalyse nicht erreichbar", service.State.Error);
         Assert.Empty(await AnalysesAsync(app));
+        // Nothing stored: the catalog is not rebuilt for it.
+        Assert.Equal(0, service.Version);
     }
 
     [Fact]
