@@ -286,6 +286,21 @@ public class MoodPlaylistTests
     }
 
     [Fact]
+    public async Task AnEmptyFileIsStoredAsFailedWithoutAnUpload()
+    {
+        using var app = new SubsonicTestHost();
+        await app.SeedAsync([Song(1)]);
+        var path = Path.Combine(app.LibraryRoot, Song(1).RelativePath);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        await File.WriteAllBytesAsync(path, []);
+        var fake = new FakeAnalyzer();
+
+        Assert.True(await Service(app, fake).PassAsync(CancellationToken.None));
+        Assert.Equal("empty file", (await AnalysesAsync(app))["tr-01"].Error);
+        Assert.Equal(0, fake.Analyzed);
+    }
+
+    [Fact]
     public async Task AnEmptiedLibraryKeepsTheAnalyses()
     {
         using var app = new SubsonicTestHost();
