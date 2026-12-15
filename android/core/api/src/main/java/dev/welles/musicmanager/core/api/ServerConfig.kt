@@ -6,6 +6,8 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
@@ -23,7 +25,23 @@ data class ServerConfig(
     val baseUrl: HttpUrl? get() = url.trim().trimEnd('/').toHttpUrlOrNull()
 
     val isComplete: Boolean get() = baseUrl != null && apiKey.isNotBlank()
+
+    companion object {
+        private val json = Json { ignoreUnknownKeys = true }
+
+        /**
+         * The setup JSON from the web app's QR code or clipboard (Einstellungen › Android-App):
+         * `{"url": …, "apiKey": …, "clientId": …, "clientSecret": …}`. Null when it is not that.
+         */
+        fun parseSetupJson(text: String): ServerConfig? = runCatching { json.decodeFromString<SetupJson>(text.trim()) }
+            .getOrNull()
+            ?.let { ServerConfig(it.url, it.apiKey, it.clientId, it.clientSecret) }
+            ?.takeIf { it.isComplete }
+    }
 }
+
+@Serializable
+private class SetupJson(val url: String, val apiKey: String, val clientId: String = "", val clientSecret: String = "")
 
 private val Context.serverStore by preferencesDataStore("server")
 

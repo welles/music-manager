@@ -865,3 +865,4 @@
     margin-right: 0.3em;
     background: #9e9e9e33;
 }
+.mm-device-qr { display: block; width: 100%; max-width: 320px; margin: 0 auto; aspect-ratio: 1; border-radius: 8px; }

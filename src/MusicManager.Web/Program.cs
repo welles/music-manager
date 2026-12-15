@@ -17,6 +17,7 @@ builder.Services.AddRazorComponents()
 builder.Services.AddMudServices();
 builder.Services.AddScoped<PlayerService>();
 builder.Services.AddSingleton<AppRelease>();
+builder.Services.AddSingleton<AppDevices>();
 builder.Services.AddMusicManager(builder.Configuration);
 
 // Keep Data Protection keys (antiforgery, circuits) on the data volume.
@@ -105,6 +106,7 @@ app.MapAudioEndpoints();
 app.MapSubsonicEndpoints();
 app.MapAppApi();
 app.MapAppDownload();
+app.MapAppDevices();
 app.MapSpotifyEndpoints();
 app.MapSpotifyCovers();
 app.MapStaticAssets();
