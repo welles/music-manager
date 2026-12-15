@@ -22,6 +22,8 @@ services:
       MusicManager__SubsonicApiKey: ${SUBSONIC_API_KEY:-}
       # Last.fm API key (https://www.last.fm/api/account/create) – optional genre fallback
       MusicManager__LastFmApiKey: ${LASTFM_API_KEY:-}
+      # Audio analysis service below – optional, mood playlists and genres from the audio
+      MusicManager__AnalyzerUrl: http://analyzer:8090
     volumes:
       # Inbox for new files (subfolders = groups, e.g. musicfab/<album>)
       - ${INBOX_DIR:-./inbox}:/inbox
@@ -31,3 +33,13 @@ services:
       - ${TRASH_DIR:-./trash}:/trash
       # Database and work files
       - ${DATA_DIR:-./data}:/data
+
+  # Audio analysis (moods, tempo, genres from the audio). Optional: without it, drop this service and
+  # MusicManager__AnalyzerUrl above. Gets the audio in the request, so it needs no volumes.
+  analyzer:
+    image: ghcr.io/welles/music-manager-analyzer:latest
+    container_name: music-manager-analyzer
+    restart: unless-stopped
+    # The analysis uses every core it gets; keep some for the rest of the server.
+    cpus: 4
+    mem_limit: 3g

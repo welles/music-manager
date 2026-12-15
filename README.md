@@ -84,6 +84,7 @@ docker compose up -d
 | `MusicManager__AppApiKey`         | API key for the Android app's API `/api/v1` (optional; without it the API is off) |
 | `MusicManager__Devices__<name>__ClientId`, `…__ClientSecret` | Cloudflare Access service token of a device running the app, shown with the app key as setup QR code (optional) |
 | `MusicManager__LastFmApiKey`      | Last.fm API key (optional, https://www.last.fm/api/account/create) – genre fallback |
+| `MusicManager__AnalyzerUrl`       | Address of the audio analysis service (optional, e.g. `http://analyzer:8090`, see [Moods from the audio](#moods-from-the-audio)) – mood playlists, genres from the audio |
 | `MusicManager__TranscodeCacheMb`  | Size limit of the transcode cache in MB (default 2048, 0 = off) |
 | `MusicManager__InboxPath` …       | Override the container paths (default `/inbox`, `/music`, `/trash`, `/data`) |
 
@@ -314,6 +315,8 @@ Playlists kept by Music Manager come first in every client and are read-only the
 - **Noch nie gespielt** – songs without a single play reported by a client (`scrobble` with
   `submission=true`); songs that were only started and skipped stay in. Shuffled like "Alle".
 - **Favoriten** – starred songs, the most recently starred first.
+- **Mood playlists** – (with the audio analysis) one per mood, shuffled like "Alle"; listed once at
+  least 10 songs fit, see [Moods from the audio](#moods-from-the-audio).
 
 **Spotify playlists** (issues #19, #21): on the *Playlists* page you connect your Spotify account
 once and add playlists; Music Manager reads their tracks every 6 hours (and on "Jetzt abgleichen"),
@@ -365,6 +368,29 @@ Limits:
 Resized covers are cached under `<data>/cache/covers`; the folder can be deleted at any time.
 Players keep covers in a cache of their own: after covers were loaded for existing albums, clear the image
 cache in Symfonium to see them.
+
+### Moods from the audio
+
+The optional analysis service (`analyzer/`, image `ghcr.io/welles/music-manager-analyzer`, see
+`docker-compose.yml`) listens to every song with the models of
+[Essentia](https://essentia.upf.edu/models.html) (Music Technology Group, Universitat Pompeu Fabra; the
+models are licensed CC BY-NC-SA 4.0, for private use): how happy, sad, relaxed, aggressive, partylike,
+danceable, acoustic or electronic it sounds, whether there is voice, its tempo and its Discogs genres
+and styles. Music Manager sends it the audio file (it needs no access to the library), about 3 seconds
+per song on a few cores, and keeps the result in the database (table `AudioAnalyses`, by song ID).
+After the start and whenever the library changed, new songs, songs with new audio (another
+fingerprint) and songs analyzed by an older version of the service are analyzed in the background,
+newest first; *Einstellungen* shows the progress. A lost database only means a new analysis.
+
+From the values come the **mood playlists** (`src/MusicManager.Core/Catalog/Moods.cs`, thresholds
+set on 400 songs of the library; a song can fit several moods or none): Gute Laune, Sommer, Groove,
+Party, Zum Mitsingen, Workout, Volle Wucht, Düster, Chill, Lounge, Fokus, Zur Ruhe kommen,
+Akustisch, Melancholisch.
+
+The recognized genres are a **genre source** (*Einstellungen → Genres*, "Audioanalyse als Ersatz"):
+after the Last.fm artist tags and before the AI suggestion, only names MusicBrainz knows as genres,
+origin `audio|low`. A new file is analyzed for this while it is tagged; "Neu taggen" gives songs
+without genres those of their stored analysis.
 
 ## Development
 
