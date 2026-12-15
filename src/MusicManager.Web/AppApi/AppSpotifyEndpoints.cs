@@ -10,6 +10,9 @@ public sealed record SpotifyAccountDto(
     string UserId, string? DisplayName, bool CanWritePlaylists, bool CanReadLikedSongs, bool MissingPlaylistEnabled, string? MissingPlaylistId,
     bool CanSaveLikedSongs);
 
+/// <summary>Whether Spotify is set up and which account is connected (null: none).</summary>
+public sealed record SpotifyAccountStateDto(bool Configured, SpotifyAccountDto? Account);
+
 public sealed record SpotifySyncDto(bool Running, string? Current, DateTimeOffset? LastRun);
 
 public sealed record SpotifyMissingDto(int? Count, string? Error, DateTimeOffset At);
@@ -43,6 +46,9 @@ public sealed record SpotifyMissingRequest(bool Enabled);
 /// </summary>
 public static class AppSpotifyEndpoints
 {
+    private static SpotifyAccountDto Account(SpotifyAccount a) => new(a.UserId, a.DisplayName, a.CanWritePlaylists, a.CanReadLikedSongs,
+        a.MissingPlaylistEnabled, a.MissingPlaylistId, a.CanSaveLikedSongs);
+
     public static void MapAppSpotify(this RouteGroupBuilder api)
     {
         api.MapGet("/spotify", async (SpotifyUserClient spotify, SpotifyPlaylistSync sync, MediaCatalog catalog,
@@ -55,8 +61,7 @@ public static class AppSpotifyEndpoints
             var missing = sync.MissingState;
             return AppApiEndpoints.Json(new SpotifyOverviewDto(
                 spotify.IsConfigured,
-                account == null ? null : new SpotifyAccountDto(account.UserId, account.DisplayName, account.CanWritePlaylists, account.CanReadLikedSongs,
-                    account.MissingPlaylistEnabled, account.MissingPlaylistId, account.CanSaveLikedSongs),
+                account == null ? null : Account(account),
                 new SpotifySyncDto(sync.State.Running, sync.State.Current, sync.State.LastRun),
                 missing == null ? null : new SpotifyMissingDto(missing.Count, missing.Error, missing.At),
                 SpotifyPlaylistSync.MissingPlaylistName,
@@ -149,6 +154,11 @@ public static class AppSpotifyEndpoints
             if (body.Enabled && account.CanWritePlaylists) sync.Request();
             return Results.NoContent();
         });
+
+        // Only the account (null when not connected): cheap, for pages that just show Spotify buttons (the reports page).
+        api.MapGet("/spotify/account", async (SpotifyUserClient spotify, CancellationToken ct) =>
+            AppApiEndpoints.Json(new SpotifyAccountStateDto(spotify.IsConfigured,
+                spotify.IsConfigured && await spotify.AccountAsync(ct) is { } account ? Account(account) : null)));
 
         // The login is deleted; the playlists stay with their last state but are no longer synced.
         api.MapPost("/spotify/disconnect", async (SpotifyUserClient spotify, CancellationToken ct) =>

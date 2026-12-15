@@ -191,6 +191,9 @@ class MusicManagerApi(private val client: OkHttpClient, private val config: () -
 
     suspend fun spotify(): SpotifyOverview = get("spotify")
 
+    /** Only the connected Spotify account (cheap), for pages with Spotify buttons. */
+    suspend fun spotifyAccount(): SpotifyAccountState = get("spotify/account")
+
     /** The Spotify account's playlists to add; Spotify answers slowly for many, so this waits longer. */
     suspend fun spotifyAvailable(): List<SpotifyAvailable> =
         decode(send(Request.Builder().url(url("spotify/available")).build(), longReadMs = LONG_MS))
