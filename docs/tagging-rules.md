@@ -52,6 +52,11 @@ first source with a result wins:
 4. The genres **already in the file**, so re-tagging or importing the old library never loses them.
 5. Last.fm tags of the **artist**, looked up by MusicBrainz ID only – names are ambiguous ("August Moon"
    finds a Finnish death metal band).
+6. Genres the **audio analysis** recognizes in the sound itself (Discogs genres and styles, only names
+   MusicBrainz lists as genres; a style brings its genre along, "Funk / Soul" counts as both). Needs the
+   analyzer service (`MusicManager__AnalyzerUrl`); origin `audio|low`. "Neu taggen" fills in songs
+   without genres from their stored analysis.
+7. Trial, off by default: genres Claude knows for the song (origin `ai|verylow`).
 
 From the remaining votes, genres with at least 50 % of the strongest one are kept, at most 10. They
 are written in title case as in the existing library ("Drum And Bass", "Hip Hop"), abbreviations in
