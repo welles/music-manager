@@ -64,6 +64,8 @@ public sealed class SettingsService(IDbContextFactory<AppDbContext> dbFactory)
             rules, s.ArtistSplitters, s.StandardizeArtists, s.ArtistLocale, s.ConvertPunctuation, s.UseGenres, s.UseArtistGenres,
             s.UseLastFmGenres, s.KeepOriginalGenres, s.AiGenreCheck, s.AiGenreSuggestions, s.MaxGenres, s.MinGenreUsagePercent, s.GenreFilter, s.GenreMap, s.TranslateForeignTitles,
         });
+        // The audio genres (on by default) only count when switched off, so the hash of existing files stays the same.
+        if (!s.UseAudioGenres) relevant += "|no-audio-genres";
         var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(relevant)))[..8].ToLowerInvariant();
         return $"{Rules.TaggingRules.Version}-{hash}";
     }

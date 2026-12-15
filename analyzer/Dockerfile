@@ -6,10 +6,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certifi
 WORKDIR /models
 COPY models.sha256 .
 # The Essentia models (CC BY-NC-SA 4.0, https://essentia.upf.edu/models.html), checked against pinned checksums.
-RUN while read -r sum rel; do \
-        curl -fsSL --retry 3 -o "$(basename "$rel")" "https://essentia.upf.edu/models/$rel"; \
-        echo "$sum  $(basename "$rel")" | sha256sum -c - ; \
-    done < models.sha256 && rm models.sha256
+RUN set -e; while read -r sum rel; do \
+        curl -fsSL --retry 3 -o "$(basename "$rel")" "https://essentia.upf.edu/models/$rel" || exit 1; \
+        echo "$sum  $(basename "$rel")" | sha256sum -c - || exit 1; \
+    done < models.sha256; rm models.sha256
 
 FROM python:3.11-slim
 RUN pip install --no-cache-dir --root-user-action=ignore essentia-tensorflow==2.1b6.dev1389 numpy==2.4.6

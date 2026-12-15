@@ -183,8 +183,8 @@ public sealed class RetagService(
                 }
 
                 tags = TaggingRules.Apply(basis, rules, settings.ConvertPunctuation);
-                // A song without genres gets those of its audio analysis (the file stays as it is otherwise).
-                if (settings.UseGenres && settings.UseAudioGenres && edit == null && tags.Genres.Count == 0
+                // A song without genres gets those of its audio analysis, unless its genres were removed outside on purpose.
+                if (settings.UseGenres && settings.UseAudioGenres && edit == null && !keepOutsideEdits && tags.Genres.Count == 0
                     && await StoredAudioGenres(entry.SongId).Invoke(CancellationToken.None) is { Count: > 0 } recognized
                     && await genres.FromAudioAsync(recognized, settings, CancellationToken.None) is { } fromAudio)
                 {

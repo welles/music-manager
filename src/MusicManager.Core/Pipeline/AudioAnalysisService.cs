@@ -36,6 +36,7 @@ public sealed class AudioAnalysisService(
 {
     private static readonly TimeSpan Idle = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan Retry = TimeSpan.FromMinutes(5);
+    internal static TimeSpan HealthRetryDelay = TimeSpan.FromSeconds(5);
 
     private readonly SemaphoreSlim _trigger = new(0, 1);
     private long _version;
@@ -55,7 +56,14 @@ public sealed class AudioAnalysisService(
     /// <summary>Starts a pass now instead of waiting for the next change of the library.</summary>
     public void RunNow()
     {
-        if (_trigger.CurrentCount == 0) _trigger.Release();
+        try
+        {
+            if (_trigger.CurrentCount == 0) _trigger.Release();
+        }
+        catch (SemaphoreFullException)
+        {
+            // Asked twice at the same moment: one pass is enough.
+        }
     }
 
     /// <summary>
@@ -115,7 +123,10 @@ public sealed class AudioAnalysisService(
 
     private sealed record Candidate(string SongId, string RelativePath, string AudioKey);
 
-    /// <summary>One pass over the library; false when it stopped early because the service is unavailable.</summary>
+    /// <summary>
+    /// One pass over the library; false when it is not fully done: the service is unavailable, or songs wait for their
+    /// fingerprint (the fingerprint pass does not change the index version, so the next pass is a retry, not a change).
+    /// </summary>
     internal async Task<bool> PassAsync(CancellationToken ct)
     {
         string version;
@@ -132,9 +143,9 @@ public sealed class AudioAnalysisService(
             return false;
         }
 
-        var pending = await PendingAsync(version, ct);
+        var (pending, waiting) = await PendingAsync(version, ct);
         await CountAsync(version, ct);
-        if (pending.Count == 0) return true;
+        if (pending.Count == 0) return waiting == 0;
 
         _total = pending.Count;
         _progress = 0;
@@ -155,18 +166,27 @@ public sealed class AudioAnalysisService(
                     var r = await analyzer.AnalyzeAsync(storage.LibraryPath(song.RelativePath), ct);
                     Fill(analysis, r);
                 }
-                catch (Exception ex) when (ex is AnalyzerFileException or FileNotFoundException or DirectoryNotFoundException)
+                catch (Exception ex) when (ex is AnalyzerFileException or IOException or UnauthorizedAccessException)
                 {
-                    // The file itself is the problem (damaged, gone since the index read it): remembered, not tried every pass.
+                    // The file itself is the problem (damaged, gone since the index read it, not readable): remembered, not
+                    // tried every pass.
                     logger.LogWarning("Could not analyze {Path}: {Message}", song.RelativePath, ex.Message);
                     analysis.Error = ex.Message;
                 }
                 catch (Exception ex) when (!ct.IsCancellationRequested)
                 {
-                    // The service went away: keep what is done and try again later.
-                    logger.LogWarning("Audio analysis stopped: {Message}", ex.Message);
-                    _error = $"Audioanalyse nicht erreichbar: {ex.Message}";
-                    return false;
+                    // Still healthy: this song failed (timeout, it made the service restart): remembered like a damaged
+                    // file, so it does not hold up the songs after it. Otherwise the service went away: keep what is done
+                    // and try again later.
+                    if (!await HealthyAsync(version, ct))
+                    {
+                        logger.LogWarning("Audio analysis stopped: {Message}", ex.Message);
+                        _error = $"Audioanalyse nicht erreichbar: {ex.Message}";
+                        return false;
+                    }
+
+                    logger.LogWarning("Could not analyze {Path}: {Message}", song.RelativePath, ex.Message);
+                    analysis.Error = $"Analyse fehlgeschlagen: {ex.Message}";
                 }
 
                 batch.Add(analysis);
@@ -188,7 +208,25 @@ public sealed class AudioAnalysisService(
         }
 
         logger.LogInformation("Audio analysis: {Count} songs analyzed", _progress);
-        return true;
+        return waiting == 0;
+    }
+
+    /// <summary>The service answers again with the same version (after a restart it gets a few seconds).</summary>
+    private async Task<bool> HealthyAsync(string version, CancellationToken ct)
+    {
+        for (var attempt = 0; attempt < 6; attempt++)
+        {
+            try
+            {
+                return await analyzer.GetVersionAsync(ct) == version;
+            }
+            catch (Exception) when (!ct.IsCancellationRequested)
+            {
+                await Task.Delay(HealthRetryDelay, ct);
+            }
+        }
+
+        return false;
     }
 
     internal static void Fill(AudioAnalysis a, AnalyzerResult r)
@@ -209,7 +247,8 @@ public sealed class AudioAnalysisService(
         a.Genres = r.Genres;
     }
 
-    private async Task<List<Candidate>> PendingAsync(string version, CancellationToken ct)
+    /// <summary>Songs to analyze, and the number of songs that wait for their fingerprint.</summary>
+    private async Task<(List<Candidate> Pending, int Waiting)> PendingAsync(string version, CancellationToken ct)
     {
         var settings = await settingsService.GetAsync(ct);
         await using var db = await dbFactory.CreateDbContextAsync(ct);
@@ -221,10 +260,16 @@ public sealed class AudioAnalysisService(
             .ToDictionaryAsync(a => a.SongId, ct);
 
         var pending = new List<Candidate>();
+        var waiting = 0;
         foreach (var s in songs)
         {
             var key = AudioKey(s.Fingerprint, s.FingerprintFailed, settings.LibraryFingerprinting, s.FileSize, s.FileModifiedUtc);
-            if (key == null) continue;
+            if (key == null)
+            {
+                waiting++;
+                continue;
+            }
+
             if (done.TryGetValue(s.SongId!, out var d) && d.AudioKey == key && d.Version == version) continue;
             pending.Add(new Candidate(s.SongId!, s.RelativePath, key));
         }
@@ -238,7 +283,7 @@ public sealed class AudioAnalysisService(
             Interlocked.Increment(ref _version);
         }
 
-        return pending;
+        return (pending, waiting);
     }
 
     private async Task SaveAsync(List<AudioAnalysis> batch, CancellationToken ct)
