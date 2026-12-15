@@ -17,7 +17,7 @@ public static partial class SubsonicEndpoints
             var mapper = new SubsonicMapper(user);
             var now = DateTimeOffset.UtcNow;
             var playlists = await r.Service<PlaylistStore>().ListAsync(r.Aborted);
-            var smart = SmartPlaylists.Every.Select(p => mapper.SmartPlaylist(p, SmartPlaylists.Songs(p, catalog, user), now, withEntries: false));
+            var smart = SmartPlaylists.Listed(catalog, user).Select(x => mapper.SmartPlaylist(x.Playlist, x.Songs, now, withEntries: false));
             var spotify = (await SpotifyPlaylistsAsync(r.Services, null, r.Aborted)).Select(p => mapper.SpotifyPlaylist(p, SpotifyPlaylistIds.Songs(p, catalog), now, withEntries: false));
             return Ok("playlists", new
             {

@@ -81,6 +81,9 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<AlbumCoverService>();
         services.AddSingleton<ImageSquareService>();
         services.AddSingleton<ReplayGainService>();
+        services.AddHttpClient<AnalyzerClient>(c => c.Timeout = TimeSpan.FromMinutes(5));
+        services.AddSingleton<AudioAnalysisService>();
+        services.AddHostedService(sp => sp.GetRequiredService<AudioAnalysisService>());
         services.AddSingleton<MatchingPipeline>();
         services.AddSingleton<ReviewService>();
 

@@ -8,7 +8,8 @@ namespace MusicManager.Core.Catalog;
 /// Mixed anew on every request: a player takes the order when playback starts and keeps it, so the list is new each time
 /// the playlist is started, never in between two songs.
 /// </param>
-public sealed record SmartPlaylist(string Id, string Name, string Comment, bool Shuffled);
+/// <param name="Mood">Set for a mood playlist: the songs whose audio analysis fits the mood.</param>
+public sealed record SmartPlaylist(string Id, string Name, string Comment, bool Shuffled, Mood? Mood = null);
 
 public static class SmartPlaylists
 {
@@ -23,7 +24,21 @@ public static class SmartPlaylists
     public static readonly SmartPlaylist Favorites =
         new($"{Prefix}favoriten", "Favoriten", "Favorisierte Lieder, zuletzt favorisierte zuerst.", Shuffled: false);
 
-    public static readonly IReadOnlyList<SmartPlaylist> Every = [All, NeverPlayed, Favorites];
+    /// <summary>The mood playlists ("pl-smart-stimmung-…"), from the audio analysis.</summary>
+    public static readonly IReadOnlyList<SmartPlaylist> MoodPlaylists = Moods.Every
+        .Select(m => new SmartPlaylist($"{Prefix}stimmung-{m.Slug}", m.Name, $"{m.Comment} Aus der Audioanalyse, bei jedem Start neu gemischt.", Shuffled: true, m))
+        .ToList();
+
+    /// <summary>Mood playlists with fewer songs are not listed (e.g. while the library is still being analyzed).</summary>
+    public const int MinMoodSongs = 10;
+
+    public static readonly IReadOnlyList<SmartPlaylist> Every = [All, NeverPlayed, Favorites, .. MoodPlaylists];
+
+    /// <summary>
+    /// The playlists to list with their songs: the fixed ones always, a mood playlist from <see cref="MinMoodSongs"/> songs on.
+    /// </summary>
+    public static List<(SmartPlaylist Playlist, List<CatalogSong> Songs)> Listed(CatalogSnapshot catalog, UserDataSnapshot user, Random? random = null) =>
+        Every.Select(p => (p, Songs(p, catalog, user, random))).Where(x => x.p.Mood == null || x.Item2.Count >= MinMoodSongs).ToList();
 
     public static SmartPlaylist? Find(string? id) => Every.FirstOrDefault(p => p.Id == id);
 
@@ -31,7 +46,11 @@ public static class SmartPlaylists
     public static List<CatalogSong> Songs(SmartPlaylist playlist, CatalogSnapshot catalog, UserDataSnapshot user, Random? random = null)
     {
         List<CatalogSong> songs;
-        if (playlist == Favorites)
+        if (playlist.Mood is { } mood)
+        {
+            songs = catalog.Songs.Where(s => s.Audio is { } a && mood.Fits(a)).ToList();
+        }
+        else if (playlist == Favorites)
         {
             songs = user.StarredIds.Select(catalog.Song).OfType<CatalogSong>().ToList();
         }

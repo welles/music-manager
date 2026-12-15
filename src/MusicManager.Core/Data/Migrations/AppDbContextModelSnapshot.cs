@@ -76,6 +76,70 @@ namespace MusicManager.Core.Data.Migrations
                     b.ToTable("ArtistRules");
                 });
 
+            modelBuilder.Entity("MusicManager.Core.Data.AudioAnalysis", b =>
+                {
+                    b.Property<string>("SongId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<double>("Acoustic")
+                        .HasColumnType("REAL");
+
+                    b.Property<double>("Aggressive")
+                        .HasColumnType("REAL");
+
+                    b.Property<long>("AnalyzedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<double>("Approachability")
+                        .HasColumnType("REAL");
+
+                    b.Property<string>("AudioKey")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<double?>("Bpm")
+                        .HasColumnType("REAL");
+
+                    b.Property<double>("Danceable")
+                        .HasColumnType("REAL");
+
+                    b.Property<double>("Electronic")
+                        .HasColumnType("REAL");
+
+                    b.Property<double>("Engagement")
+                        .HasColumnType("REAL");
+
+                    b.Property<string>("Error")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Genres")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<double>("Happy")
+                        .HasColumnType("REAL");
+
+                    b.Property<double>("Party")
+                        .HasColumnType("REAL");
+
+                    b.Property<double>("Relaxed")
+                        .HasColumnType("REAL");
+
+                    b.Property<double>("Sad")
+                        .HasColumnType("REAL");
+
+                    b.Property<string>("Version")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<double>("Voice")
+                        .HasColumnType("REAL");
+
+                    b.HasKey("SongId");
+
+                    b.ToTable("AudioAnalyses");
+                });
+
             modelBuilder.Entity("MusicManager.Core.Data.DismissedDuplicateGroup", b =>
                 {
                     b.Property<int>("Id")

@@ -202,7 +202,7 @@ else if (_account == null)
     {
         var catalog = await Catalog.GetAsync();
         var user = await UserData.GetAsync();
-        _smart = SmartPlaylists.Every.Select(p => (p, SmartPlaylists.Songs(p, catalog, user).Count)).ToList();
+        _smart = SmartPlaylists.Listed(catalog, user).Select(x => (x.Playlist, x.Songs.Count)).ToList();
         _account = await Spotify.AccountAsync();
         await using var db = await DbFactory.CreateDbContextAsync();
         var playlists = await db.SpotifyPlaylists.AsNoTracking().Include(p => p.Tracks).OrderBy(p => p.Name).ToListAsync();

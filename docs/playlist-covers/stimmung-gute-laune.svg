@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="600" viewBox="0 0 600 600">
+  <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFC93C"/><stop offset="1" stop-color="#F2771A"/></linearGradient></defs>
+  <rect width="600" height="600" fill="url(#g)"/>
+  <circle cx="470" cy="130" r="210" fill="#ffffff" fill-opacity="0.06"/>
+  <circle cx="90" cy="560" r="160" fill="#000000" fill-opacity="0.08"/>
+  <g transform="translate(180,120) scale(10)" fill="#ffffff"><circle cx="15.5" cy="9.5" r="1.5"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zM12 20c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8zm-5-6c.78 2.34 2.72 4 5 4s4.22-1.66 5-4H7z"/></g>
+  <text x="300" y="500" text-anchor="middle" font-family="Montserrat, Inter, DejaVu Sans, sans-serif" font-weight="700" font-size="58" fill="#ffffff">Gute Laune</text>
+</svg>

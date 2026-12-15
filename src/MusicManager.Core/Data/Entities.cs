@@ -493,6 +493,51 @@ public sealed class PlayStat
     public DateTimeOffset? LastPlayed { get; set; }
 }
 
+/// <summary>
+/// What the audio analysis (analyzer service, <see cref="Pipeline.AudioAnalysisService"/>) found out about a song: moods,
+/// tempo and genres from the audio, keyed by its public song ID. Derived data: after a lost database the library is
+/// simply analyzed again.
+/// </summary>
+public sealed class AudioAnalysis
+{
+    public required string SongId { get; set; }
+
+    /// <summary>
+    /// Hash of the audio fingerprint the values belong to (<see cref="Pipeline.AudioAnalysisService.AudioKey"/>): a song
+    /// whose audio was replaced gets a new fingerprint and is analyzed again; new tags or a move keep it.
+    /// </summary>
+    public required string AudioKey { get; set; }
+
+    /// <summary>Analysis version of the service; a newer one analyzes the library again.</summary>
+    public required string Version { get; set; }
+    public DateTimeOffset AnalyzedAt { get; set; }
+
+    /// <summary>Why the song could not be analyzed (damaged file); null = analyzed. Tried again with new audio or version.</summary>
+    public string? Error { get; set; }
+
+    public double? Bpm { get; set; }
+
+    // Probabilities 0..1 of the classifiers.
+    public double Happy { get; set; }
+    public double Sad { get; set; }
+    public double Relaxed { get; set; }
+    public double Aggressive { get; set; }
+    public double Party { get; set; }
+    public double Danceable { get; set; }
+
+    /// <summary>Sung or spoken (1) vs. instrumental (0).</summary>
+    public double Voice { get; set; }
+    public double Acoustic { get; set; }
+    public double Electronic { get; set; }
+
+    // Regression values, about 0..1.
+    public double Approachability { get; set; }
+    public double Engagement { get; set; }
+
+    /// <summary>Discogs genres and styles from the audio, best first ("Electronic---Drum n Bass").</summary>
+    public List<Model.AudioGenre> Genres { get; set; } = [];
+}
+
 /// <summary>Playlist of the Subsonic API (public ID "pl-{Id}").</summary>
 public sealed class Playlist
 {

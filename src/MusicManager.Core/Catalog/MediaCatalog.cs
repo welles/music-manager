@@ -10,15 +10,18 @@ namespace MusicManager.Core.Catalog;
 /// request after the library index changed (<see cref="LibraryIndexer.Version"/>), so requests never
 /// group the whole table themselves.
 /// </summary>
-public sealed class MediaCatalog(IDbContextFactory<AppDbContext> dbFactory, LibraryIndexer indexer, ILogger<MediaCatalog> logger)
+public sealed class MediaCatalog(IDbContextFactory<AppDbContext> dbFactory, LibraryIndexer indexer, AudioAnalysisService analysis, ILogger<MediaCatalog> logger)
 {
     private readonly SemaphoreSlim _lock = new(1, 1);
     private volatile CatalogSnapshot? _snapshot;
 
+    // Version of the audio analyses the snapshot was built with (it carries the moods of the songs).
+    private long _analysisVersion = -1;
+
     public async Task<CatalogSnapshot> GetAsync(CancellationToken ct = default)
     {
         var current = _snapshot;
-        if (current != null && current.Version == indexer.Version) return current;
+        if (current != null && current.Version == indexer.Version && Interlocked.Read(ref _analysisVersion) == analysis.Version) return current;
 
         await _lock.WaitAsync(ct);
         try
@@ -26,7 +29,8 @@ public sealed class MediaCatalog(IDbContextFactory<AppDbContext> dbFactory, Libr
             current = _snapshot;
             // Read the version before loading: a change during the load triggers the next rebuild.
             var version = indexer.Version;
-            if (current != null && current.Version == version) return current;
+            var analysisVersion = analysis.Version;
+            if (current != null && current.Version == version && Interlocked.Read(ref _analysisVersion) == analysisVersion) return current;
 
             var started = DateTime.UtcNow;
             await using var db = await dbFactory.CreateDbContextAsync(ct);
@@ -40,7 +44,9 @@ public sealed class MediaCatalog(IDbContextFactory<AppDbContext> dbFactory, Libr
                 Year = e.Year, MbArtistIds = e.MbArtistIds, MbAlbumArtistIds = e.MbAlbumArtistIds, HasCover = e.HasCover,
                 ReplayGainTrackGain = e.ReplayGainTrackGain, ReplayGainTrackPeak = e.ReplayGainTrackPeak,
             }).ToListAsync(ct);
-            current = CatalogSnapshot.Build(rows, version);
+            var analyses = await db.AudioAnalyses.AsNoTracking().Where(a => a.Error == null).ToDictionaryAsync(a => a.SongId, ct);
+            current = CatalogSnapshot.Build(rows, version, analyses);
+            Interlocked.Exchange(ref _analysisVersion, analysisVersion);
             _snapshot = current;
             logger.LogInformation("Catalog built: {Songs} songs, {Albums} albums, {Artists} artists in {Ms} ms", current.Songs.Count,
                 current.Albums.Count, current.Artists.Count, (int)(DateTime.UtcNow - started).TotalMilliseconds);

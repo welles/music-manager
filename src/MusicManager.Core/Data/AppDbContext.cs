@@ -28,6 +28,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
     public DbSet<SpotifyPlaylistTrack> SpotifyPlaylistTracks => Set<SpotifyPlaylistTrack>();
     public DbSet<SongReport> SongReports => Set<SongReport>();
     public DbSet<PlayEvent> PlayEvents => Set<PlayEvent>();
+    public DbSet<AudioAnalysis> AudioAnalyses => Set<AudioAnalysis>();
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
     {
@@ -86,6 +87,11 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
         b.Entity<Star>(e => e.HasKey(x => x.ItemId));
         b.Entity<Rating>(e => e.HasKey(x => x.ItemId));
         b.Entity<PlayStat>(e => e.HasKey(x => x.SongId));
+        b.Entity<AudioAnalysis>(e =>
+        {
+            e.HasKey(x => x.SongId);
+            e.Json(x => x.Genres);
+        });
         b.Entity<Playlist>(e => e.HasMany(x => x.Entries).WithOne().HasForeignKey(x => x.PlaylistId).OnDelete(DeleteBehavior.Cascade));
         b.Entity<PlaylistEntry>(e => e.HasIndex(x => new { x.PlaylistId, x.Position }));
 
