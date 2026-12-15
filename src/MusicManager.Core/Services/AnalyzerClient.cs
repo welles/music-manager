@@ -42,6 +42,9 @@ public sealed class AnalyzerClient(HttpClient http, IOptions<MusicManagerOptions
         NumberHandling = JsonNumberHandling.AllowReadingFromString,
     };
 
+    /// <summary>Largest file the service takes (<c>MAX_BODY</c> in <c>analyzer.py</c>).</summary>
+    internal const long MaxUpload = 1024L * 1024 * 1024;
+
     public bool Enabled => BaseUrl != null;
 
     private Uri? BaseUrl => Uri.TryCreate(options.Value.AnalyzerUrl?.Trim().TrimEnd('/') + "/", UriKind.Absolute, out var u)
@@ -61,6 +64,9 @@ public sealed class AnalyzerClient(HttpClient http, IOptions<MusicManagerOptions
     public async Task<AnalyzerResult> AnalyzeAsync(string path, CancellationToken ct)
     {
         await using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, useAsync: true);
+        // The service refuses these before reading the upload; it may only reset the connection then.
+        if (file.Length == 0) throw new AnalyzerFileException("empty file");
+        if (file.Length > MaxUpload) throw new AnalyzerFileException("file too large");
         using var content = new StreamContent(file);
         content.Headers.ContentType = new("application/octet-stream");
         content.Headers.ContentLength = file.Length;

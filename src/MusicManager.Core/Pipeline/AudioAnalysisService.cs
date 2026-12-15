@@ -210,8 +210,8 @@ public sealed class AudioAnalysisService(
                     analysis.Error = ex.Message;
                 }
                 // Also a failed upload of a file that cannot be read now: the share went away while it was sent.
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
-                                           || (ex is HttpRequestException && !ct.IsCancellationRequested && !Readable(path)))
+                catch (Exception ex) when ((ex is IOException and not System.Net.Http.HttpIOException) || ex is UnauthorizedAccessException
+                                           || (ex is HttpRequestException or System.Net.Http.HttpIOException && !ct.IsCancellationRequested && !Readable(path)))
                 {
                     // Reading the library file failed (gone since the index read it, the share briefly away): not stored,
                     // the next passes try again; after a few attempts it is left out like a song the service fails on.
