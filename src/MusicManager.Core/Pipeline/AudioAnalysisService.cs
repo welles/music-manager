@@ -50,9 +50,9 @@ public sealed class AudioAnalysisService(
     // as failed for good; a restart or "Audioanalyse jetzt prüfen" gives every song new attempts.
     private readonly Dictionary<(string SongId, string AudioKey), int> _serviceFailures = new();
 
-    // How often a song was in a streak that stopped a pass. Songs that stop pass after pass are bad themselves (an album that
-    // makes the service fail), not the service: they are left out then, so the songs after them get their turn.
-    private readonly Dictionary<(string SongId, string AudioKey), int> _streakAborts = new();
+    // Songs of a streak that stopped a pass: the next passes take them last, so the other songs get their turn first (a bad
+    // album that makes the service fail cannot hold up the library; in an outage every pass stops early anyway).
+    private readonly HashSet<(string SongId, string AudioKey)> _demoted = new();
 
     // Since when analyses of songs not in the library are kept (the library may be away).
     private DateTime? _orphansKeptSince;
@@ -175,12 +175,13 @@ public sealed class AudioAnalysisService(
         if (retryFailed)
         {
             _serviceFailures.Clear();
-            _streakAborts.Clear();
+            _demoted.Clear();
         }
         var (pending, waiting) = await PendingAsync(version, retryFailed, ct);
         await CountAsync(version, ct);
         // Songs left out after failing too often are not work for this pass.
-        pending = pending.Where(s => _serviceFailures.GetValueOrDefault((s.SongId, s.AudioKey)) < MaxServiceFailures).ToList();
+        pending = pending.Where(s => _serviceFailures.GetValueOrDefault((s.SongId, s.AudioKey)) < MaxServiceFailures)
+            .OrderBy(s => _demoted.Contains((s.SongId, s.AudioKey))).ToList();
         if (pending.Count == 0) return waiting == 0;
 
         _total = pending.Count;
@@ -193,6 +194,7 @@ public sealed class AudioAnalysisService(
         var batch = new List<AudioAnalysis>();
         var streak = new List<(string, string)>();
         var readStreak = new List<(string, string)>();
+        var serviceWorked = false; // a song of this pass was answered: the service works
         try
         {
             foreach (var song in pending)
@@ -214,11 +216,14 @@ public sealed class AudioAnalysisService(
                     Fill(analysis, r);
                     streak.Clear();
                     readStreak.Clear();
+                    serviceWorked = true;
+                    _demoted.Remove(songKey);
                 }
                 catch (AnalyzerFileException ex)
                 {
                     streak.Clear();
                     readStreak.Clear();
+                    serviceWorked = true;
                     // The service cannot decode the file (damaged, too short): remembered, tried again with new audio, a new
                     // version or "Audioanalyse jetzt prüfen".
                     logger.LogWarning("Could not analyze {Path}: {Message}", song.RelativePath, ex.Message);
@@ -232,11 +237,13 @@ public sealed class AudioAnalysisService(
                     // the next passes try again; after a few attempts it is left out like a song the service fails on.
                     var failures = _serviceFailures[songKey] = _serviceFailures.GetValueOrDefault(songKey) + 1;
                     readStreak.Add(songKey);
+                    streak.Clear();
                     logger.LogWarning("Could not read {Path} (attempt {Attempt}): {Message}", song.RelativePath, failures, ex.Message);
                     if (readStreak.Count >= MaxConsecutiveServiceFailures)
                     {
                         // Many files in a row: the library is away, not the files. Their attempts do not count.
-                        UndoStreak(readStreak);
+                        // The library is away, never the songs' fault: their attempts do not count.
+                        EndStreak(readStreak, countAttempts: false);
                         logger.LogWarning("Audio analysis stopped: {Count} library files in a row not readable", readStreak.Count);
                         _error = $"Bibliothek nicht lesbar: {ex.Message}";
                         return false;
@@ -278,7 +285,9 @@ public sealed class AudioAnalysisService(
                     {
                         // Every song fails although /health answers: the service is broken, not the songs. Their attempts
                         // do not count; the pass stops and tries again later.
-                        UndoStreak(streak);
+                        // Earlier songs of this pass worked: these songs are bad, their attempts count. Otherwise the service
+                        // is broken and they do not.
+                        EndStreak(streak, countAttempts: serviceWorked);
                         logger.LogWarning("Audio analysis stopped: {Count} songs in a row failed", streak.Count);
                         _error = $"Audioanalyse gestört: {ex.Message}";
                         return false;
@@ -318,14 +327,13 @@ public sealed class AudioAnalysisService(
         return waiting == 0;
     }
 
-    /// <summary>A streak stopped the pass: its attempts do not count, unless the same songs stopped it too often already.</summary>
-    private void UndoStreak(List<(string, string)> streak)
+    /// <summary>A streak stopped the pass: its songs come last next time; their attempts count only if asked.</summary>
+    private void EndStreak(List<(string, string)> streak, bool countAttempts)
     {
         foreach (var k in streak)
         {
-            var aborts = _streakAborts[k] = _streakAborts.GetValueOrDefault(k) + 1;
-            if (aborts >= MaxServiceFailures) _serviceFailures[k] = MaxServiceFailures;
-            else if (--_serviceFailures[k] <= 0) _serviceFailures.Remove(k);
+            _demoted.Add(k);
+            if (!countAttempts && --_serviceFailures[k] <= 0) _serviceFailures.Remove(k);
         }
     }
 
