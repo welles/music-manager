@@ -82,7 +82,8 @@ public sealed class AudioAnalysisService(
     /// <summary>
     /// Key of the audio a song's analysis belongs to: a hash of its fingerprint, so new tags or a move keep the analysis
     /// and replaced audio gets a new one. Without a fingerprint (fingerprinting off or failed) size and time of the file
-    /// stand in. Null = the fingerprint is still being computed; wait for it.
+    /// stand in; then every tag write (new size or time) means a new analysis. Null = the fingerprint is still being
+    /// computed; wait for it.
     /// </summary>
     public static string? AudioKey(string? fingerprint, bool fingerprintFailed, bool fingerprinting, long size, DateTime modifiedUtc)
     {
@@ -269,13 +270,13 @@ public sealed class AudioAnalysisService(
 
                 batch.Add(analysis);
                 _progress++;
-                // Saved in small batches, so the playlists fill up while the first pass runs and a restart loses little.
+                // Saved in small batches, so a restart loses little; the pages (progress) are told then, not for every song.
                 if (batch.Count >= 25 || DateTime.UtcNow - started > TimeSpan.FromMinutes(1))
                 {
                     await SaveAsync(batch, ct);
                     started = DateTime.UtcNow;
+                    notifier.Notify();
                 }
-                notifier.Notify();
             }
         }
         finally
@@ -283,6 +284,7 @@ public sealed class AudioAnalysisService(
             try
             {
                 if (batch.Count > 0) await SaveAsync(batch, CancellationToken.None);
+                PublishCatalog();
                 await CountAsync(version, CancellationToken.None);
             }
             finally
@@ -404,6 +406,16 @@ public sealed class AudioAnalysisService(
 
         await db.SaveChangesAsync(ct);
         batch.Clear();
+        // The playlists fill up while a long pass runs, but the catalog is rebuilt every few minutes, not for every batch.
+        if (DateTime.UtcNow - _published > TimeSpan.FromMinutes(5)) PublishCatalog();
+    }
+
+    private DateTime _published = DateTime.MinValue;
+
+    /// <summary>Lets <see cref="Catalog.MediaCatalog"/> rebuild with the stored analyses.</summary>
+    private void PublishCatalog()
+    {
+        _published = DateTime.UtcNow;
         Interlocked.Increment(ref _version);
     }
 
@@ -411,7 +423,9 @@ public sealed class AudioAnalysisService(
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var songs = await db.Library.CountAsync(e => e.SongId != null, ct);
-        var current = version == null ? db.AudioAnalyses : db.AudioAnalyses.Where(a => a.Version == version);
+        // Only songs in the library: analyses kept while the library is away do not count.
+        var inLibrary = db.AudioAnalyses.Where(a => db.Library.Any(e => e.SongId == a.SongId));
+        var current = version == null ? inLibrary : inLibrary.Where(a => a.Version == version);
         var analyzed = await current.CountAsync(a => a.Error == null, ct);
         var failed = await current.CountAsync(a => a.Error != null, ct);
         _counts = (analyzed, failed, songs);
