@@ -13,7 +13,7 @@ namespace MusicManager.Web.AppApi;
 /// JSON / QR code. Without configured devices but with an app key there is one entry "App" without a service token
 /// (a server not behind Cloudflare Access).
 /// </summary>
-public sealed class AppDevices(IConfiguration config, IOptions<MusicManagerOptions> options)
+public sealed class AppDevices(IConfiguration config, IOptions<MusicManagerOptions> options, ILogger<AppDevices> log)
 {
     public const string Fallback = "App";
 
@@ -26,22 +26,34 @@ public sealed class AppDevices(IConfiguration config, IOptions<MusicManagerOptio
     private static Token? TokenOf(IConfigurationSection section) =>
         section["ClientId"] is { Length: > 0 } id && section["ClientSecret"] is { Length: > 0 } secret ? new Token(id, secret) : null;
 
-    private IReadOnlyList<(string Name, Token Token)> Configured =>
-        Sections.Select(s => (s.Key, Token: TokenOf(s))).Where(d => d.Token != null)
-            .Select(d => (d.Key, d.Token!)).OrderBy(d => d.Key, StringComparer.OrdinalIgnoreCase).ToList();
+    private bool AnyDevice => Sections.Any();
+
+    private IReadOnlyList<(string Name, Token Token)> Configured
+    {
+        get
+        {
+            var devices = new List<(string, Token)>();
+            foreach (var section in Sections)
+            {
+                if (TokenOf(section) is { } token) devices.Add((section.Key, token));
+                else log.LogWarning("Device {Device} has no ClientId or ClientSecret (MusicManager__Devices__{Device}__…): left out", section.Key, section.Key);
+            }
+            return devices.OrderBy(d => d.Item1, StringComparer.OrdinalIgnoreCase).ToList();
+        }
+    }
 
     /// <summary>The devices to show; empty without an app key (the app could not connect anyway).</summary>
     public IReadOnlyList<string> Names => AppKey == null ? []
-        : Configured is { Count: > 0 } devices ? devices.Select(d => d.Name).ToList()
+        : AnyDevice ? Configured.Select(d => d.Name).ToList()
         : [Fallback];
 
     /// <summary>The setup JSON of a device, or null when it does not exist.</summary>
     public string? SetupJson(string name, string url)
     {
         if (AppKey is not { } key) return null;
-        var devices = Configured;
-        if (devices.Count == 0)
+        if (!AnyDevice)
             return string.Equals(name, Fallback, StringComparison.OrdinalIgnoreCase) ? Serialize(url, key, null) : null;
+        var devices = Configured;
         var match = devices.FirstOrDefault(d => string.Equals(d.Name, name, StringComparison.OrdinalIgnoreCase));
         return match.Token is { } token ? Serialize(url, key, token) : null;
     }

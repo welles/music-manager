@@ -1,6 +1,5 @@
 @* A device's connection for the Android app as QR code ("QR-Code scannen") or setup JSON to paste ("Einfügen"). *@
-@inject IJSRuntime Js
-@inject ISnackbar Snackbar
+@* "Kopieren" is handled by js/devices.js in the click itself (clipboard rules of Safari/Firefox). *@
 
 <MudDialog>
     <DialogContent>
@@ -10,7 +9,8 @@
         </MudText>
     </DialogContent>
     <DialogActions>
-        <MudButton StartIcon="@Icons.Material.Outlined.ContentCopy" OnClick="CopyAsync">Kopieren</MudButton>
+        <MudButton StartIcon="@Icons.Material.Outlined.ContentCopy"
+                   UserAttributes="@(new Dictionary<string, object> { ["data-mm-copy-url"] = Url("setup.json") })">Kopieren</MudButton>
         <MudButton OnClick="() => Dialog.Close()">Schließen</MudButton>
     </DialogActions>
 </MudDialog>
@@ -20,12 +20,6 @@
     [Parameter] public required string Name { get; set; }
 
     private string Url(string file) => $"/devices/{Uri.EscapeDataString(Name)}/{file}";
-
-    private async Task CopyAsync()
-    {
-        var copied = await Js.InvokeAsync<bool>("mmDevices.copyFromUrl", Url("setup.json"));
-        Snackbar.Add(copied ? "Kopiert" : "Kopieren fehlgeschlagen", copied ? Severity.Normal : Severity.Error);
-    }
 
     public static Task ShowAsync(IDialogService dialogs, string name) =>
         dialogs.ShowAsync<DeviceQrDialog>(name,
