@@ -82,6 +82,7 @@ docker compose up -d
 | `MusicManager__MusicBrainzServer` | Optional own MusicBrainz mirror                           |
 | `MusicManager__SubsonicApiKey`    | API key for the Subsonic API (optional; without it the API is off) |
 | `MusicManager__AppApiKey`         | API key for the Android app's API `/api/v1` (optional; without it the API is off) |
+| `MusicManager__Devices__<name>__ClientId`, `…__ClientSecret` | Cloudflare Access service token of a device running the app, shown with the app key as setup QR code (optional) |
 | `MusicManager__LastFmApiKey`      | Last.fm API key (optional, https://www.last.fm/api/account/create) – genre fallback |
 | `MusicManager__TranscodeCacheMb`  | Size limit of the transcode cache in MB (default 2048, 0 = off) |
 | `MusicManager__InboxPath` …       | Override the container paths (default `/inbox`, `/music`, `/trash`, `/data`) |
@@ -168,7 +169,12 @@ Play install of the app do not replace each other: switching needs an uninstall.
 uploaded by hand in the Play Console.
 
 In the app, set the server address, `MusicManager__AppApiKey` and, behind Cloudflare Access, the service token's
-client ID and secret (the same kind of service token as for Symfonium).
+client ID and secret (the same kind of service token as for Symfonium). Easier: web app → Einstellungen → Android-App
+→ tap the device, then "QR-Code scannen" in the app (Google code scanner, needs Google Play services), or "Kopieren"
+there and "Einfügen" in the app. The devices come from `MusicManager__Devices__<name>__ClientId` /
+`…__ClientSecret` (one Cloudflare Access service token per device); without any, but with an app key, there is one
+entry "App" without a service token. Only a login in the browser gets the credentials, never a service token
+(Symfonium's or the app's own).
 
 Playing: library (albums in several orders, artists), playlists and search, with a mini player and the full player
 (queue, shuffle, repeat, favorite). Playback runs in a Media3 service with the usual notification; the queue is kept

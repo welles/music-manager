@@ -8,6 +8,7 @@
 @inject IDialogService Dialogs
 @inject PipelineNotifier Notifier
 @inject MusicManager.Web.AppApi.AppRelease AppRelease
+@inject MusicManager.Web.AppApi.AppDevices AppDevices
 @implements IDisposable
 
 <PageTitle>Einstellungen – Music Manager</PageTitle>
@@ -271,6 +272,17 @@
         <MudText Typo="Typo.body2" Class="mt-2">
             Die App braucht <span class="mono">MusicManager__AppApiKey</span>@(string.IsNullOrEmpty(Options.Value.AppApiKey) ? " (nicht gesetzt)" : " (gesetzt)").
         </MudText>
+        @if (AppDevices.Names is { Count: > 0 } devices)
+        {
+            <MudText Typo="Typo.subtitle2" Class="mt-4">Verbinden</MudText>
+            <MudText Typo="Typo.body2">Gerät antippen: QR-Code in der App scannen oder Zugang kopieren und in der App einfügen.</MudText>
+            <MudList T="string" Dense="true">
+                @foreach (var device in devices)
+                {
+                    <MudListItem T="string" Icon="@Icons.Material.Outlined.QrCode2" Text="@device" OnClick="() => DeviceQrDialog.ShowAsync(Dialogs, device)" />
+                }
+            </MudList>
+        }
     </MudExpansionPanel>
 
     <MudExpansionPanel Text="Pfade (nur Anzeige, per Umgebungsvariable)">

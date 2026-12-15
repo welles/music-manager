@@ -1,0 +1,34 @@
+@* A device's connection for the Android app as QR code ("QR-Code scannen") or setup JSON to paste ("Einfügen"). *@
+@inject IJSRuntime Js
+@inject ISnackbar Snackbar
+
+<MudDialog>
+    <DialogContent>
+        <img class="mm-device-qr" src="@Url("qr.svg")" alt="QR-Code für @Name" />
+        <MudText Typo="Typo.body2" Class="mt-2">
+            In der App bei „Server einrichten“ „QR-Code scannen“, oder hier kopieren und in der App „Einfügen“.
+        </MudText>
+    </DialogContent>
+    <DialogActions>
+        <MudButton StartIcon="@Icons.Material.Outlined.ContentCopy" OnClick="CopyAsync">Kopieren</MudButton>
+        <MudButton OnClick="() => Dialog.Close()">Schließen</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter] public required IMudDialogInstance Dialog { get; set; }
+    [Parameter] public required string Name { get; set; }
+
+    private string Url(string file) => $"/devices/{Uri.EscapeDataString(Name)}/{file}";
+
+    private async Task CopyAsync()
+    {
+        var copied = await Js.InvokeAsync<bool>("mmDevices.copyFromUrl", Url("setup.json"));
+        Snackbar.Add(copied ? "Kopiert" : "Kopieren fehlgeschlagen", copied ? Severity.Normal : Severity.Error);
+    }
+
+    public static Task ShowAsync(IDialogService dialogs, string name) =>
+        dialogs.ShowAsync<DeviceQrDialog>(name,
+            new DialogParameters<DeviceQrDialog> { { x => x.Name, name } },
+            new DialogOptions { MaxWidth = MaxWidth.ExtraSmall, FullWidth = true, CloseOnEscapeKey = true });
+}
