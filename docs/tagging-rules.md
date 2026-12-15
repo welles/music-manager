@@ -55,7 +55,7 @@ first source with a result wins:
 6. Genres the **audio analysis** recognizes in the sound itself (Discogs genres and styles, only names
    MusicBrainz lists as genres; a style brings its genre along, "Funk / Soul" counts as both). Needs the
    analyzer service (`MusicManager__AnalyzerUrl`); origin `audio|low`. "Neu taggen" fills in songs
-   without genres from their stored analysis.
+   without genres from their stored analysis (not those tagged by hand).
 7. Trial, off by default: genres Claude knows for the song (origin `ai|verylow`).
 
 From the remaining votes, genres with at least 50 % of the strongest one are kept, at most 10. They

@@ -203,19 +203,46 @@ public class MoodPlaylistTests
         Assert.Equal(2, fake.Analyzed);
         Assert.Equal(["tr-01", "tr-02"], analyses.Keys.Order());
 
-        // Stored as failed only after a few attempts, then the pass is done.
-        for (var i = 2; i < AudioAnalysisService.MaxServiceFailures; i++)
+        // Left out after a few attempts, then the pass is done; never stored as failed.
+        for (var i = 1; i < AudioAnalysisService.MaxServiceFailures; i++)
             Assert.False(await service.PassAsync(CancellationToken.None));
         Assert.True(await service.PassAsync(CancellationToken.None));
-        Assert.Equal("Analyse fehlgeschlagen: connection reset", (await AnalysesAsync(app))["tr-03"].Error);
-        Assert.True(await service.PassAsync(CancellationToken.None));
+        Assert.DoesNotContain("tr-03", (await AnalysesAsync(app)).Keys);
 
-        // "Audioanalyse jetzt prüfen" tries the failed songs again; this time it works.
+        // "Audioanalyse jetzt prüfen" tries it again; this time it works.
         await File.WriteAllTextAsync(Path.Combine(app.LibraryRoot, songs[2].RelativePath), "audio");
         service.RunNow();
         Assert.True(await service.PassAsync(CancellationToken.None));
         Assert.Null((await AnalysesAsync(app))["tr-03"].Error);
         Assert.Equal(3, fake.Analyzed);
+    }
+
+    [Fact]
+    public async Task ABrokenServiceThatStillAnswersHealthStopsThePassAndMarksNothing()
+    {
+        AudioAnalysisService.HealthRetryDelay = TimeSpan.Zero;
+        using var app = new SubsonicTestHost();
+        var songs = Enumerable.Range(1, 8).Select(Song).ToList();
+        await app.SeedAsync(songs);
+        foreach (var s in songs)
+        {
+            var path = Path.Combine(app.LibraryRoot, s.RelativePath);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            await File.WriteAllTextAsync(path, "crash");
+        }
+
+        var fake = new FakeAnalyzer();
+        var service = Service(app, fake);
+        for (var i = 0; i < 2 * AudioAnalysisService.MaxServiceFailures; i++)
+            Assert.False(await service.PassAsync(CancellationToken.None));
+        Assert.StartsWith("Audioanalyse gestört", service.State.Error);
+        Assert.False(service.State.Running);
+        Assert.Empty(await AnalysesAsync(app));
+
+        // Repaired: everything is analyzed.
+        foreach (var s in songs) await File.WriteAllTextAsync(Path.Combine(app.LibraryRoot, s.RelativePath), "audio");
+        Assert.True(await service.PassAsync(CancellationToken.None));
+        Assert.Equal(8, fake.Analyzed);
     }
 
     [Fact]
