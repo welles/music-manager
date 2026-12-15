@@ -295,7 +295,7 @@ public sealed class AudioAnalysisService(
             try
             {
                 if (batch.Count > 0) await SaveAsync(batch, CancellationToken.None);
-                PublishCatalog();
+                if (_unpublished) PublishCatalog();
                 await CountAsync(version, CancellationToken.None);
             }
             finally
@@ -419,16 +419,21 @@ public sealed class AudioAnalysisService(
 
         await db.SaveChangesAsync(ct);
         batch.Clear();
+        _unpublished = true;
         // The playlists fill up while a long pass runs, but the catalog is rebuilt every few minutes, not for every batch.
         if (DateTime.UtcNow - _published > TimeSpan.FromMinutes(5)) PublishCatalog();
     }
 
     private DateTime _published = DateTime.MinValue;
 
+    // Analyses stored since the catalog was last told: only then is a rebuild worth it.
+    private bool _unpublished;
+
     /// <summary>Lets <see cref="Catalog.MediaCatalog"/> rebuild with the stored analyses.</summary>
     private void PublishCatalog()
     {
         _published = DateTime.UtcNow;
+        _unpublished = false;
         Interlocked.Increment(ref _version);
     }
 
