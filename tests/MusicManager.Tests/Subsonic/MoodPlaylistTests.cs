@@ -22,14 +22,18 @@ public class MoodPlaylistTests
         AddedAt = DateTimeOffset.UtcNow, Fingerprint = $"fp-{i}",
     };
 
+    /// <summary>The audio key of <see cref="Song"/>'s fingerprint for a song ID "tr-NN".</summary>
+    private static string KeyOf(string songId) =>
+        AudioAnalysisService.AudioKey($"fp-{int.Parse(songId[3..])}", false, true, 0, default)!;
+
     private static AudioAnalysis Happy(string songId) => new()
     {
-        SongId = songId, AudioKey = "k", Version = "1", Happy = 0.9, Sad = 0.05, Relaxed = 0.3, Aggressive = 0.1, Party = 0.5, Danceable = 0.6, Voice = 0.9,
+        SongId = songId, AudioKey = KeyOf(songId), Version = "1", Happy = 0.9, Sad = 0.05, Relaxed = 0.3, Aggressive = 0.1, Party = 0.5, Danceable = 0.6, Voice = 0.9,
     };
 
     private static AudioAnalysis Sad(string songId) => new()
     {
-        SongId = songId, AudioKey = "k", Version = "1", Happy = 0.1, Sad = 0.9, Relaxed = 0.9, Aggressive = 0.01, Party = 0.05, Danceable = 0.2, Voice = 0.9,
+        SongId = songId, AudioKey = KeyOf(songId), Version = "1", Happy = 0.1, Sad = 0.9, Relaxed = 0.9, Aggressive = 0.01, Party = 0.05, Danceable = 0.2, Voice = 0.9,
     };
 
     [Fact]
@@ -78,6 +82,7 @@ public class MoodPlaylistTests
         public string Version { get; set; } = "1";
         public bool Down { get; set; }
         public int Analyzed { get; private set; }
+        public int Requests { get; private set; }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
@@ -85,6 +90,7 @@ public class MoodPlaylistTests
             if (request.RequestUri!.AbsolutePath == "/health") return Json(new { status = "ok", version = Version });
 
             Assert.Equal("ext=m4a", request.RequestUri.Query.TrimStart('?'));
+            Requests++;
             var body = Encoding.UTF8.GetString(await request.Content!.ReadAsByteArrayAsync(ct));
             if (body == "broken") return Json(new { error = "cannot decode" }, HttpStatusCode.UnprocessableEntity);
             if (body == "truncated") return Json(new { error = "body incomplete" }, HttpStatusCode.BadRequest);
@@ -409,6 +415,51 @@ public class MoodPlaylistTests
     }
 
     [Fact]
+    public async Task JetztPruefenTriesAFailedSongOnceEvenIfThePassDoesNotGetThrough()
+    {
+        using var app = new SubsonicTestHost();
+        var broken = Song(1);
+        var waiting = Song(2);
+        waiting.Fingerprint = null; // still being fingerprinted: no pass gets fully through
+        await app.SeedAsync([broken, waiting]);
+        foreach (var s in new[] { broken, waiting })
+        {
+            var path = Path.Combine(app.LibraryRoot, s.RelativePath);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            await File.WriteAllTextAsync(path, "broken");
+        }
+
+        var fake = new FakeAnalyzer();
+        var service = Service(app, fake);
+        Assert.False(await service.PassAsync(CancellationToken.None));
+        Assert.Equal(1, fake.Requests);
+
+        service.RunNow();
+        Assert.False(await service.PassAsync(CancellationToken.None));
+        Assert.False(await service.PassAsync(CancellationToken.None));
+        Assert.Equal(2, fake.Requests); // tried again once, not in every pass
+    }
+
+    [Fact]
+    public async Task NewAudioTakesTheSongOutOfTheMoodsUntilItIsAnalyzedAgain()
+    {
+        using var app = new SubsonicTestHost();
+        await using (var db = await app.Get<IDbContextFactory<AppDbContext>>().CreateDbContextAsync())
+        {
+            db.AudioAnalyses.Add(Happy("tr-01"));
+            await db.SaveChangesAsync();
+        }
+
+        var song = Song(1);
+        song.Fingerprint = "fp-new";
+        await app.SeedAsync([song]);
+
+        // The service is down, but the old analysis no longer describes the audio.
+        Assert.False(await Service(app, new FakeAnalyzer { Down = true }).PassAsync(CancellationToken.None));
+        Assert.Empty(await AnalysesAsync(app));
+    }
+
+    [Fact]
     public async Task AnEmptiedLibraryKeepsTheAnalyses()
     {
         using var app = new SubsonicTestHost();
@@ -430,10 +481,34 @@ public class MoodPlaylistTests
     }
 
     [Fact]
+    public async Task AFewSongsOfALibraryThatIsAwayAreNotLeftOut()
+    {
+        using var app = new SubsonicTestHost();
+        var songs = Enumerable.Range(1, 3).Select(Song).ToList();
+        await app.SeedAsync(songs); // the share is away: the library folder is empty
+        var fake = new FakeAnalyzer();
+        var service = Service(app, fake);
+        for (var i = 0; i < 3 * AudioAnalysisService.MaxServiceFailures; i++)
+            Assert.False(await service.PassAsync(CancellationToken.None));
+
+        foreach (var s in songs)
+        {
+            var path = Path.Combine(app.LibraryRoot, s.RelativePath);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            await File.WriteAllTextAsync(path, "audio");
+        }
+
+        Assert.True(await service.PassAsync(CancellationToken.None));
+        Assert.Equal(3, fake.Analyzed);
+    }
+
+    [Fact]
     public async Task AFileThatStaysUnreadableIsLeftOutAfterAFewPasses()
     {
         using var app = new SubsonicTestHost();
         await app.SeedAsync([Song(1)]);
+        // The library is there (it has content), only this file is missing.
+        await File.WriteAllTextAsync(Path.Combine(app.LibraryRoot, "other.txt"), "x");
         var service = Service(app, new FakeAnalyzer());
 
         for (var i = 0; i < AudioAnalysisService.MaxServiceFailures; i++)
