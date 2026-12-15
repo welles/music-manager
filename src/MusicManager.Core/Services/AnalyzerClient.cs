@@ -56,7 +56,7 @@ public sealed class AnalyzerClient(HttpClient http, IOptions<MusicManagerOptions
 
     /// <summary>
     /// Analyzes the audio file at <paramref name="path"/>. Throws <see cref="AnalyzerFileException"/> when the service
-    /// cannot read the file, any other exception when the service is unavailable.
+    /// cannot read the file (422: undecodable, too short, empty), any other exception when the service is unavailable.
     /// </summary>
     public async Task<AnalyzerResult> AnalyzeAsync(string path, CancellationToken ct)
     {
@@ -68,7 +68,7 @@ public sealed class AnalyzerClient(HttpClient http, IOptions<MusicManagerOptions
         var ext = new string(Path.GetExtension(path).TrimStart('.').ToLowerInvariant().Where(char.IsAsciiLetterOrDigit).ToArray());
         if (ext.Length is 0 or > 5) ext = "m4a";
         using var response = await http.PostAsync(new Uri(BaseUrl ?? throw NotConfigured(), $"analyze?ext={ext}"), content, ct);
-        if (response.StatusCode is HttpStatusCode.UnprocessableEntity or HttpStatusCode.BadRequest)
+        if (response.StatusCode == HttpStatusCode.UnprocessableEntity)
         {
             var error = await response.Content.ReadFromJsonAsync<JsonElement>(Json, ct);
             throw new AnalyzerFileException(error.TryGetProperty("error", out var e) ? e.GetString() ?? "unbekannter Fehler" : "unbekannter Fehler");

@@ -270,6 +270,8 @@ jobs:
   # server and analyzer of one commit go together. Pulls the Essentia models at build time, checked against
   # analyzer/models.sha256.
   analyzer:
+    # Like the server image: only a commit whose tests pass is published.
+    needs: test
     runs-on: ubuntu-latest
     permissions:
       contents: read

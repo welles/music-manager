@@ -566,7 +566,7 @@ public sealed partial class MatchingPipeline(
     public async Task BuildFinalTagsAsync(TrackFile file, ReleaseCandidate candidate, AppSettings settings, CancellationToken ct)
     {
         var (tags, genreResult) = await BuildReleaseTagsCoreAsync(candidate.Release.ReleaseId, candidate.RecordingId, file.CleanedTags, settings, ct,
-            AudioGenresOf(storage.InboxPath(file.RelativePath)));
+            await AudioGenresOfAsync(file, ct));
         file.FinalTags = tags;
         file.FinalTags.AcoustId = file.AcoustId;
         AddGenreEvent(file, genreResult);
@@ -585,9 +585,23 @@ public sealed partial class MatchingPipeline(
         Func<CancellationToken, Task<IReadOnlyList<AudioGenre>?>>? audioGenres = null) =>
         (await BuildReleaseTagsCoreAsync(releaseId, recordingId, source, settings, ct, audioGenres)).Tags;
 
-    /// <summary>Genres of the audio file at <paramref name="path"/> from the analyzer service; null without one.</summary>
-    private Func<CancellationToken, Task<IReadOnlyList<AudioGenre>?>>? AudioGenresOf(string path) =>
-        analyzer.Enabled ? async ct => (await analyzer.AnalyzeAsync(path, ct)).Genres : null;
+    /// <summary>
+    /// Genres of the file's audio from the analyzer service: the file in the inbox, or for a song already filed (rebooked)
+    /// its library file. Null without a service or a file. Resolved before the file's tags change, which find it in the
+    /// library.
+    /// </summary>
+    private async Task<Func<CancellationToken, Task<IReadOnlyList<AudioGenre>?>>?> AudioGenresOfAsync(TrackFile file, CancellationToken ct)
+    {
+        if (!analyzer.Enabled) return null;
+        var path = storage.InboxPath(file.RelativePath);
+        if (!File.Exists(path))
+        {
+            if (await FindInLibraryAsync(file, ct) is not { } filed) return null;
+            path = storage.LibraryPath(filed);
+        }
+
+        return async c => (await analyzer.AnalyzeAsync(path, c)).Genres;
+    }
 
     private async Task<(TagSet Tags, GenreService.Result Genres)> BuildReleaseTagsCoreAsync(string releaseId, string recordingId, TagSet? source,
         AppSettings settings, CancellationToken ct, Func<CancellationToken, Task<IReadOnlyList<AudioGenre>?>>? audioGenres = null)
@@ -664,6 +678,7 @@ public sealed partial class MatchingPipeline(
     /// <summary>Applies the rules to manually entered tags (fallback for files not in MusicBrainz).</summary>
     public async Task BuildManualTagsAsync(TrackFile file, TagSet manual, CancellationToken ct)
     {
+        var audioGenres = await AudioGenresOfAsync(file, ct);
         var settings = await settingsService.GetAsync(ct);
         var rules = await settingsService.GetArtistRulesAsync(ct);
         file.FinalTags = TaggingRules.Apply(manual, rules, settings.ConvertPunctuation);
@@ -680,7 +695,7 @@ public sealed partial class MatchingPipeline(
         {
             var genre = await genres.ResolveAsync(new GenreService.Request(null, new Dictionary<string, int>(), [],
                 t.Artists.FirstOrDefault() ?? t.Artist, t.Title, t.AlbumArtist, t.Album, file.OriginalTags?.Genres ?? [],
-                ExistingOrigin: file.OriginalTags?.GenreOrigin, Year: t.Year?.ToString(), AudioGenres: AudioGenresOf(storage.InboxPath(file.RelativePath))), settings, ct);
+                ExistingOrigin: file.OriginalTags?.GenreOrigin, Year: t.Year?.ToString(), AudioGenres: audioGenres), settings, ct);
             t.Genres = genre.Genres;
             t.GenreOrigin = genre.Origin;
             AddGenreEvent(file, genre);

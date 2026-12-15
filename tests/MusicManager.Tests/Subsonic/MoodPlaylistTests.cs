@@ -87,6 +87,7 @@ public class MoodPlaylistTests
             Assert.Equal("ext=m4a", request.RequestUri.Query.TrimStart('?'));
             var body = Encoding.UTF8.GetString(await request.Content!.ReadAsByteArrayAsync(ct));
             if (body == "broken") return Json(new { error = "cannot decode" }, HttpStatusCode.UnprocessableEntity);
+            if (body == "truncated") return Json(new { error = "body incomplete" }, HttpStatusCode.BadRequest);
             // The analyzer restarted in the middle of this song; it answers again afterwards.
             if (body == "crash") throw new HttpRequestException("connection reset");
             if (body == "crash-down")
@@ -243,6 +244,20 @@ public class MoodPlaylistTests
         foreach (var s in songs) await File.WriteAllTextAsync(Path.Combine(app.LibraryRoot, s.RelativePath), "audio");
         Assert.True(await service.PassAsync(CancellationToken.None));
         Assert.Equal(8, fake.Analyzed);
+    }
+
+    [Fact]
+    public async Task OnlyAnUndecodableFileIsStoredAsFailedNotACutOffUpload()
+    {
+        AudioAnalysisService.HealthRetryDelay = TimeSpan.Zero;
+        using var app = new SubsonicTestHost();
+        await app.SeedAsync([Song(1)]);
+        var path = Path.Combine(app.LibraryRoot, Song(1).RelativePath);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        await File.WriteAllTextAsync(path, "truncated");
+
+        Assert.False(await Service(app, new FakeAnalyzer()).PassAsync(CancellationToken.None));
+        Assert.Empty(await AnalysesAsync(app));
     }
 
     [Fact]

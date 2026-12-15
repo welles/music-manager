@@ -147,7 +147,8 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             length = 0
         if length <= 0 or length > MAX_BODY:
-            self.reply(400, {"error": "audio file expected as the body"})
+            # An empty or huge file is a property of the file: 422 like an undecodable one.
+            self.reply(422, {"error": "empty file" if length <= 0 else "file too large"})
             return
         # The file type comes from the extension (TagLib needs it): ?ext=m4a, letters and digits only.
         ext = parse_qs(urlsplit(self.path).query).get("ext", ["m4a"])[0].lower()
