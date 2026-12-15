@@ -60,6 +60,8 @@ public sealed class RetagService(
     IDbContextFactory<AppDbContext> dbFactory,
     SettingsService settingsService,
     MatchingPipeline pipeline,
+    GenreService genres,
+    AudioAnalysisService audioAnalysis,
     LibraryIndexer libraryIndexer,
     AlbumCoverService albumCovers,
     Storage storage,
@@ -125,6 +127,10 @@ public sealed class RetagService(
         return true;
     }
 
+    /// <summary>The genres of a song's stored audio analysis (not analyzed again, so a preview stays fast).</summary>
+    private Func<CancellationToken, Task<IReadOnlyList<Model.AudioGenre>?>> StoredAudioGenres(string? songId) =>
+        async ct => songId == null ? null : (await audioAnalysis.GetAsync(songId, ct))?.Genres;
+
     private async Task<RetagPreview> PreviewOneAsync(LibraryEntry entry, Func<TagSet, TagSet>? edit,
         Configuration.AppSettings settings, ArtistRuleSet rules, string rulesVersion, bool discardOutsideEdits = false)
     {
@@ -148,7 +154,8 @@ public sealed class RetagService(
             TagSet tags;
             if (edit == null && !keepOutsideEdits && fromMusicBrainz)
             {
-                tags = await pipeline.BuildReleaseTagsAsync(current.MbReleaseId!, current.MbRecordingId!, current, settings, CancellationToken.None);
+                tags = await pipeline.BuildReleaseTagsAsync(current.MbReleaseId!, current.MbRecordingId!, current, settings, CancellationToken.None,
+                    StoredAudioGenres(entry.SongId));
                 preview.DiscardsOutsideEdits = outside?.TagsEdited == true;
                 preview.Method = preview.DiscardsOutsideEdits ? "Neu aus MusicBrainz, externe Änderungen verworfen" : "Neu aus MusicBrainz";
             }
@@ -176,6 +183,15 @@ public sealed class RetagService(
                 }
 
                 tags = TaggingRules.Apply(basis, rules, settings.ConvertPunctuation);
+                // A song without genres gets those of its audio analysis (the file stays as it is otherwise).
+                if (settings.UseGenres && settings.UseAudioGenres && edit == null && tags.Genres.Count == 0
+                    && await StoredAudioGenres(entry.SongId).Invoke(CancellationToken.None) is { Count: > 0 } recognized
+                    && await genres.FromAudioAsync(recognized, settings, CancellationToken.None) is { } fromAudio)
+                {
+                    tags.Genres = fromAudio.Genres;
+                    tags.GenreOrigin = fromAudio.Origin;
+                    preview.Method += ", Genres aus der Audioanalyse";
+                }
             }
 
             tags.AcoustId ??= current.AcoustId;

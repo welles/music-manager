@@ -83,6 +83,9 @@ public sealed class AppSettings
     /// <summary>Claude checks genres from broad sources (artist tags) and drops those that do not fit the song.</summary>
     public bool AiGenreCheck { get; set; } = true;
 
+    /// <summary>Genres the audio analysis recognized, when no other source has any (low confidence); needs the analyzer service.</summary>
+    public bool UseAudioGenres { get; set; } = true;
+
     /// <summary>Trial: Claude suggests genres when no source has any (lowest confidence, marked as AI).</summary>
     public bool AiGenreSuggestions { get; set; }
 

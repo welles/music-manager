@@ -80,4 +80,27 @@ public class GenreOriginTests
         Assert.Contains(MusicManager.Core.Pipeline.LibraryProblem.WeakGenre, weak.Problems("x"));
         Assert.DoesNotContain(MusicManager.Core.Pipeline.LibraryProblem.WeakGenre, good.Problems("x"));
     }
+
+    [Fact]
+    public void AudioGenresGiveStylesAndTheirGenreOnlyKnownOnes()
+    {
+        var known = new HashSet<string> { "electronic", "drum and bass", "funk", "soul", "neo soul", "house" };
+        var recognized = new List<MusicManager.Core.Model.AudioGenre>
+        {
+            new("Electronic---Drum n Bass", 0.6), new("Funk / Soul---Neo Soul", 0.4), new("Electronic---Halftime", 0.3),
+            new("Electronic---House", 0.05),
+        };
+
+        var votes = GenreRules.AudioVotes(recognized, known);
+
+        // "Halftime" is no MusicBrainz genre, "House" too weak; "Funk / Soul" counts for both.
+        Assert.Equal(0.6, votes["drum and bass"]);
+        Assert.Equal(0.6, votes["electronic"]);
+        Assert.Equal(0.4, votes["neo soul"]);
+        Assert.Equal(0.4, votes["funk"]);
+        Assert.Equal(0.4, votes["soul"]);
+        Assert.False(votes.ContainsKey("house"));
+        Assert.Equal(["Drum And Bass", "Electronic", "Funk", "Neo Soul", "Soul"],
+            GenreRules.Finish(GenreRules.Select(votes, new AppSettings()), new AppSettings()));
+    }
 }

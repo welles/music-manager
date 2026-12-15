@@ -22,6 +22,7 @@ public sealed partial class MatchingPipeline(
     AcoustIdClient acoustId,
     MusicBrainzService musicBrainz,
     GenreService genres,
+    AnalyzerClient analyzer,
     CoverArtService coverArt,
     AiService ai,
     ExternalSourceService external,
@@ -564,7 +565,8 @@ public sealed partial class MatchingPipeline(
     /// <summary>Fetches the full release and builds the final tags and target path for a candidate.</summary>
     public async Task BuildFinalTagsAsync(TrackFile file, ReleaseCandidate candidate, AppSettings settings, CancellationToken ct)
     {
-        var (tags, genreResult) = await BuildReleaseTagsCoreAsync(candidate.Release.ReleaseId, candidate.RecordingId, file.CleanedTags, settings, ct);
+        var (tags, genreResult) = await BuildReleaseTagsCoreAsync(candidate.Release.ReleaseId, candidate.RecordingId, file.CleanedTags, settings, ct,
+            AudioGenresOf(storage.InboxPath(file.RelativePath)));
         file.FinalTags = tags;
         file.FinalTags.AcoustId = file.AcoustId;
         AddGenreEvent(file, genreResult);
@@ -578,11 +580,17 @@ public sealed partial class MatchingPipeline(
     /// Tags for a recording on a MusicBrainz release with all rules (credits, translation of artist
     /// names, genres, additional artists from <paramref name="source"/>). Used for new files and re-tagging.
     /// </summary>
-    public async Task<TagSet> BuildReleaseTagsAsync(string releaseId, string recordingId, TagSet? source, AppSettings settings, CancellationToken ct) =>
-        (await BuildReleaseTagsCoreAsync(releaseId, recordingId, source, settings, ct)).Tags;
+    /// <param name="audioGenres">Genres from the audio analysis, asked only when no other source has genres.</param>
+    public async Task<TagSet> BuildReleaseTagsAsync(string releaseId, string recordingId, TagSet? source, AppSettings settings, CancellationToken ct,
+        Func<CancellationToken, Task<IReadOnlyList<AudioGenre>?>>? audioGenres = null) =>
+        (await BuildReleaseTagsCoreAsync(releaseId, recordingId, source, settings, ct, audioGenres)).Tags;
+
+    /// <summary>Genres of the audio file at <paramref name="path"/> from the analyzer service; null without one.</summary>
+    private Func<CancellationToken, Task<IReadOnlyList<AudioGenre>?>>? AudioGenresOf(string path) =>
+        analyzer.Enabled ? async ct => (await analyzer.AnalyzeAsync(path, ct)).Genres : null;
 
     private async Task<(TagSet Tags, GenreService.Result Genres)> BuildReleaseTagsCoreAsync(string releaseId, string recordingId, TagSet? source,
-        AppSettings settings, CancellationToken ct)
+        AppSettings settings, CancellationToken ct, Func<CancellationToken, Task<IReadOnlyList<AudioGenre>?>>? audioGenres = null)
     {
         var release = await musicBrainz.GetReleaseAsync(releaseId, ct);
         var rules = await settingsService.GetArtistRulesAsync(ct);
@@ -606,7 +614,7 @@ public sealed partial class MatchingPipeline(
             .Where(artists.ContainsKey).Select(id => (IReadOnlyDictionary<string, int>)artists[id].Genres).ToList();
         var genre = await genres.ResolveAsync(new GenreService.Request(recordingId, release.Genres, artistGenres,
             tags.Artists.FirstOrDefault() ?? tags.Artist, tags.Title, tags.AlbumArtist, tags.Album, source?.Genres ?? [],
-            found.Track.Credits.Select(c => c.ArtistId).ToList(), source?.GenreOrigin, tags.Date?[..Math.Min(4, tags.Date.Length)]), settings, ct);
+            found.Track.Credits.Select(c => c.ArtistId).ToList(), source?.GenreOrigin, tags.Date?[..Math.Min(4, tags.Date.Length)], AudioGenres: audioGenres), settings, ct);
         tags.Genres = genre.Genres;
         tags.GenreOrigin = genre.Origin;
         return (tags, genre);
@@ -672,7 +680,7 @@ public sealed partial class MatchingPipeline(
         {
             var genre = await genres.ResolveAsync(new GenreService.Request(null, new Dictionary<string, int>(), [],
                 t.Artists.FirstOrDefault() ?? t.Artist, t.Title, t.AlbumArtist, t.Album, file.OriginalTags?.Genres ?? [],
-                ExistingOrigin: file.OriginalTags?.GenreOrigin, Year: t.Year?.ToString()), settings, ct);
+                ExistingOrigin: file.OriginalTags?.GenreOrigin, Year: t.Year?.ToString(), AudioGenres: AudioGenresOf(storage.InboxPath(file.RelativePath))), settings, ct);
             t.Genres = genre.Genres;
             t.GenreOrigin = genre.Origin;
             AddGenreEvent(file, genre);
