@@ -39,6 +39,7 @@ public class GenreAiFailureTests
             Client = new AnthropicClient { ApiKey = "test", HttpClient = new HttpClient(handler), MaxRetries = 0 },
         };
         var musicBrainz = new MusicBrainzService(options, NullLogger<MusicBrainzService>.Instance);
+        musicBrainz.SeedGenreNames(["electronic", "drum and bass", "rock"]);
         var lastFm = new LastFmClient(new HttpClient(), options, NullLogger<LastFmClient>.Instance);
         return (new GenreService(musicBrainz, lastFm, ai), handler);
     }
@@ -81,5 +82,39 @@ public class GenreAiFailureTests
 
         Assert.Empty(result.Genres);
         Assert.Contains("Audioanalyse fehlgeschlagen: connection refused", result.Note);
+    }
+
+    private static Func<CancellationToken, Task<IReadOnlyList<AudioGenre>?>> Audio(Action? called = null) => _ =>
+    {
+        called?.Invoke();
+        return Task.FromResult<IReadOnlyList<AudioGenre>?>([new AudioGenre("Electronic---Drum n Bass", 0.6), new AudioGenre("Electronic---Halftime", 0.5)]);
+    };
+
+    [Fact]
+    public async Task WithoutAnyOtherSourceTheAudioGenresAreTakenWithLowConfidence()
+    {
+        var (service, _) = Create();
+
+        var result = await service.ResolveAsync(Request() with { AudioGenres = Audio() }, new AppSettings(), CancellationToken.None);
+
+        Assert.Equal(["Drum And Bass", "Electronic"], result.Genres);
+        Assert.Equal(GenreOrigin.Format(GenreOrigin.Audio, GenreConfidence.Low), result.Origin);
+    }
+
+    [Fact]
+    public async Task TheAudioIsNotAskedWhenAnEarlierSourceHasGenresOrItIsSwitchedOff()
+    {
+        var (service, _) = Create();
+        var asked = 0;
+
+        // Artist genres (step 3) come before the audio (step 6).
+        var fromArtist = await service.ResolveAsync(Request(new Dictionary<string, int> { ["rock"] = 5 }) with { AudioGenres = Audio(() => asked++) },
+            new AppSettings(), CancellationToken.None);
+        var off = await service.ResolveAsync(Request() with { AudioGenres = Audio(() => asked++) }, new AppSettings { UseAudioGenres = false },
+            CancellationToken.None);
+
+        Assert.Equal(["Rock"], fromArtist.Genres);
+        Assert.Empty(off.Genres);
+        Assert.Equal(0, asked);
     }
 }

@@ -171,6 +171,7 @@ public sealed class AudioAnalysisService(
         var started = DateTime.UtcNow;
         var batch = new List<AudioAnalysis>();
         var streak = new List<(string, string)>();
+        var readStreak = new List<(string, string)>();
         try
         {
             foreach (var song in pending)
@@ -190,10 +191,12 @@ public sealed class AudioAnalysisService(
                     var r = await analyzer.AnalyzeAsync(storage.LibraryPath(song.RelativePath), ct);
                     Fill(analysis, r);
                     streak.Clear();
+                    readStreak.Clear();
                 }
                 catch (AnalyzerFileException ex)
                 {
                     streak.Clear();
+                    readStreak.Clear();
                     // The service cannot decode the file (damaged, too short): remembered, tried again with new audio, a new
                     // version or "Audioanalyse jetzt prüfen".
                     logger.LogWarning("Could not analyze {Path}: {Message}", song.RelativePath, ex.Message);
@@ -202,8 +205,20 @@ public sealed class AudioAnalysisService(
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
                     // Reading the library file failed (gone since the index read it, the share briefly away): not stored,
-                    // the next pass tries again.
-                    logger.LogWarning("Could not read {Path}: {Message}", song.RelativePath, ex.Message);
+                    // the next passes try again; after a few attempts it is left out like a song the service fails on.
+                    var failures = _serviceFailures[songKey] = _serviceFailures.GetValueOrDefault(songKey) + 1;
+                    readStreak.Add(songKey);
+                    logger.LogWarning("Could not read {Path} (attempt {Attempt}): {Message}", song.RelativePath, failures, ex.Message);
+                    if (readStreak.Count >= MaxConsecutiveServiceFailures)
+                    {
+                        // Many files in a row: the library is away, not the files. Their attempts do not count.
+                        foreach (var k in readStreak)
+                            if (--_serviceFailures[k] <= 0) _serviceFailures.Remove(k);
+                        logger.LogWarning("Audio analysis stopped: {Count} library files in a row not readable", readStreak.Count);
+                        _error = $"Bibliothek nicht lesbar: {ex.Message}";
+                        return false;
+                    }
+
                     waiting++;
                     _progress++;
                     continue;
@@ -222,6 +237,7 @@ public sealed class AudioAnalysisService(
                     // passes, left out after a few attempts. Never stored as failed.
                     var failures = _serviceFailures[songKey] = _serviceFailures.GetValueOrDefault(songKey) + 1;
                     streak.Add(songKey);
+                    readStreak.Clear();
                     logger.LogWarning("Could not analyze {Path} (attempt {Attempt}): {Message}", song.RelativePath, failures, ex.Message);
                     if (streak.Count >= MaxConsecutiveServiceFailures)
                     {
@@ -369,10 +385,10 @@ public sealed class AudioAnalysisService(
         _counts = (analyzed, failed, songs);
     }
 
-    /// <summary>The analysis of a song, if there is one without error.</summary>
-    public async Task<AudioAnalysis?> GetAsync(string songId, CancellationToken ct = default)
+    /// <summary>The analysis of a song's current audio (<paramref name="audioKey"/>, see <see cref="AudioKey"/>), if there is one without error.</summary>
+    public async Task<AudioAnalysis?> GetAsync(string songId, string audioKey, CancellationToken ct = default)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        return await db.AudioAnalyses.AsNoTracking().FirstOrDefaultAsync(a => a.SongId == songId && a.Error == null, ct);
+        return await db.AudioAnalyses.AsNoTracking().FirstOrDefaultAsync(a => a.SongId == songId && a.AudioKey == audioKey && a.Error == null, ct);
     }
 }
