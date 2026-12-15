@@ -90,6 +90,11 @@ public class MoodPlaylistTests
             if (body == "truncated") return Json(new { error = "body incomplete" }, HttpStatusCode.BadRequest);
             // The analyzer restarted in the middle of this song; it answers again afterwards.
             if (body == "crash") throw new HttpRequestException("connection reset");
+            if (body == "upgrade" && Version == "1")
+            {
+                Version = "2"; // the image was updated while this song was sent
+                throw new HttpRequestException("connection reset");
+            }
             if (body == "crash-down")
             {
                 Down = true;
@@ -379,6 +384,25 @@ public class MoodPlaylistTests
         fake.Down = false;
         Assert.True(await service.PassAsync(CancellationToken.None));
         Assert.Equal(["tr-01"], (await AnalysesAsync(app)).Keys);
+    }
+
+    [Fact]
+    public async Task AnUpdatedServiceStartsThePassOverWithoutBlamingTheSong()
+    {
+        AudioAnalysisService.HealthRetryDelay = TimeSpan.Zero;
+        using var app = new SubsonicTestHost();
+        await app.SeedAsync([Song(1)]);
+        var path = Path.Combine(app.LibraryRoot, Song(1).RelativePath);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        await File.WriteAllTextAsync(path, "upgrade");
+        var fake = new FakeAnalyzer();
+        var service = Service(app, fake);
+
+        Assert.False(await service.PassAsync(CancellationToken.None));
+        Assert.Null(service.State.Error);
+        // Next pass with version 2: the song is analyzed, nothing counted against it.
+        Assert.True(await service.PassAsync(CancellationToken.None));
+        Assert.Equal("2", (await AnalysesAsync(app))["tr-01"].Version);
     }
 
     [Fact]

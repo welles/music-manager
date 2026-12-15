@@ -19,5 +19,5 @@ ENV ANALYZER_MODELS=/models ANALYZER_PORT=8090 TF_CPP_MIN_LOG_LEVEL=2 PYTHONUNBU
 USER 65534:65534
 EXPOSE 8090
 HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
-    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/health', timeout=5)"
+    CMD ["python", "-c", "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:' + os.environ.get('ANALYZER_PORT', '8090') + '/health', timeout=5)"]
 CMD ["python", "-I", "/app/analyzer.py"]
