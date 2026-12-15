@@ -38,10 +38,14 @@ public sealed class AudioAnalysisService(
     private static readonly TimeSpan Retry = TimeSpan.FromMinutes(5);
     internal static TimeSpan HealthRetryDelay = TimeSpan.FromSeconds(5);
 
-    /// <summary>A song the service fails on this often (while it stays healthy) is stored as failed.</summary>
+    /// <summary>A song the service fails on this often (while it stays healthy) is left out until a restart or "jetzt prüfen".</summary>
     internal const int MaxServiceFailures = 3;
 
-    // Failures in the service per song and audio (in memory: a restart gives every song new attempts).
+    /// <summary>This many songs in a row failing in the service means the service is broken, not the songs.</summary>
+    internal const int MaxConsecutiveServiceFailures = 5;
+
+    // Failures in the service per song and audio. Only in memory, never stored: a broken service must not mark songs
+    // as failed for good; a restart or "Audioanalyse jetzt prüfen" gives every song new attempts.
     private readonly Dictionary<(string SongId, string AudioKey), int> _serviceFailures = new();
     private volatile bool _retryFailed;
 
@@ -166,19 +170,30 @@ public sealed class AudioAnalysisService(
 
         var started = DateTime.UtcNow;
         var batch = new List<AudioAnalysis>();
+        var streak = new List<(string, string)>();
         try
         {
             foreach (var song in pending)
             {
                 ct.ThrowIfCancellationRequested();
+                var songKey = (song.SongId, song.AudioKey);
+                if (_serviceFailures.GetValueOrDefault(songKey) >= MaxServiceFailures)
+                {
+                    // Failed in the service too often: left out, so it cannot hold up the songs after it.
+                    _progress++;
+                    continue;
+                }
+
                 var analysis = new AudioAnalysis { SongId = song.SongId, AudioKey = song.AudioKey, Version = version, AnalyzedAt = DateTimeOffset.UtcNow };
                 try
                 {
                     var r = await analyzer.AnalyzeAsync(storage.LibraryPath(song.RelativePath), ct);
                     Fill(analysis, r);
+                    streak.Clear();
                 }
                 catch (AnalyzerFileException ex)
                 {
+                    streak.Clear();
                     // The service cannot decode the file (damaged, too short): remembered, tried again with new audio, a new
                     // version or "Audioanalyse jetzt prüfen".
                     logger.LogWarning("Could not analyze {Path}: {Message}", song.RelativePath, ex.Message);
@@ -195,9 +210,7 @@ public sealed class AudioAnalysisService(
                 }
                 catch (Exception ex) when (!ct.IsCancellationRequested)
                 {
-                    // Still healthy: this song failed (timeout, it made the service restart): remembered like a damaged
-                    // file, so it does not hold up the songs after it. Otherwise the service went away: keep what is done
-                    // and try again later.
+                    // The service went away: keep what is done and try again later.
                     if (!await HealthyAsync(version, ct))
                     {
                         logger.LogWarning("Audio analysis stopped: {Message}", ex.Message);
@@ -205,19 +218,25 @@ public sealed class AudioAnalysisService(
                         return false;
                     }
 
-                    // Timeout, or the song made the service restart: tried again in the next passes, stored as failed only
-                    // after a few attempts, so it cannot hold up the songs after it for ever.
-                    var failures = _serviceFailures[(song.SongId, song.AudioKey)] = _serviceFailures.GetValueOrDefault((song.SongId, song.AudioKey)) + 1;
+                    // Still healthy, but this song failed (timeout, it made the service restart): tried again in the next
+                    // passes, left out after a few attempts. Never stored as failed.
+                    var failures = _serviceFailures[songKey] = _serviceFailures.GetValueOrDefault(songKey) + 1;
+                    streak.Add(songKey);
                     logger.LogWarning("Could not analyze {Path} (attempt {Attempt}): {Message}", song.RelativePath, failures, ex.Message);
-                    if (failures < MaxServiceFailures)
+                    if (streak.Count >= MaxConsecutiveServiceFailures)
                     {
-                        waiting++;
-                        _progress++;
-                        continue;
+                        // Every song fails although /health answers: the service is broken, not the songs. Their attempts
+                        // do not count; the pass stops and tries again later.
+                        foreach (var k in streak)
+                            if (--_serviceFailures[k] <= 0) _serviceFailures.Remove(k);
+                        logger.LogWarning("Audio analysis stopped: {Count} songs in a row failed", streak.Count);
+                        _error = $"Audioanalyse gestört: {ex.Message}";
+                        return false;
                     }
 
-                    _serviceFailures.Remove((song.SongId, song.AudioKey));
-                    analysis.Error = $"Analyse fehlgeschlagen: {ex.Message}";
+                    waiting++;
+                    _progress++;
+                    continue;
                 }
 
                 batch.Add(analysis);
@@ -233,9 +252,15 @@ public sealed class AudioAnalysisService(
         }
         finally
         {
-            if (batch.Count > 0) await SaveAsync(batch, CancellationToken.None);
-            await CountAsync(version, CancellationToken.None);
-            _running = false;
+            try
+            {
+                if (batch.Count > 0) await SaveAsync(batch, CancellationToken.None);
+                await CountAsync(version, CancellationToken.None);
+            }
+            finally
+            {
+                _running = false;
+            }
         }
 
         logger.LogInformation("Audio analysis: {Count} songs analyzed", _progress);

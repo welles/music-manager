@@ -154,29 +154,35 @@ class Handler(BaseHTTPRequestHandler):
         if not re.fullmatch(r"[a-z0-9]{1,5}", ext):
             self.reply(400, {"error": "invalid ext"})
             return
-        with tempfile.NamedTemporaryFile(prefix="analyze-", suffix="." + ext) as tmp:
-            remaining = length
-            while remaining > 0:
-                chunk = self.rfile.read(min(remaining, 1024 * 1024))
-                if not chunk:
-                    break
-                tmp.write(chunk)
-                remaining -= len(chunk)
-            tmp.flush()
-            if remaining > 0:
-                self.reply(400, {"error": "body incomplete"})
-                return
-            try:
-                with self.lock:
-                    result = self.analyzer.analyze(tmp.name)
-            except FileError as e:
-                log.warning("cannot analyze the file: %s", e)
-                self.reply(422, {"error": str(e)})
-                return
-            except Exception as e:  # noqa: BLE001 - a failure of the service (models, memory): 500, the client tries again later
-                log.exception("analysis failed")
-                self.reply(500, {"error": str(e)})
-                return
+        try:
+            with tempfile.NamedTemporaryFile(prefix="analyze-", suffix="." + ext) as tmp:
+                remaining = length
+                while remaining > 0:
+                    chunk = self.rfile.read(min(remaining, 1024 * 1024))
+                    if not chunk:
+                        break
+                    tmp.write(chunk)
+                    remaining -= len(chunk)
+                tmp.flush()
+                if remaining > 0:
+                    self.reply(400, {"error": "body incomplete"})
+                    return
+                try:
+                    with self.lock:
+                        result = self.analyzer.analyze(tmp.name)
+                except FileError as e:
+                    log.warning("cannot analyze the file: %s", e)
+                    self.reply(422, {"error": str(e)})
+                    return
+                except Exception as e:  # noqa: BLE001 - a failure of the service (models, memory): 500, the client tries again later
+                    log.exception("analysis failed")
+                    self.reply(500, {"error": str(e)})
+                    return
+        except OSError as e:
+            # The temporary file cannot be written (disk full, /tmp not writable): the service's problem.
+            log.exception("cannot store the upload")
+            self.reply(500, {"error": str(e)})
+            return
         self.reply(200, result)
 
     def log_message(self, format, *args):  # noqa: A002 - signature of BaseHTTPRequestHandler
