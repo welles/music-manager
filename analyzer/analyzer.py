@@ -50,6 +50,10 @@ def classes(name):
         return json.load(f)["classes"]
 
 
+class FileError(Exception):
+    """The file cannot be decoded or is too short: a property of the file, answered with 422."""
+
+
 class Analyzer:
     # Binary classifiers: output name -> (model, class reported as probability).
     BINARY = {
@@ -89,15 +93,19 @@ class Analyzer:
         if duration > MAX_SECONDS:
             start = (duration - SECTION_SECONDS) / 2
             audio = EasyLoader(filename=filename, sampleRate=RATE, startTime=start, endTime=start + SECTION_SECONDS,
-                               replayGain=0, resampleQuality=4)()
+                               replayGain=0)()
         else:
             audio = MonoLoader(filename=filename, sampleRate=RATE, resampleQuality=4)()
         return duration or len(audio) / RATE, audio
 
     def analyze(self, filename):
-        duration, audio = self.load(filename)
+        try:
+            duration, audio = self.load(filename)
+        except RuntimeError as e:
+            # Essentia reports files it cannot read or decode as RuntimeError.
+            raise FileError(str(e)) from e
         if len(audio) < RATE * 3:
-            raise ValueError("less than 3 seconds of audio")
+            raise FileError("less than 3 seconds of audio")
         embeddings = self.effnet(audio)
         result = {"version": MODEL_VERSION, "duration": round(duration, 2), "analyzed": round(len(audio) / RATE, 2)}
         bpm, _, _ = self.tempo(self.to_tempo_rate(audio))
@@ -161,9 +169,13 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 with self.lock:
                     result = self.analyzer.analyze(tmp.name)
-            except Exception as e:  # noqa: BLE001 - every file problem is the client's answer, the service keeps running
-                log.warning("analysis failed: %s", e)
+            except FileError as e:
+                log.warning("cannot analyze the file: %s", e)
                 self.reply(422, {"error": str(e)})
+                return
+            except Exception as e:  # noqa: BLE001 - a failure of the service (models, memory): 500, the client tries again later
+                log.exception("analysis failed")
+                self.reply(500, {"error": str(e)})
                 return
         self.reply(200, result)
 
