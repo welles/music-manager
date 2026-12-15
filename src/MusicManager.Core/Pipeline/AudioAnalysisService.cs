@@ -167,6 +167,8 @@ public sealed class AudioAnalysisService(
         if (retryFailed) _serviceFailures.Clear();
         var (pending, waiting) = await PendingAsync(version, retryFailed, ct);
         await CountAsync(version, ct);
+        // Songs left out after failing too often are not work for this pass.
+        pending = pending.Where(s => _serviceFailures.GetValueOrDefault((s.SongId, s.AudioKey)) < MaxServiceFailures).ToList();
         if (pending.Count == 0) return waiting == 0;
 
         _total = pending.Count;
@@ -236,7 +238,16 @@ public sealed class AudioAnalysisService(
                 catch (Exception ex) when (!ct.IsCancellationRequested)
                 {
                     // The service went away: keep what is done and try again later.
-                    if (!await HealthyAsync(version, ct))
+                    var health = await HealthAsync(version, ct);
+                    if (health == Health.NewVersion)
+                    {
+                        // Updated while the pass ran: the song is not to blame; start again with the new version.
+                        logger.LogInformation("Audio analysis service has a new version; starting over");
+                        RunNow();
+                        return false;
+                    }
+
+                    if (health == Health.Down)
                     {
                         // Counted for this song too: if it is what brings the service down, it is left out after a few
                         // passes instead of being the first song of every pass.
@@ -312,7 +323,9 @@ public sealed class AudioAnalysisService(
     }
 
     /// <summary>The service answers again with the same version (after a restart it gets 90 seconds to load its models).</summary>
-    private async Task<bool> HealthyAsync(string version, CancellationToken ct)
+    private enum Health { Healthy, NewVersion, Down }
+
+    private async Task<Health> HealthAsync(string version, CancellationToken ct)
     {
         for (var attempt = 0; attempt < 18; attempt++)
         {
@@ -321,7 +334,7 @@ public sealed class AudioAnalysisService(
                 // Its own short timeout: a service that takes connections but does not answer must not stall the pass.
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 timeout.CancelAfter(HealthTimeout);
-                return await analyzer.GetVersionAsync(timeout.Token) == version;
+                return await analyzer.GetVersionAsync(timeout.Token) == version ? Health.Healthy : Health.NewVersion;
             }
             catch (Exception) when (!ct.IsCancellationRequested)
             {
@@ -329,7 +342,7 @@ public sealed class AudioAnalysisService(
             }
         }
 
-        return false;
+        return Health.Down;
     }
 
     internal static void Fill(AudioAnalysis a, AnalyzerResult r)

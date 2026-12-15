@@ -46,8 +46,9 @@ public sealed class MediaCatalog(IDbContextFactory<AppDbContext> dbFactory, Libr
             }).ToListAsync(ct);
             var analyses = await db.AudioAnalyses.AsNoTracking().Where(a => a.Error == null).ToDictionaryAsync(a => a.SongId, ct);
             current = CatalogSnapshot.Build(rows, version, analyses);
-            Interlocked.Exchange(ref _analysisVersion, analysisVersion);
+            // Snapshot first: a reader that sees the new analysis version must also see the new snapshot.
             _snapshot = current;
+            Interlocked.Exchange(ref _analysisVersion, analysisVersion);
             logger.LogInformation("Catalog built: {Songs} songs, {Albums} albums, {Artists} artists in {Ms} ms", current.Songs.Count,
                 current.Albums.Count, current.Artists.Count, (int)(DateTime.UtcNow - started).TotalMilliseconds);
             return current;

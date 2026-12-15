@@ -90,6 +90,10 @@ class Analyzer:
         except RuntimeError:
             # TagLib does not know the format; FFmpeg may still decode it, in full.
             duration = 0.0
+        if duration <= 0:
+            # Length unknown: at most the first MAX_SECONDS, so memory stays bounded.
+            audio = EasyLoader(filename=filename, sampleRate=RATE, startTime=0, endTime=MAX_SECONDS, replayGain=0)()
+            return len(audio) / RATE, audio
         if duration > MAX_SECONDS:
             start = (duration - SECTION_SECONDS) / 2
             audio = EasyLoader(filename=filename, sampleRate=RATE, startTime=start, endTime=start + SECTION_SECONDS,
