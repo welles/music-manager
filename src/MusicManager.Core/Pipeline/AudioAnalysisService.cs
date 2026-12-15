@@ -38,6 +38,7 @@ public sealed class AudioAnalysisService(
     private static readonly TimeSpan Retry = TimeSpan.FromMinutes(5);
     internal static TimeSpan HealthRetryDelay = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan HealthTimeout = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan HealthWait = TimeSpan.FromSeconds(90);
     internal static TimeSpan OrphanGrace = TimeSpan.FromDays(1);
 
     /// <summary>A song the service fails on this often (while it stays healthy) is left out until a restart or "jetzt prüfen".</summary>
@@ -56,7 +57,12 @@ public sealed class AudioAnalysisService(
 
     // Since when analyses of songs not in the library are kept (the library may be away).
     private DateTime? _orphansKeptSince;
-    private volatile bool _retryFailed;
+
+    // Index version the analyses of replaced audio were last dropped for while the service was unreachable.
+    private long _staleCheckedIndex = -1;
+    // When "jetzt prüfen" was asked: songs stored as failed before then are tried again (each once, also if the pass does not
+    // get through for other reasons).
+    private DateTimeOffset? _retryRequestedAt;
     private volatile bool _clearAttempts;
 
     private readonly SemaphoreSlim _trigger = new(0, 1);
@@ -77,7 +83,7 @@ public sealed class AudioAnalysisService(
     /// <summary>Starts a pass now instead of waiting for the next change of the library; it tries the failed songs again.</summary>
     public void RunNow()
     {
-        _retryFailed = true;
+        _retryRequestedAt = DateTimeOffset.UtcNow;
         _clearAttempts = true;
         try
         {
@@ -160,13 +166,13 @@ public sealed class AudioAnalysisService(
     internal async Task<bool> PassAsync(CancellationToken ct)
     {
         // "Jetzt prüfen" (retry the failed songs) holds until a pass got through.
-        var retryFailed = _retryFailed;
+        var retryFailed = _retryRequestedAt;
         var done = await PassCoreAsync(retryFailed, ct);
-        if (done && retryFailed) _retryFailed = false;
+        if (done && _retryRequestedAt == retryFailed) _retryRequestedAt = null;
         return done;
     }
 
-    private async Task<bool> PassCoreAsync(bool retryFailed, CancellationToken ct)
+    private async Task<bool> PassCoreAsync(DateTimeOffset? retryFailed, CancellationToken ct)
     {
         string version;
         try
@@ -183,6 +189,14 @@ public sealed class AudioAnalysisService(
         {
             if (_error == null) logger.LogWarning("Audio analysis service unreachable: {Message}", ex.Message);
             _error = $"Audioanalyse nicht erreichbar: {ex.Message}";
+            // Analyses of replaced audio go even now: the mood playlists must not keep using them. Only after a change of the
+            // library, not on every retry.
+            var index = indexer.Version;
+            if (index != _staleCheckedIndex)
+            {
+                await PendingAsync(null, null, ct);
+                _staleCheckedIndex = index;
+            }
             await CountAsync(null, ct);
             return false;
         }
@@ -212,6 +226,8 @@ public sealed class AudioAnalysisService(
         var streak = new List<(string, string)>();
         var readStreak = new List<(string, string)>();
         var serviceWorked = false; // a song of this pass was answered: the service works
+        var readWorked = false; // a file of this pass could be read: the library is there
+        var readFailed = new List<(string, string)>();
         try
         {
             foreach (var song in pending)
@@ -231,6 +247,7 @@ public sealed class AudioAnalysisService(
                 {
                     var r = await analyzer.AnalyzeAsync(path, ct);
                     Fill(analysis, r);
+                    readWorked = true;
                     streak.Clear();
                     readStreak.Clear();
                     serviceWorked = true;
@@ -238,6 +255,7 @@ public sealed class AudioAnalysisService(
                 }
                 catch (AnalyzerFileException ex)
                 {
+                    readWorked = true;
                     streak.Clear();
                     readStreak.Clear();
                     serviceWorked = true;
@@ -251,16 +269,17 @@ public sealed class AudioAnalysisService(
                                            || (ex is HttpRequestException or System.Net.Http.HttpIOException && !ct.IsCancellationRequested && !Readable(path)))
                 {
                     // Reading the library file failed (gone since the index read it, the share briefly away): not stored,
-                    // the next passes try again; after a few attempts it is left out like a song the service fails on.
-                    var failures = _serviceFailures[songKey] = _serviceFailures.GetValueOrDefault(songKey) + 1;
+                    // the next passes try again. The attempt counts only if other files of this pass could be read (see the
+                    // end of the pass); a song that stays unreadable is left out after a few attempts then.
+                    readFailed.Add(songKey);
                     readStreak.Add(songKey);
                     streak.Clear();
-                    logger.LogWarning("Could not read {Path} (attempt {Attempt}): {Message}", song.RelativePath, failures, ex.Message);
+                    logger.LogWarning("Could not read {Path}: {Message}", song.RelativePath, ex.Message);
                     if (readStreak.Count >= MaxConsecutiveServiceFailures)
                     {
-                        // Many files in a row: the library is away, not the files. Their attempts do not count.
-                        // The library is away, never the songs' fault: their attempts do not count.
-                        EndStreak(readStreak, countAttempts: false);
+                        // Many files in a row: the library is away, never the songs' fault; nothing counts for this pass.
+                        readFailed.Clear();
+                        foreach (var k in readStreak) _demoted.Add(k);
                         logger.LogWarning("Audio analysis stopped: {Count} library files in a row not readable", readStreak.Count);
                         _error = $"Bibliothek nicht lesbar: {ex.Message}";
                         return false;
@@ -272,6 +291,7 @@ public sealed class AudioAnalysisService(
                 }
                 catch (Exception ex) when (!ct.IsCancellationRequested)
                 {
+                    readWorked = true; // sent completely or still readable (otherwise the branch above)
                     // The service went away: keep what is done and try again later.
                     var health = await HealthAsync(version, ct);
                     if (health == Health.NewVersion)
@@ -300,10 +320,9 @@ public sealed class AudioAnalysisService(
                     logger.LogWarning("Could not analyze {Path} (attempt {Attempt}): {Message}", song.RelativePath, failures, ex.Message);
                     if (streak.Count >= MaxConsecutiveServiceFailures)
                     {
-                        // Every song fails although /health answers: the service is broken, not the songs. Their attempts
-                        // do not count; the pass stops and tries again later.
-                        // Earlier songs of this pass worked: these songs are bad, their attempts count. Otherwise the service
-                        // is broken and they do not.
+                        // Several songs in a row fail although /health answers. The pass stops and tries again later; the
+                        // songs come last next time. If earlier songs of this pass worked, these songs are bad and their
+                        // attempts count; otherwise the service is broken and they do not.
                         EndStreak(streak, countAttempts: serviceWorked);
                         logger.LogWarning("Audio analysis stopped: {Count} songs in a row failed", streak.Count);
                         _error = $"Audioanalyse gestört: {ex.Message}";
@@ -328,6 +347,12 @@ public sealed class AudioAnalysisService(
         }
         finally
         {
+            // Unreadable files count only if the library is there (other files read, or its folder has content): an away
+            // share is never the songs' fault.
+            if (readFailed.Count > 0 && (readWorked || LibraryHasContent()))
+                foreach (var k in readFailed)
+                    _serviceFailures[k] = _serviceFailures.GetValueOrDefault(k) + 1;
+
             try
             {
                 if (batch.Count > 0) await SaveAsync(batch, CancellationToken.None);
@@ -354,6 +379,18 @@ public sealed class AudioAnalysisService(
         }
     }
 
+    private bool LibraryHasContent()
+    {
+        try
+        {
+            return Directory.EnumerateFileSystemEntries(storage.LibraryRoot).Any();
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
     internal static bool Readable(string path)
     {
         try
@@ -373,7 +410,9 @@ public sealed class AudioAnalysisService(
 
     private async Task<Health> HealthAsync(string version, CancellationToken ct)
     {
-        for (var attempt = 0; attempt < 18; attempt++)
+        // At most 90 seconds in all, also when each attempt waits for its timeout.
+        var until = DateTime.UtcNow + HealthWait;
+        for (var attempt = 0; attempt < 18 && DateTime.UtcNow < until; attempt++)
         {
             try
             {
@@ -410,8 +449,9 @@ public sealed class AudioAnalysisService(
     }
 
     /// <summary>Songs to analyze, and the number of songs that wait for their fingerprint.</summary>
-    /// <param name="retryFailed">Songs stored as failed are analyzed again too.</param>
-    private async Task<(List<Candidate> Pending, int Waiting)> PendingAsync(string version, bool retryFailed, CancellationToken ct)
+    /// <param name="retryFailed">Songs stored as failed before this time are analyzed again too.</param>
+    /// <param name="version">Null: the service is not reachable; only analyses of replaced audio are dropped.</param>
+    private async Task<(List<Candidate> Pending, int Waiting)> PendingAsync(string? version, DateTimeOffset? retryFailed, CancellationToken ct)
     {
         var settings = await settingsService.GetAsync(ct);
         await using var db = await dbFactory.CreateDbContextAsync(ct);
@@ -419,11 +459,12 @@ public sealed class AudioAnalysisService(
             .OrderByDescending(e => e.AddedAt).ThenByDescending(e => e.Id)
             .Select(e => new { e.SongId, e.RelativePath, e.Fingerprint, e.FingerprintFailed, e.FileSize, e.FileModifiedUtc })
             .ToListAsync(ct);
-        var done = await db.AudioAnalyses.AsNoTracking().Select(a => new { a.SongId, a.AudioKey, a.Version, Failed = a.Error != null })
+        var done = await db.AudioAnalyses.AsNoTracking().Select(a => new { a.SongId, a.AudioKey, a.Version, Failed = a.Error != null, a.AnalyzedAt })
             .ToDictionaryAsync(a => a.SongId, ct);
 
         var pending = new List<Candidate>();
         var waiting = 0;
+        var stale = new List<string>();
         foreach (var s in songs)
         {
             var key = AudioKey(s.Fingerprint, s.FingerprintFailed, settings.LibraryFingerprinting, s.FileSize, s.FileModifiedUtc);
@@ -433,8 +474,21 @@ public sealed class AudioAnalysisService(
                 continue;
             }
 
-            if (done.TryGetValue(s.SongId!, out var d) && d.AudioKey == key && d.Version == version && !(retryFailed && d.Failed)) continue;
-            pending.Add(new Candidate(s.SongId!, s.RelativePath, key));
+            if (done.TryGetValue(s.SongId!, out var d))
+            {
+                if (d.AudioKey == key && d.Version == version && !(d.Failed && d.AnalyzedAt < retryFailed)) continue;
+                // New audio: the old analysis no longer describes it, the mood playlists must not use it meanwhile.
+                if (d.AudioKey != key) stale.Add(s.SongId!);
+            }
+
+            if (version != null) pending.Add(new Candidate(s.SongId!, s.RelativePath, key));
+        }
+
+        if (stale.Count > 0)
+        {
+            foreach (var chunk in stale.Chunk(500))
+                await db.AudioAnalyses.Where(a => chunk.Contains(a.SongId)).ExecuteDeleteAsync(ct);
+            PublishCatalog();
         }
 
         // Analyses of songs that left the library. Not when most would go: an empty or half-mounted library (the share away)
