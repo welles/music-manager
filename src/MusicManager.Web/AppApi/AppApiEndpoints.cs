@@ -85,7 +85,7 @@ public static class AppApiEndpoints
             var snapshot = await catalog.GetAsync(ct);
             var user = await users.GetAsync(ct);
             var mapper = new AppMapper(user, await reports.OpenSongIdsAsync(ct));
-            var smart = SmartPlaylists.Every.Select(p => mapper.Smart(p, SmartPlaylists.Songs(p, snapshot, user), withSongs: false));
+            var smart = SmartPlaylists.Listed(snapshot, user).Select(x => mapper.Smart(x.Playlist, x.Songs, withSongs: false));
             var spotify = (await SubsonicEndpoints.SpotifyPlaylistsAsync(http.RequestServices, null, ct))
                 .Select(p => mapper.Spotify(p, SpotifyPlaylistIds.Songs(p, snapshot), withSongs: false));
             var own = (await playlists.ListAsync(ct)).Select(p => mapper.User(p, snapshot, withSongs: false));

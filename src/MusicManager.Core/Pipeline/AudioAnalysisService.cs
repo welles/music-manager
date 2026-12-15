@@ -1,0 +1,276 @@
+using System.Security.Cryptography;
+using System.Text;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using MusicManager.Core.Data;
+using MusicManager.Core.Services;
+
+namespace MusicManager.Core.Pipeline;
+
+/// <summary>State of the audio analysis of the library.</summary>
+/// <param name="Enabled">An analyzer service is configured.</param>
+/// <param name="Running">A pass is analyzing songs right now.</param>
+/// <param name="Progress">Songs done in the current pass.</param>
+/// <param name="Total">Songs the current pass analyzes.</param>
+/// <param name="Analyzed">Library songs with an analysis of the current version.</param>
+/// <param name="Failed">Library songs the analyzer could not read (tried again with new audio or a new version).</param>
+/// <param name="Songs">Library songs.</param>
+/// <param name="Error">Why the service cannot be used right now (unreachable); null when it works.</param>
+public sealed record AudioAnalysisState(bool Enabled, bool Running, int Progress, int Total, int Analyzed, int Failed, int Songs, string? Error);
+
+/// <summary>
+/// Analyzes the library songs in the background with the analyzer service (<see cref="AnalyzerClient"/>): moods, tempo and
+/// genres from the audio, stored in <see cref="AudioAnalysis"/>. A pass runs after the start and whenever the library index
+/// changed; it analyzes the songs that have no analysis yet, whose audio changed (new fingerprint) or whose analysis is of
+/// an older version, newest songs first. Only reads the files.
+/// </summary>
+public sealed class AudioAnalysisService(
+    IDbContextFactory<AppDbContext> dbFactory,
+    AnalyzerClient analyzer,
+    LibraryIndexer indexer,
+    SettingsService settingsService,
+    Storage storage,
+    PipelineNotifier notifier,
+    ILogger<AudioAnalysisService> logger) : BackgroundService
+{
+    private static readonly TimeSpan Idle = TimeSpan.FromMinutes(2);
+    private static readonly TimeSpan Retry = TimeSpan.FromMinutes(5);
+
+    private readonly SemaphoreSlim _trigger = new(0, 1);
+    private long _version;
+    private volatile bool _running;
+    private volatile string? _error;
+    private int _progress, _total;
+    private (int Analyzed, int Failed, int Songs) _counts;
+
+    /// <summary>Increases whenever analyses were stored; <see cref="Catalog.MediaCatalog"/> rebuilds with it.</summary>
+    public long Version => Interlocked.Read(ref _version);
+
+    public bool Enabled => analyzer.Enabled;
+
+    public AudioAnalysisState State =>
+        new(analyzer.Enabled, _running, _progress, _total, _counts.Analyzed, _counts.Failed, _counts.Songs, _error);
+
+    /// <summary>Starts a pass now instead of waiting for the next change of the library.</summary>
+    public void RunNow()
+    {
+        if (_trigger.CurrentCount == 0) _trigger.Release();
+    }
+
+    /// <summary>
+    /// Key of the audio a song's analysis belongs to: a hash of its fingerprint, so new tags or a move keep the analysis
+    /// and replaced audio gets a new one. Without a fingerprint (fingerprinting off or failed) size and time of the file
+    /// stand in. Null = the fingerprint is still being computed; wait for it.
+    /// </summary>
+    public static string? AudioKey(string? fingerprint, bool fingerprintFailed, bool fingerprinting, long size, DateTime modifiedUtc)
+    {
+        if (fingerprint != null)
+            return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(fingerprint)))[..32];
+        if (fingerprinting && !fingerprintFailed) return null;
+        return $"file:{size}:{modifiedUtc.Ticks}";
+    }
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        if (!analyzer.Enabled) return;
+        // Let the app start up and the index settle first.
+        await Task.Delay(TimeSpan.FromSeconds(30), stoppingToken);
+
+        long seenIndex = -1;
+        var requested = false;
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            var wait = Idle;
+            var index = indexer.Version;
+            if (index != seenIndex || requested)
+            {
+                try
+                {
+                    // Fully done (nothing left, service reachable): the next pass waits for a change of the library.
+                    if (await PassAsync(stoppingToken)) seenIndex = index;
+                    else wait = Retry;
+                }
+                catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
+                {
+                    logger.LogError(ex, "Audio analysis pass failed");
+                    wait = Retry;
+                }
+                finally
+                {
+                    notifier.Notify();
+                }
+            }
+
+            try
+            {
+                requested = await _trigger.WaitAsync(wait, stoppingToken);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+        }
+    }
+
+    private sealed record Candidate(string SongId, string RelativePath, string AudioKey);
+
+    /// <summary>One pass over the library; false when it stopped early because the service is unavailable.</summary>
+    internal async Task<bool> PassAsync(CancellationToken ct)
+    {
+        string version;
+        try
+        {
+            version = await analyzer.GetVersionAsync(ct);
+            _error = null;
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            if (_error == null) logger.LogWarning("Audio analysis service unreachable: {Message}", ex.Message);
+            _error = $"Audioanalyse nicht erreichbar: {ex.Message}";
+            await CountAsync(null, ct);
+            return false;
+        }
+
+        var pending = await PendingAsync(version, ct);
+        await CountAsync(version, ct);
+        if (pending.Count == 0) return true;
+
+        _total = pending.Count;
+        _progress = 0;
+        _running = true;
+        notifier.Notify();
+        logger.LogInformation("Audio analysis: {Count} songs to analyze (version {Version})", pending.Count, version);
+
+        var started = DateTime.UtcNow;
+        var batch = new List<AudioAnalysis>();
+        try
+        {
+            foreach (var song in pending)
+            {
+                ct.ThrowIfCancellationRequested();
+                var analysis = new AudioAnalysis { SongId = song.SongId, AudioKey = song.AudioKey, Version = version, AnalyzedAt = DateTimeOffset.UtcNow };
+                try
+                {
+                    var r = await analyzer.AnalyzeAsync(storage.LibraryPath(song.RelativePath), ct);
+                    Fill(analysis, r);
+                }
+                catch (Exception ex) when (ex is AnalyzerFileException or FileNotFoundException or DirectoryNotFoundException)
+                {
+                    // The file itself is the problem (damaged, gone since the index read it): remembered, not tried every pass.
+                    logger.LogWarning("Could not analyze {Path}: {Message}", song.RelativePath, ex.Message);
+                    analysis.Error = ex.Message;
+                }
+                catch (Exception ex) when (!ct.IsCancellationRequested)
+                {
+                    // The service went away: keep what is done and try again later.
+                    logger.LogWarning("Audio analysis stopped: {Message}", ex.Message);
+                    _error = $"Audioanalyse nicht erreichbar: {ex.Message}";
+                    return false;
+                }
+
+                batch.Add(analysis);
+                _progress++;
+                // Saved in small batches, so the playlists fill up while the first pass runs and a restart loses little.
+                if (batch.Count >= 25 || DateTime.UtcNow - started > TimeSpan.FromMinutes(1))
+                {
+                    await SaveAsync(batch, ct);
+                    started = DateTime.UtcNow;
+                }
+                notifier.Notify();
+            }
+        }
+        finally
+        {
+            if (batch.Count > 0) await SaveAsync(batch, CancellationToken.None);
+            await CountAsync(version, CancellationToken.None);
+            _running = false;
+        }
+
+        logger.LogInformation("Audio analysis: {Count} songs analyzed", _progress);
+        return true;
+    }
+
+    internal static void Fill(AudioAnalysis a, AnalyzerResult r)
+    {
+        a.Error = null;
+        a.Bpm = r.Bpm;
+        a.Happy = r.Happy;
+        a.Sad = r.Sad;
+        a.Relaxed = r.Relaxed;
+        a.Aggressive = r.Aggressive;
+        a.Party = r.Party;
+        a.Danceable = r.Danceable;
+        a.Voice = r.Voice;
+        a.Acoustic = r.Acoustic;
+        a.Electronic = r.Electronic;
+        a.Approachability = r.Approachability;
+        a.Engagement = r.Engagement;
+        a.Genres = r.Genres;
+    }
+
+    private async Task<List<Candidate>> PendingAsync(string version, CancellationToken ct)
+    {
+        var settings = await settingsService.GetAsync(ct);
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var songs = await db.Library.AsNoTracking().Where(e => e.SongId != null)
+            .OrderByDescending(e => e.AddedAt).ThenByDescending(e => e.Id)
+            .Select(e => new { e.SongId, e.RelativePath, e.Fingerprint, e.FingerprintFailed, e.FileSize, e.FileModifiedUtc })
+            .ToListAsync(ct);
+        var done = await db.AudioAnalyses.AsNoTracking().Select(a => new { a.SongId, a.AudioKey, a.Version })
+            .ToDictionaryAsync(a => a.SongId, ct);
+
+        var pending = new List<Candidate>();
+        foreach (var s in songs)
+        {
+            var key = AudioKey(s.Fingerprint, s.FingerprintFailed, settings.LibraryFingerprinting, s.FileSize, s.FileModifiedUtc);
+            if (key == null) continue;
+            if (done.TryGetValue(s.SongId!, out var d) && d.AudioKey == key && d.Version == version) continue;
+            pending.Add(new Candidate(s.SongId!, s.RelativePath, key));
+        }
+
+        // Analyses of songs that left the library.
+        var gone = done.Keys.Except(songs.Select(s => s.SongId!)).ToList();
+        if (gone.Count > 0)
+        {
+            foreach (var chunk in gone.Chunk(500))
+                await db.AudioAnalyses.Where(a => chunk.Contains(a.SongId)).ExecuteDeleteAsync(ct);
+            Interlocked.Increment(ref _version);
+        }
+
+        return pending;
+    }
+
+    private async Task SaveAsync(List<AudioAnalysis> batch, CancellationToken ct)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var ids = batch.Select(a => a.SongId).ToList();
+        var existing = await db.AudioAnalyses.Where(a => ids.Contains(a.SongId)).ToDictionaryAsync(a => a.SongId, ct);
+        foreach (var a in batch)
+        {
+            if (existing.TryGetValue(a.SongId, out var old)) db.Entry(old).CurrentValues.SetValues(a);
+            else db.AudioAnalyses.Add(a);
+        }
+
+        await db.SaveChangesAsync(ct);
+        batch.Clear();
+        Interlocked.Increment(ref _version);
+    }
+
+    private async Task CountAsync(string? version, CancellationToken ct)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var songs = await db.Library.CountAsync(e => e.SongId != null, ct);
+        var current = version == null ? db.AudioAnalyses : db.AudioAnalyses.Where(a => a.Version == version);
+        var analyzed = await current.CountAsync(a => a.Error == null, ct);
+        var failed = await current.CountAsync(a => a.Error != null, ct);
+        _counts = (analyzed, failed, songs);
+    }
+
+    /// <summary>The analysis of a song, if there is one without error.</summary>
+    public async Task<AudioAnalysis?> GetAsync(string songId, CancellationToken ct = default)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        return await db.AudioAnalyses.AsNoTracking().FirstOrDefaultAsync(a => a.SongId == songId && a.Error == null, ct);
+    }
+}

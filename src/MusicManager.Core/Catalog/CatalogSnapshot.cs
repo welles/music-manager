@@ -52,6 +52,9 @@ public sealed class CatalogSong
     public string? Isrc { get; init; }
     public DateTimeOffset AddedAt { get; init; }
 
+    /// <summary>Moods, tempo and genres from the audio analysis; null = not analyzed (yet).</summary>
+    public AudioAnalysis? Audio { get; init; }
+
     /// <summary>File extension without the dot, lower case.</summary>
     public string Suffix => Path.GetExtension(RelativePath).TrimStart('.').ToLowerInvariant();
 
@@ -177,7 +180,8 @@ public sealed class CatalogSnapshot
         return Songs.Where(s => match(s.SearchText));
     }
 
-    public static CatalogSnapshot Build(IEnumerable<LibraryEntry> entries, long version)
+    /// <param name="analyses">Audio analyses by song ID (moods for the mood playlists); null = none.</param>
+    public static CatalogSnapshot Build(IEnumerable<LibraryEntry> entries, long version, IReadOnlyDictionary<string, AudioAnalysis>? analyses = null)
     {
         var rows = entries.Where(e => e.SongId != null).OrderBy(e => e.SongId, StringComparer.Ordinal).ToList();
         var artists = new ArtistResolver(rows);
@@ -214,6 +218,7 @@ public sealed class CatalogSnapshot
                 TrackNumber = e.TrackNumber, DiscNumber = e.DiscNumber, Duration = (int)Math.Round(e.DurationSeconds ?? 0),
                 BitrateKbps = e.BitrateKbps, Size = e.FileSize, FileModifiedUtc = e.FileModifiedUtc, HasCover = e.HasCover, MbRecordingId = e.MbRecordingId, MbTrackId = e.MbTrackId,
                 ReplayGain = e.ReplayGainTrackGain is { } gain ? new Model.ReplayGain(gain, e.ReplayGainTrackPeak ?? 1) : null,
+                Audio = analyses?.GetValueOrDefault(e.SongId!),
                 Isrc = e.Isrc, AddedAt = e.AddedAt ?? new DateTimeOffset(DateTime.SpecifyKind(e.FileModifiedUtc, DateTimeKind.Utc)),
                 SearchText = CatalogIds.NormalizeName($"{title} {displayArtist} {string.Join(" ", trackArtists.Select(a => a.Name))} {e.Album}"),
             };

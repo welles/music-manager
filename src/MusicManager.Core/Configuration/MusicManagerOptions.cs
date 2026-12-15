@@ -67,6 +67,13 @@ public sealed class MusicManagerOptions
     /// </summary>
     public string? AppApkPath { get; set; }
 
+    /// <summary>
+    /// Address of the audio analysis service (the image <c>ghcr.io/welles/music-manager-analyzer</c>, e.g.
+    /// <c>http://analyzer:8090</c>). With it the library is analyzed in the background: moods (the mood playlists), tempo and
+    /// genres from the audio. Empty = off.
+    /// </summary>
+    public string? AnalyzerUrl { get; set; }
+
     /// <summary>Last.fm API key (https://www.last.fm/api/account/create) – genre fallback when MusicBrainz has none.</summary>
     public string? LastFmApiKey { get; set; }
 

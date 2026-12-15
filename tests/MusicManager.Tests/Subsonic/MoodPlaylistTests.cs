@@ -1,0 +1,186 @@
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using MusicManager.Core.Catalog;
+using MusicManager.Core.Configuration;
+using MusicManager.Core.Data;
+using MusicManager.Core.Pipeline;
+using MusicManager.Core.Services;
+
+namespace MusicManager.Tests.Subsonic;
+
+/// <summary>Mood playlists from the audio analysis, and the background analysis of the library.</summary>
+public class MoodPlaylistTests
+{
+    private static LibraryEntry Song(int i) => new()
+    {
+        RelativePath = $"Artist/Album/{i:00}.m4a", SongId = $"tr-{i:00}", Title = $"Song {i:00}", Artist = "Artist", Artists = ["Artist"],
+        AlbumArtist = "Artist", AlbumArtists = ["Artist"], Album = "Album", TrackNumber = i, DurationSeconds = 100, FileSize = 1000,
+        AddedAt = DateTimeOffset.UtcNow, Fingerprint = $"fp-{i}",
+    };
+
+    private static AudioAnalysis Happy(string songId) => new()
+    {
+        SongId = songId, AudioKey = "k", Version = "1", Happy = 0.9, Sad = 0.05, Relaxed = 0.3, Aggressive = 0.1, Party = 0.5, Danceable = 0.6, Voice = 0.9,
+    };
+
+    private static AudioAnalysis Sad(string songId) => new()
+    {
+        SongId = songId, AudioKey = "k", Version = "1", Happy = 0.1, Sad = 0.9, Relaxed = 0.9, Aggressive = 0.01, Party = 0.05, Danceable = 0.2, Voice = 0.9,
+    };
+
+    [Fact]
+    public async Task AMoodPlaylistIsListedOnceEnoughSongsFitIt()
+    {
+        using var app = new SubsonicTestHost();
+        await using (var db = await app.Get<IDbContextFactory<AppDbContext>>().CreateDbContextAsync())
+        {
+            // 12 happy songs (enough for "Gute Laune"), 3 sad ones (too few for "Melancholisch"), one that failed.
+            db.AudioAnalyses.AddRange(Enumerable.Range(1, 12).Select(i => Happy($"tr-{i:00}")));
+            db.AudioAnalyses.AddRange(Enumerable.Range(13, 3).Select(i => Sad($"tr-{i:00}")));
+            db.AudioAnalyses.Add(new AudioAnalysis { SongId = "tr-16", AudioKey = "k", Version = "1", Happy = 1, Error = "damaged" });
+            await db.SaveChangesAsync();
+        }
+        await app.SeedAsync(Enumerable.Range(1, 20).Select(Song));
+
+        var playlists = (await app.CallAsync("getPlaylists")).GetProperty("playlists").GetProperty("playlist").EnumerateArray().ToList();
+        var names = playlists.Select(p => p.GetProperty("name").GetString()).ToList();
+
+        Assert.Equal(["Alle", "Noch nie gespielt", "Favoriten", "Gute Laune"], names);
+        var goodMood = playlists[3];
+        Assert.Equal(SmartPlaylists.Prefix + "stimmung-gute-laune", goodMood.GetProperty("id").GetString());
+        Assert.Equal(12, goodMood.GetProperty("songCount").GetInt32());
+        Assert.True(goodMood.GetProperty("readonly").GetBoolean());
+
+        // Not listed, but still reachable by its ID.
+        var sad = (await app.CallAsync("getPlaylist", $"id={SmartPlaylists.Prefix}stimmung-melancholisch")).GetProperty("playlist");
+        Assert.Equal(["tr-13", "tr-14", "tr-15"], sad.GetProperty("entry").EnumerateArray().Select(e => e.GetProperty("id").GetString()).Order());
+    }
+
+    [Fact]
+    public void EveryMoodHasACover()
+    {
+        foreach (var playlist in SmartPlaylists.MoodPlaylists)
+        {
+            var slug = playlist.Id[SmartPlaylists.Prefix.Length..];
+            var root = Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..");
+            Assert.True(File.Exists(Path.Combine(root, "src", "MusicManager.Web", "wwwroot", "playlist-covers", $"{slug}.png")), slug);
+            Assert.True(File.Exists(Path.Combine(root, "docs", "playlist-covers", $"{slug}.svg")), slug);
+        }
+    }
+
+    /// <summary>Answers like the analyzer service: a result per file, 422 for files named "broken".</summary>
+    private sealed class FakeAnalyzer : HttpMessageHandler
+    {
+        public string Version { get; set; } = "1";
+        public bool Down { get; set; }
+        public int Analyzed { get; private set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            if (Down) throw new HttpRequestException("connection refused");
+            if (request.RequestUri!.AbsolutePath == "/health") return Json(new { status = "ok", version = Version });
+
+            Assert.Equal("ext=m4a", request.RequestUri.Query.TrimStart('?'));
+            var body = Encoding.UTF8.GetString(await request.Content!.ReadAsByteArrayAsync(ct));
+            if (body == "broken") return Json(new { error = "cannot decode" }, HttpStatusCode.UnprocessableEntity);
+            Analyzed++;
+            return Json(new
+            {
+                version = Version, duration = 100, bpm = 128, happy = 0.9, sad = 0.1, relaxed = 0.2, aggressive = 0.1, party = 0.9, danceable = 0.95,
+                voice = 0.9, acoustic = 0.1, electronic = 0.8, approachability = 0.7, engagement = 0.8,
+                genres = new[] { new { name = "Electronic---House", score = 0.6 } },
+            });
+        }
+
+        private static HttpResponseMessage Json(object body, HttpStatusCode status = HttpStatusCode.OK) =>
+            new(status) { Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json") };
+    }
+
+    private static AudioAnalysisService Service(SubsonicTestHost app, FakeAnalyzer fake) =>
+        new(app.Get<IDbContextFactory<AppDbContext>>(),
+            new AnalyzerClient(new HttpClient(fake), Options.Create(new MusicManagerOptions { AnalyzerUrl = "http://analyzer:8090" })),
+            app.Get<LibraryIndexer>(), app.Get<SettingsService>(), app.Get<Storage>(), app.Get<PipelineNotifier>(),
+            NullLogger<AudioAnalysisService>.Instance);
+
+    private static async Task<Dictionary<string, AudioAnalysis>> AnalysesAsync(SubsonicTestHost app)
+    {
+        await using var db = await app.Get<IDbContextFactory<AppDbContext>>().CreateDbContextAsync();
+        return await db.AudioAnalyses.AsNoTracking().ToDictionaryAsync(a => a.SongId);
+    }
+
+    [Fact]
+    public async Task ThePassAnalyzesOnlyWhatIsNewOrChanged()
+    {
+        using var app = new SubsonicTestHost();
+        var songs = Enumerable.Range(1, 3).Select(Song).ToList();
+        await app.SeedAsync(songs);
+        foreach (var s in songs)
+        {
+            var path = Path.Combine(app.LibraryRoot, s.RelativePath);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            await File.WriteAllTextAsync(path, s.SongId == "tr-03" ? "broken" : "audio");
+        }
+
+        var fake = new FakeAnalyzer();
+        var service = Service(app, fake);
+
+        Assert.True(await service.PassAsync(CancellationToken.None));
+        var analyses = await AnalysesAsync(app);
+        Assert.Equal(2, fake.Analyzed);
+        Assert.Equal(3, analyses.Count);
+        Assert.Equal(128, analyses["tr-01"].Bpm);
+        Assert.Equal("Electronic---House", Assert.Single(analyses["tr-01"].Genres).Name);
+        Assert.Equal("cannot decode", analyses["tr-03"].Error);
+        Assert.Equal(new AudioAnalysisState(true, false, 3, 3, 2, 1, 3, null), service.State);
+
+        // Nothing changed: nothing to do, the damaged file is not tried again.
+        Assert.True(await service.PassAsync(CancellationToken.None));
+        Assert.Equal(2, fake.Analyzed);
+
+        // New audio for tr-02 (new fingerprint) and tr-01 left the library.
+        await using (var db = await app.Get<IDbContextFactory<AppDbContext>>().CreateDbContextAsync())
+        {
+            await db.Library.Where(e => e.SongId == "tr-02").ExecuteUpdateAsync(u => u.SetProperty(e => e.Fingerprint, "fp-new"));
+            await db.Library.Where(e => e.SongId == "tr-01").ExecuteDeleteAsync();
+        }
+
+        Assert.True(await service.PassAsync(CancellationToken.None));
+        analyses = await AnalysesAsync(app);
+        Assert.Equal(3, fake.Analyzed);
+        Assert.Equal(["tr-02", "tr-03"], analyses.Keys.Order());
+
+        // A new analysis version analyzes everything again, the damaged file included.
+        fake.Version = "2";
+        Assert.True(await service.PassAsync(CancellationToken.None));
+        Assert.Equal(4, fake.Analyzed);
+        Assert.All((await AnalysesAsync(app)).Values, a => Assert.Equal("2", a.Version));
+    }
+
+    [Fact]
+    public async Task AnUnreachableServiceIsReportedAndNothingIsStored()
+    {
+        using var app = new SubsonicTestHost();
+        await app.SeedAsync([Song(1)]);
+        var service = Service(app, new FakeAnalyzer { Down = true });
+
+        Assert.False(await service.PassAsync(CancellationToken.None));
+        Assert.StartsWith("Audioanalyse nicht erreichbar", service.State.Error);
+        Assert.Empty(await AnalysesAsync(app));
+    }
+
+    [Fact]
+    public void TheAudioKeyFollowsTheFingerprint()
+    {
+        var now = DateTime.UtcNow;
+        Assert.Equal(AudioAnalysisService.AudioKey("fp", false, true, 1, now), AudioAnalysisService.AudioKey("fp", false, true, 2, now.AddDays(1)));
+        Assert.NotEqual(AudioAnalysisService.AudioKey("fp", false, true, 1, now), AudioAnalysisService.AudioKey("fp2", false, true, 1, now));
+        // Being fingerprinted: wait. Fingerprinting off or failed: the file stands in.
+        Assert.Null(AudioAnalysisService.AudioKey(null, false, true, 1, now));
+        Assert.Equal($"file:1:{now.Ticks}", AudioAnalysisService.AudioKey(null, true, true, 1, now));
+        Assert.Equal($"file:1:{now.Ticks}", AudioAnalysisService.AudioKey(null, false, false, 1, now));
+    }
+}
