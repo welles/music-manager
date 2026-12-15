@@ -107,7 +107,7 @@ fun ReportsScreen(
     // The Spotify button only with a connected account; the server says when the login lacks the right to save.
     val spotify by produceState(false, api) {
         value = try {
-            api.spotify().account != null
+            api.spotifyAccount().account != null
         } catch (_: ApiException) {
             false
         }

@@ -515,6 +515,9 @@ public sealed class SpotifyPlaylistTests : IDisposable
         var client = _host.CreateClient();
         client.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", SubsonicTestHost.AppKey);
 
+        var state = JsonDocument.Parse(await client.GetStringAsync("/api/v1/spotify/account")).RootElement;
+        Assert.True(state.GetProperty("account").GetProperty("canSaveLikedSongs").GetBoolean());
+
         var response = await client.PostAsync($"/api/v1/reports/{report.Id}/spotify-like", null);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);

@@ -337,6 +337,12 @@ join – and created again if it was deleted on Spotify. This needs the permissi
 playlists (`playlist-modify-private`), the liked songs `user-library-read`; a login from before they
 were asked for has to connect again (the chosen playlists and settings stay).
 
+On the *Meldungen* page (web and app) **"Spotify-Lieblingssong"** adds a reported song to the liked
+songs on Spotify, e.g. as a list of songs to download (again). It is looked up by ISRC, else by title
+and artist (same title, a common artist, the closest length); a song no longer in the library goes by
+the title and artist it was reported with. This needs `user-library-modify`; the *Playlists* page
+asks an older login to connect again.
+
 Each has its own cover (`getCoverArt` with the playlist's ID; pictures in
 `src/MusicManager.Web/wwwroot/playlist-covers`, SVG sources in `docs/playlist-covers`). Each load of
 one of them writes a log line (`Smart playlist … loaded by …`). Playlists created in a client stay

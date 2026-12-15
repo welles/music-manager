@@ -547,6 +547,10 @@ data class SpotifyPlaylist(
     val syncError: String? = null,
 )
 
+/** Whether Spotify is set up and which account is connected, without the playlists. */
+@Serializable
+data class SpotifyAccountState(val configured: Boolean = false, val account: SpotifyAccount? = null)
+
 @Serializable
 data class SpotifyOverview(
     val configured: Boolean = false,
