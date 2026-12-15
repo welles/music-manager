@@ -7,7 +7,8 @@ using MusicManager.Core.Services;
 namespace MusicManager.Web.AppApi;
 
 public sealed record SpotifyAccountDto(
-    string UserId, string? DisplayName, bool CanWritePlaylists, bool CanReadLikedSongs, bool MissingPlaylistEnabled, string? MissingPlaylistId);
+    string UserId, string? DisplayName, bool CanWritePlaylists, bool CanReadLikedSongs, bool MissingPlaylistEnabled, string? MissingPlaylistId,
+    bool CanSaveLikedSongs);
 
 public sealed record SpotifySyncDto(bool Running, string? Current, DateTimeOffset? LastRun);
 
@@ -55,7 +56,7 @@ public static class AppSpotifyEndpoints
             return AppApiEndpoints.Json(new SpotifyOverviewDto(
                 spotify.IsConfigured,
                 account == null ? null : new SpotifyAccountDto(account.UserId, account.DisplayName, account.CanWritePlaylists, account.CanReadLikedSongs,
-                    account.MissingPlaylistEnabled, account.MissingPlaylistId),
+                    account.MissingPlaylistEnabled, account.MissingPlaylistId, account.CanSaveLikedSongs),
                 new SpotifySyncDto(sync.State.Running, sync.State.Current, sync.State.LastRun),
                 missing == null ? null : new SpotifyMissingDto(missing.Count, missing.Error, missing.At),
                 SpotifyPlaylistSync.MissingPlaylistName,

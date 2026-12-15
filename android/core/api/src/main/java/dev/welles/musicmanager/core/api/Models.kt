@@ -207,6 +207,10 @@ data class ReportItem(
 @Serializable
 data class TrashResult(val moved: Int, val errors: List<String> = emptyList())
 
+/** The Spotify track a reported song was added to the liked songs as; [alreadyLiked]: it was there before. */
+@Serializable
+data class SpotifyLike(val trackId: String, val title: String, val artist: String = "", val alreadyLiked: Boolean = false)
+
 @Serializable
 internal data class ReportChange(val note: String? = null, val resolved: Boolean? = null)
 
@@ -518,6 +522,8 @@ data class SpotifyAccount(
     val canReadLikedSongs: Boolean = false,
     val missingPlaylistEnabled: Boolean = false,
     val missingPlaylistId: String? = null,
+    /** The login may add to the liked songs (the button of reported songs); older logins need connecting again. */
+    val canSaveLikedSongs: Boolean = false,
 )
 
 @Serializable

@@ -36,9 +36,9 @@ public sealed class SpotifyUserClient(HttpClient http, IOptions<MusicManagerOpti
 {
     /// <summary>
     /// Reading own and collaborative playlists and the liked songs, writing private playlists (the playlist of missing
-    /// tracks).
+    /// tracks), adding to the liked songs (the button of reported songs).
     /// </summary>
-    public const string Scopes = "playlist-read-private playlist-read-collaborative playlist-modify-private user-library-read";
+    public const string Scopes = "playlist-read-private playlist-read-collaborative playlist-modify-private user-library-read user-library-modify";
 
     /// <summary>Stands for the liked songs ("Lieblingssongs"), which Spotify keeps as saved tracks, not as a playlist.</summary>
     public const string LikedSongsId = "liked-songs";
@@ -203,6 +203,27 @@ public sealed class SpotifyUserClient(HttpClient http, IOptions<MusicManagerOpti
             (await SendAsync(HttpMethod.Post, url, new { uris = block }, ct)).Dispose();
     }
 
+    /// <summary>Tracks Spotify finds for <paramref name="query"/> (field filters such as <c>isrc:</c>, <c>track:</c>, <c>artist:</c>); at most 10.</summary>
+    public async Task<List<SpotifyTrackInfo>> SearchTracksAsync(string query, CancellationToken ct = default)
+    {
+        using var doc = await GetAsync($"{ApiBase}/search?type=track&limit=10&q={Uri.EscapeDataString(query)}", ct);
+        if (!doc.RootElement.TryGetProperty("tracks", out var tracks) || !tracks.TryGetProperty("items", out var items) || items.ValueKind != JsonValueKind.Array)
+            return [];
+        // Search lists the tracks themselves, not wrapped in items as playlists do.
+        return items.EnumerateArray().Select(ParseTrack).OfType<SpotifyTrackInfo>().ToList();
+    }
+
+    /// <summary>Whether the track is among the liked songs (needs <c>user-library-read</c>).</summary>
+    public async Task<bool> IsLikedAsync(string trackId, CancellationToken ct = default)
+    {
+        using var doc = await GetAsync($"{ApiBase}/me/library/contains?uris={Uri.EscapeDataString($"spotify:track:{trackId}")}", ct);
+        return doc.RootElement.ValueKind == JsonValueKind.Array && doc.RootElement.EnumerateArray().FirstOrDefault().ValueKind == JsonValueKind.True;
+    }
+
+    /// <summary>Adds the track to the liked songs (needs <c>user-library-modify</c>; since February 2026 <c>PUT /me/library</c>).</summary>
+    public async Task LikeAsync(string trackId, CancellationToken ct = default) =>
+        (await SendAsync(HttpMethod.Put, $"{ApiBase}/me/library?uris={Uri.EscapeDataString($"spotify:track:{trackId}")}", null, ct)).Dispose();
+
     // ---- Parsing (old and new field names: since February 2026 "items" replaces "tracks", "item" replaces "track") ----
 
     internal static SpotifyPlaylistInfo ParsePlaylist(JsonElement p)
@@ -238,24 +259,30 @@ public sealed class SpotifyUserClient(HttpClient http, IOptions<MusicManagerOpti
             var track = entry.TryGetProperty("item", out var i) && i.ValueKind == JsonValueKind.Object ? i
                 : entry.TryGetProperty("track", out var t) && t.ValueKind == JsonValueKind.Object ? t
                 : default;
-            if (track.ValueKind != JsonValueKind.Object) continue; // removed from Spotify
-            if (Str(track, "type") is { } type && type != "track") continue; // podcast episode
-            if (track.TryGetProperty("is_local", out var local) && local.ValueKind == JsonValueKind.True) continue; // a file on someone's computer
-
-            var artists = track.TryGetProperty("artists", out var a) && a.ValueKind == JsonValueKind.Array
-                ? a.EnumerateArray().Select(x => Str(x, "name")).OfType<string>().ToList()
-                : [];
-            var album = track.TryGetProperty("album", out var al) && al.ValueKind == JsonValueKind.Object ? al : default;
-            var isrc = track.TryGetProperty("external_ids", out var ids) && ids.ValueKind == JsonValueKind.Object ? Str(ids, "isrc") : null;
-            yield return new SpotifyTrackInfo(
-                Str(track, "id"),
-                Str(track, "name") ?? "",
-                artists,
-                album.ValueKind == JsonValueKind.Object ? Str(album, "name") : null,
-                track.TryGetProperty("duration_ms", out var ms) && ms.TryGetInt32(out var d) ? d : null,
-                isrc?.Trim().ToUpperInvariant(),
-                album.ValueKind == JsonValueKind.Object ? FirstImage(album) : null);
+            if (ParseTrack(track) is { } parsed) yield return parsed;
         }
+    }
+
+    /// <summary>A track object; null for one removed from Spotify, a podcast episode or a local file.</summary>
+    private static SpotifyTrackInfo? ParseTrack(JsonElement track)
+    {
+        if (track.ValueKind != JsonValueKind.Object) return null; // removed from Spotify
+        if (Str(track, "type") is { } type && type != "track") return null; // podcast episode
+        if (track.TryGetProperty("is_local", out var local) && local.ValueKind == JsonValueKind.True) return null; // a file on someone's computer
+
+        var artists = track.TryGetProperty("artists", out var a) && a.ValueKind == JsonValueKind.Array
+            ? a.EnumerateArray().Select(x => Str(x, "name")).OfType<string>().ToList()
+            : [];
+        var album = track.TryGetProperty("album", out var al) && al.ValueKind == JsonValueKind.Object ? al : default;
+        var isrc = track.TryGetProperty("external_ids", out var ids) && ids.ValueKind == JsonValueKind.Object ? Str(ids, "isrc") : null;
+        return new SpotifyTrackInfo(
+            Str(track, "id"),
+            Str(track, "name") ?? "",
+            artists,
+            album.ValueKind == JsonValueKind.Object ? Str(album, "name") : null,
+            track.TryGetProperty("duration_ms", out var ms) && ms.TryGetInt32(out var d) ? d : null,
+            isrc?.Trim().ToUpperInvariant(),
+            album.ValueKind == JsonValueKind.Object ? FirstImage(album) : null);
     }
 
     private static string? FirstImage(JsonElement e) =>

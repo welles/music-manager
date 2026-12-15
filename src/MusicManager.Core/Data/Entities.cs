@@ -546,6 +546,8 @@ public sealed class SpotifyAccount
     public bool CanWritePlaylists => (Scopes ?? "").Split(' ').Contains("playlist-modify-private");
 
     public bool CanReadLikedSongs => (Scopes ?? "").Split(' ').Contains("user-library-read");
+
+    public bool CanSaveLikedSongs => (Scopes ?? "").Split(' ').Contains("user-library-modify");
 }
 
 /// <summary>

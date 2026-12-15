@@ -66,6 +66,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<MediaCatalog>();
         services.AddSingleton<UserDataStore>();
         services.AddSingleton<SongReportService>();
+        services.AddSingleton<SpotifyLikes>();
         services.AddSingleton<PlayHistoryService>();
         services.AddSingleton<PlaylistStore>();
         services.AddSingleton<RetagService>();

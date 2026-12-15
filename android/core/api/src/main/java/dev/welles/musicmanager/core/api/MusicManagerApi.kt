@@ -276,6 +276,10 @@ class MusicManagerApi(private val client: OkHttpClient, private val config: () -
         send(Request.Builder().url(url("reports/$id")).patch(body(ReportChange(note, resolved))).build())
     }
 
+    /** Adds the reported song to the liked songs on Spotify; the server looks it up there first. */
+    suspend fun likeOnSpotify(reportId: Int): SpotifyLike =
+        decode(send(Request.Builder().url(url("reports/$reportId/spotify-like")).post(EMPTY).build(), longReadMs = LONG_MS))
+
     /** Deletes a report altogether (not just the last time it was reported). */
     suspend fun deleteReport(id: Int) {
         send(Request.Builder().url(url("reports/$id/all")).delete().build())
