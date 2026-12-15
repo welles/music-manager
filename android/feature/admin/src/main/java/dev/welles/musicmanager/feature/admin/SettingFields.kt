@@ -109,6 +109,7 @@ val settingSections = listOf(
             SettingField.Switch("useArtistGenres", "Künstler-Genres als Ersatz"),
             SettingField.Switch("keepOriginalGenres", "Vorhandene Genres behalten"),
             SettingField.Switch("aiGenreCheck", "KI prüft Künstler-Genres", needs = Needs.Anthropic),
+            SettingField.Switch("useAudioGenres", "Audioanalyse als Ersatz", help = "Genres aus dem Ton, wenn keine Quelle welche hat"),
             SettingField.Switch("aiGenreSuggestions", "Testballon: KI schlägt Genres vor, wenn nichts gefunden wird", needs = Needs.Anthropic),
             SettingField.Whole("maxGenres", "Max. Genres", min = 0),
             SettingField.Whole("minGenreUsagePercent", "Mindestanteil %", 0, 100, help = "vom stärksten Genre"),

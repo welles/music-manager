@@ -15,6 +15,7 @@ namespace MusicManager.Core.Pipeline;
 /// <item>MusicBrainz genres of the credited artists – medium when Claude confirmed them, otherwise low,</item>
 /// <item>the genres already in the file – with their recorded origin, otherwise medium,</item>
 /// <item>Last.fm tags of the main artist by MusicBrainz ID – low; Claude drops tags of a namesake,</item>
+/// <item>genres the audio analysis recognized (<see cref="Request.AudioGenres"/>) – low,</item>
 /// <item>trial: genres Claude knows for the song – very low.</item>
 /// </list>
 /// Spelling is unified at the end (<see cref="GenreRules.Finish"/>).
@@ -32,7 +33,8 @@ public sealed class GenreService(MusicBrainzService musicBrainz, LastFmClient la
         IReadOnlyList<string> Existing,
         IReadOnlyList<string>? ArtistMbids = null,
         string? ExistingOrigin = null,
-        string? Year = null);
+        string? Year = null,
+        Func<CancellationToken, Task<IReadOnlyList<AudioGenre>?>>? AudioGenres = null);
 
     /// <param name="Origin">Value for <see cref="GenreOrigin.Marker"/>; null without genres.</param>
     /// <param name="Note">What happened, for the file's history (e.g. why Claude dropped genres).</param>
@@ -111,7 +113,24 @@ public sealed class GenreService(MusicBrainzService musicBrainz, LastFmClient la
             }
         }
 
-        // 6. Trial: Claude's own knowledge, only genres MusicBrainz knows.
+        // 6. The audio itself: genres the analysis recognized, only names MusicBrainz knows.
+        if (settings.UseAudioGenres && r.AudioGenres != null)
+        {
+            IReadOnlyList<AudioGenre>? recognized = null;
+            try
+            {
+                recognized = await r.AudioGenres(ct);
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                notes.Add($"Audioanalyse fehlgeschlagen: {ex.Message}");
+            }
+
+            if (recognized is { Count: > 0 } && await FromAudioAsync(recognized, settings, ct) is { } fromAudio)
+                return fromAudio with { Note = Note(null) };
+        }
+
+        // 7. Trial: Claude's own knowledge, only genres MusicBrainz knows.
         if (settings.AiGenreSuggestions && ai.IsConfigured && !string.IsNullOrWhiteSpace(r.Artist)
             && await TryAiAsync(() => ai.SuggestGenresAsync(song, settings, ct), "KI-Genrevorschlag") is (true, var suggestion))
         {
@@ -164,6 +183,16 @@ public sealed class GenreService(MusicBrainzService musicBrainz, LastFmClient la
                 notes.Add($"KI hat {string.Join(", ", dropped)} aus {GenreOrigin.SourceLabel(source)} verworfen: {verdict.Reason}");
             return verdict.Genres.Count > 0 ? (verdict.Genres, true) : null;
         }
+    }
+
+    /// <summary>Genres from the genres the audio analysis recognized (only names MusicBrainz knows); null = none fit.</summary>
+    public async Task<Result?> FromAudioAsync(IReadOnlyList<AudioGenre> recognized, AppSettings settings, CancellationToken ct)
+    {
+        var known = await musicBrainz.GetGenreNamesAsync(ct);
+        var picked = GenreRules.Select(GenreRules.AudioVotes(recognized, known), settings);
+        return picked.Count > 0
+            ? new Result(GenreRules.Finish(picked, settings), GenreOrigin.Format(GenreOrigin.Audio, GenreConfidence.Low))
+            : null;
     }
 
     private static Dictionary<string, double> LastFmVotes(IEnumerable<KeyValuePair<string, int>> tags, HashSet<string> known)

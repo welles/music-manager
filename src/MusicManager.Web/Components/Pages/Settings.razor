@@ -5,6 +5,7 @@
 @inject AlbumCoverService AlbumCovers
 @inject ImageSquareService SquareImages
 @inject ReplayGainService ReplayGains
+@inject AudioAnalysisService Analyzer
 @inject IDialogService Dialogs
 @inject PipelineNotifier Notifier
 @inject MusicManager.Web.AppApi.AppRelease AppRelease
@@ -158,6 +159,30 @@
                     }
                 </MudStack>
             </MudItem>
+            <MudItem xs="12">
+                <MudStack Row="true" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap" Spacing="3">
+                    <ActionButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Mood" OnClick="AnalyzeNow" Disabled="!_analysis.Enabled || _analysis.Running">
+                        Audioanalyse jetzt prüfen
+                    </ActionButton>
+                    @if (!_analysis.Enabled)
+                    {
+                        <MudText Typo="Typo.body2" Color="Color.Secondary">
+                            Keine Audioanalyse eingerichtet (MusicManager__AnalyzerUrl, Image ghcr.io/welles/music-manager-analyzer). Mit ihr bekommt jedes Lied Stimmungen, Tempo und Genres aus dem Ton; daraus entstehen die Stimmungs-Playlisten.
+                        </MudText>
+                    }
+                    else if (_analysis.Running)
+                    {
+                        <MudProgressLinear Value="_analysis.Progress" Max="Math.Max(_analysis.Total, 1)" Color="Color.Primary" Style="max-width:240px" />
+                        <MudText Typo="Typo.body2">Audioanalyse: @_analysis.Progress von @_analysis.Total Liedern</MudText>
+                    }
+                    else
+                    {
+                        <MudText Typo="Typo.body2" Color="@(_analysis.Error != null ? Color.Error : Color.Secondary)">
+                            @(_analysis.Error ?? $"Audioanalyse: {_analysis.Analyzed} von {_analysis.Songs} Liedern analysiert{(_analysis.Failed > 0 ? $", {_analysis.Failed} nicht lesbar" : "")}. Neue und geänderte Lieder werden im Hintergrund analysiert; Stimmungs-Playlisten erscheinen ab {MusicManager.Core.Catalog.SmartPlaylists.MinMoodSongs} passenden Liedern.")
+                        </MudText>
+                    }
+                </MudStack>
+            </MudItem>
         </MudGrid>
     </MudExpansionPanel>
 
@@ -166,7 +191,7 @@
             Die erste Quelle mit einem Ergebnis gewinnt: 1. MusicBrainz-Genres der Aufnahme (doppelt gewichtet) und des Releases,
             2. Last.fm-Tags des Titels, dann des Albums (nur Namen, die MusicBrainz als Genre kennt),
             3. MusicBrainz-Genres der Künstler, 4. die Genres, die schon in der Datei stehen,
-            5. Last.fm-Tags des Künstlers (nur über die MusicBrainz-ID), 6. Testballon: Vorschlag der KI.
+            5. Last.fm-Tags des Künstlers (nur über die MusicBrainz-ID), 6. Genres, die die Audioanalyse im Ton erkennt (nur Namen, die MusicBrainz kennt; „Neu taggen“ ergänzt sie bei Liedern ohne Genres), 7. Testballon: Vorschlag der KI.
             Künstler-Genres (3 und 5) prüft die KI und verwirft, was nicht zum Lied passt. Jede Datei bekommt die Herkunft
             und Belastbarkeit ihrer Genres (Tag MUSICMANAGER_GENRE_SOURCE); unsichere stehen in der Bibliothek unter „Genres unsicher“.
             Geschrieben wird in Titelschreibung wie „Drum And Bass“, Abkürzungen groß („UK Garage“).
@@ -177,6 +202,7 @@
             <MudItem xs="12" md="3"><MudSwitch @bind-Value="_s.UseArtistGenres" Color="Color.Primary" Label="Künstler-Genres als Ersatz" /></MudItem>
             <MudItem xs="12" md="3"><MudSwitch @bind-Value="_s.KeepOriginalGenres" Color="Color.Primary" Label="Vorhandene Genres behalten" /></MudItem>
             <MudItem xs="12" md="6"><MudSwitch @bind-Value="_s.AiGenreCheck" Color="Color.Primary" Label="KI prüft Künstler-Genres" Disabled="@string.IsNullOrWhiteSpace(Options.Value.AnthropicApiKey)" /></MudItem>
+            <MudItem xs="12" md="3"><MudSwitch @bind-Value="_s.UseAudioGenres" Color="Color.Primary" Label="Audioanalyse als Ersatz" Disabled="@string.IsNullOrWhiteSpace(Options.Value.AnalyzerUrl)" /></MudItem>
             <MudItem xs="12" md="6"><MudSwitch @bind-Value="_s.AiGenreSuggestions" Color="Color.Warning" Label="Testballon: KI schlägt Genres vor, wenn nichts gefunden wird" Disabled="@string.IsNullOrWhiteSpace(Options.Value.AnthropicApiKey)" /></MudItem>
             @if (string.IsNullOrWhiteSpace(Options.Value.LastFmApiKey))
             {
@@ -334,6 +360,7 @@
     private ReplayGainState _gain = new(false, 0, 0, 0, 0, 0);
     private bool _gainStarted;
     private int _gainMissing;
+    private AudioAnalysisState _analysis = new(false, false, 0, 0, 0, 0, 0, null);
 
     protected override async Task OnInitializedAsync()
     {
@@ -345,6 +372,7 @@
         _gainStarted = _gain.Running;
         _gainMissing = await ReplayGains.CountMissingAsync();
         Notifier.Changed += OnChanged;
+        _analysis = Analyzer.State;
         _s = await SettingsService.GetCopyAsync();
     }
 
@@ -353,7 +381,9 @@
         var state = AlbumCovers.State;
         var square = SquareImages.State;
         var gain = ReplayGains.State;
-        if (state == _covers && square == _square && gain == _gain) return;
+        var analysis = Analyzer.State;
+        if (state == _covers && square == _square && gain == _gain && analysis == _analysis) return;
+        _analysis = analysis;
         var gainFinished = _gain.Running && !gain.Running;
         _covers = state;
         _square = square;
@@ -388,6 +418,12 @@
         if (ReplayGains.Start()) _gainStarted = true;
         else Snackbar.Add("Die Lautstärke wird bereits gemessen", Severity.Info);
         _gain = ReplayGains.State;
+    }
+
+    private void AnalyzeNow()
+    {
+        Analyzer.RunNow();
+        Snackbar.Add("Die Audioanalyse prüft die Bibliothek", Severity.Info);
     }
 
     public void Dispose() => Notifier.Changed -= OnChanged;

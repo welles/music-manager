@@ -82,6 +82,30 @@ public static partial class GenreRules
             .ToList();
     }
 
+    /// <summary>
+    /// Votes from the genres the audio analysis recognized (Discogs "Genre---Style" with a score 0..1): each style with
+    /// its score, each genre ("Funk / Soul" counts as Funk and Soul) with the score of its best style, so the genre comes
+    /// along with its styles. Only names MusicBrainz knows as genres (<paramref name="known"/>, lower case) and styles
+    /// from <paramref name="minScore"/> on count.
+    /// </summary>
+    public static Dictionary<string, double> AudioVotes(IEnumerable<Model.AudioGenre> genres, IReadOnlySet<string> known, double minScore = 0.1)
+    {
+        var votes = new Dictionary<string, double>(StringComparer.Ordinal);
+        foreach (var g in genres.Where(g => g.Score >= minScore))
+        {
+            Vote(Key(g.Style), g.Score);
+            foreach (var parent in g.Parent.Split(" / ", StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+                Vote(Key(parent), g.Score);
+        }
+
+        return votes;
+
+        void Vote(string key, double score)
+        {
+            if (known.Contains(key) && score > votes.GetValueOrDefault(key)) votes[key] = score;
+        }
+    }
+
     /// <summary>Adds votes under their normalized key.</summary>
     public static void Add(Dictionary<string, double> target, IEnumerable<KeyValuePair<string, int>> votes, double weight = 1)
     {

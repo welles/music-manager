@@ -70,4 +70,16 @@ public class GenreAiFailureTests
         Assert.Empty(result.Genres);
         Assert.Contains("KI-Genrevorschlag fehlgeschlagen", result.Note);
     }
+
+    [Fact]
+    public async Task AFailedAudioAnalysisLeavesTheFileWithoutGenres()
+    {
+        var (service, _) = Create();
+        var request = Request() with { AudioGenres = _ => throw new HttpRequestException("connection refused") };
+
+        var result = await service.ResolveAsync(request, new AppSettings(), CancellationToken.None);
+
+        Assert.Empty(result.Genres);
+        Assert.Contains("Audioanalyse fehlgeschlagen: connection refused", result.Note);
+    }
 }

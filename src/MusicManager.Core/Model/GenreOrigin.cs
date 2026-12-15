@@ -30,6 +30,7 @@ public static class GenreOrigin
     public const string MusicBrainzArtist = "musicbrainz-artist";
     public const string Existing = "existing";
     public const string LastFmArtist = "lastfm-artist";
+    public const string Audio = "audio";
     public const string Ai = "ai";
     public const string Given = "given";
 
@@ -51,6 +52,7 @@ public static class GenreOrigin
         MusicBrainzArtist => "MusicBrainz (Künstler)",
         Existing => "vorhandene Tags",
         LastFmArtist => "Last.fm (Künstler)",
+        Audio => "Audioanalyse",
         Ai => "KI-Vorschlag",
         Given => "Quelle/Eingabe",
         _ => source,
