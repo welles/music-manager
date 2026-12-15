@@ -286,6 +286,24 @@ public class MoodPlaylistTests
     }
 
     [Fact]
+    public async Task AnEmptiedLibraryKeepsTheAnalyses()
+    {
+        using var app = new SubsonicTestHost();
+        await using (var db = await app.Get<IDbContextFactory<AppDbContext>>().CreateDbContextAsync())
+        {
+            db.AudioAnalyses.AddRange(Enumerable.Range(1, 20).Select(i => Happy($"tr-{i:00}")));
+            await db.SaveChangesAsync();
+        }
+
+        // The share is away: the index is empty, and later only one song of twenty came back so far.
+        Assert.True(await Service(app, new FakeAnalyzer()).PassAsync(CancellationToken.None));
+        Assert.Equal(20, (await AnalysesAsync(app)).Count);
+        await app.SeedAsync([Song(1)]);
+        await Service(app, new FakeAnalyzer()).PassAsync(CancellationToken.None);
+        Assert.Equal(20, (await AnalysesAsync(app)).Count);
+    }
+
+    [Fact]
     public async Task AFileThatStaysUnreadableIsLeftOutAfterAFewPasses()
     {
         using var app = new SubsonicTestHost();
