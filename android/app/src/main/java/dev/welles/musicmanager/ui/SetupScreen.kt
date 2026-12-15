@@ -65,6 +65,8 @@ fun SetupScreen(container: AppContainer, onDone: () -> Unit) {
     var clientSecret by rememberSaveable { mutableStateOf("") }
     var loaded by rememberSaveable { mutableStateOf(false) }
     var checking by remember { mutableStateOf(false) }
+    // While the scanner or the clipboard is read: no second scan, paste or connection check meanwhile.
+    var reading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -130,28 +132,36 @@ fun SetupScreen(container: AppContainer, onDone: () -> Unit) {
                 style = MaterialTheme.typography.bodyMedium,
             )
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Button(enabled = !checking, onClick = {
+                Button(enabled = !checking && !reading, onClick = {
                     error = null
+                    reading = true
                     scope.launch {
                         val text = try {
-                            scanQrCode(context) ?: return@launch
+                            scanQrCode(context)
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
                             error = "QR-Scanner: ${e.message ?: e.javaClass.simpleName}"
-                            return@launch
+                            null
+                        } finally {
+                            reading = false
                         }
-                        useSetup(text, "Der QR-Code")
+                        if (text != null) useSetup(text, "Der QR-Code")
                     }
                 }) {
                     Icon(Icons.Outlined.QrCodeScanner, null, Modifier.size(ButtonDefaults.IconSize))
                     Text("QR-Code scannen", Modifier.padding(start = 8.dp))
                 }
-                OutlinedButton(enabled = !checking, onClick = {
+                OutlinedButton(enabled = !checking && !reading, onClick = {
                     error = null
+                    reading = true
                     scope.launch {
-                        val text = clipboard.getClipEntry()?.clipData?.takeIf { it.itemCount > 0 }
-                            ?.getItemAt(0)?.coerceToText(context)?.toString()
+                        val text = try {
+                            clipboard.getClipEntry()?.clipData?.takeIf { it.itemCount > 0 }
+                                ?.getItemAt(0)?.coerceToText(context)?.toString()
+                        } finally {
+                            reading = false
+                        }
                         useSetup(text, "Die Zwischenablage")
                     }
                 }) {
@@ -180,7 +190,7 @@ fun SetupScreen(container: AppContainer, onDone: () -> Unit) {
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Button(
-                    enabled = !checking && url.isNotBlank() && apiKey.isNotBlank(),
+                    enabled = !checking && !reading && url.isNotBlank() && apiKey.isNotBlank(),
                     onClick = { connect(ServerConfig(url, apiKey, clientId, clientSecret)) },
                 ) { Text("Verbinden") }
                 if (checking) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
