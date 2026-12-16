@@ -373,9 +373,13 @@
             { x => x.FileId, Id }, { x => x.Query, query }, { x => x.FileSeconds, _file.DurationSeconds },
             { x => x.SpotifyConfigured, External.SpotifyConfigured }, { x => x.Added, _file.ExternalMatches.Select(m => m.Key).ToHashSet() },
         };
+        var before = _file.ExternalMatches.Select(m => m.Key).ToHashSet();
         var dialog = await Dialogs.ShowAsync<ExternalSearchDialog>("Spotify/Deezer suchen", parameters,
             new DialogOptions { MaxWidth = MaxWidth.Medium, FullWidth = true });
-        if (await dialog.Result is { Canceled: false, Data: true }) _tab = 0;
+        // However the dialog was closed (button, Esc, backdrop): show the candidates only when something was added.
+        await dialog.Result;
+        await ReloadAsync();
+        if (_file?.ExternalMatches.Any(m => !before.Contains(m.Key)) == true) _tab = 0;
     }
 
     private async Task Retry()

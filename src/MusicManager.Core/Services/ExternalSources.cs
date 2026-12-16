@@ -466,6 +466,7 @@ public sealed class ExternalSourceService(
     /// <summary>One track of "spotify" or "deezer" with all its data (Deezer: contributors, album, label, genres), or null.</summary>
     public Task<ExternalMatch?> GetTrackAsync(string source, string id, CancellationToken ct) => source switch
     {
+        "spotify" when !spotify.IsConfigured => throw new InvalidOperationException("Spotify ist nicht eingerichtet (Client-ID und -Secret fehlen)"),
         "spotify" => spotify.GetTrackAsync(id, ct),
         "deezer" => deezer.GetTrackAsync(id, ct),
         _ => throw new ArgumentException($"Unbekannte Quelle: {source}", nameof(source)),
