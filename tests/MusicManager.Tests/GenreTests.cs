@@ -103,4 +103,45 @@ public class GenreOriginTests
         Assert.Equal(["Drum And Bass", "Electronic", "Funk", "Neo Soul", "Soul"],
             GenreRules.Finish(GenreRules.Select(votes, new AppSettings()), new AppSettings()));
     }
+
+    private static readonly HashSet<string> Known = ["hip hop", "boom bap", "electronic", "rock", "funk", "soul", "pop"];
+
+    [Fact]
+    public void WithoutASureStyleTheGenreOfAllStylesTogetherIsTaken()
+    {
+        // Seen in the library (Kai Straw – Slaughterhouse): no style reaches 10 %, Hip Hop together 47 %.
+        var recognized = new List<MusicManager.Core.Model.AudioGenre>
+        {
+            new("Hip Hop---Conscious", 0.098), new("Hip Hop---Jazzy Hip-Hop", 0.097), new("Electronic---Experimental", 0.08),
+            new("Hip Hop---Boom Bap", 0.07), new("Electronic---Downtempo", 0.07), new("Hip Hop---Instrumental", 0.06),
+            new("Hip Hop---Trip Hop", 0.05),
+        };
+
+        var votes = GenreRules.AudioVotes(recognized, Known);
+
+        // Only the genre, not its unsure styles, and not the weaker Electronic.
+        Assert.Equal(["hip hop"], votes.Keys);
+        Assert.Equal(0.375, votes["hip hop"], 3);
+        Assert.Equal(["Hip Hop"], GenreRules.Finish(GenreRules.Select(votes, new AppSettings()), new AppSettings()));
+    }
+
+    [Fact]
+    public void TheFallbackSkipsGenresMusicBrainzDoesNotKnowAndNeedsEnoughTogether()
+    {
+        // "Folk, World, & Country" is no MusicBrainz genre: the next one ("Funk / Soul", both) is taken.
+        var folk = new List<MusicManager.Core.Model.AudioGenre>
+        {
+            new("Folk, World, & Country---Folk", 0.095), new("Folk, World, & Country---Flamenco", 0.095), new("Folk, World, & Country---Fado", 0.095),
+            new("Folk, World, & Country---Raï", 0.095), new("Funk / Soul---Neo Soul", 0.095), new("Funk / Soul---Funk", 0.095),
+            new("Funk / Soul---Gospel", 0.09), new("Funk / Soul---Disco", 0.05), new("Rock---Pop Rock", 0.08),
+        };
+        Assert.Equal(["funk", "soul"], GenreRules.AudioVotes(folk, Known).Keys.Order());
+
+        // Spread over many genres, none reaches 30 % together: no genres.
+        var spread = new List<MusicManager.Core.Model.AudioGenre>
+        {
+            new("Rock---Alternative Rock", 0.07), new("Hip Hop---Trap", 0.06), new("Electronic---House", 0.05), new("Pop---K-pop", 0.05),
+        };
+        Assert.Empty(GenreRules.AudioVotes(spread, Known));
+    }
 }

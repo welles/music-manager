@@ -87,18 +87,39 @@ public static partial class GenreRules
     /// its score, each genre ("Funk / Soul" counts as Funk and Soul) with the score of its best style, so the genre comes
     /// along with its styles. Only names MusicBrainz knows as genres (<paramref name="known"/>, lower case) and styles
     /// from <paramref name="minScore"/> on count.
+    /// <para>
+    /// Fallback when no style is that sure (the model spreads over many similar styles): the genre whose styles add up to
+    /// at least <paramref name="minGenreScore"/>, alone (e.g. "Hip Hop" from Conscious 10 %, Jazzy Hip-Hop 10 %, Boom Bap 7 %,
+    /// …). The best genre MusicBrainz knows wins.
+    /// </para>
     /// </summary>
-    public static Dictionary<string, double> AudioVotes(IEnumerable<Model.AudioGenre> genres, IReadOnlySet<string> known, double minScore = 0.1)
+    public static Dictionary<string, double> AudioVotes(IEnumerable<Model.AudioGenre> genres, IReadOnlySet<string> known, double minScore = 0.1,
+        double minGenreScore = 0.3)
     {
+        var all = genres.ToList();
         var votes = new Dictionary<string, double>(StringComparer.Ordinal);
-        foreach (var g in genres.Where(g => g.Score >= minScore))
+        foreach (var g in all.Where(g => g.Score >= minScore))
         {
             Vote(Key(g.Style), g.Score);
-            foreach (var parent in g.Parent.Split(" / ", StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+            foreach (var parent in Parents(g))
                 Vote(Key(parent), g.Score);
         }
 
+        if (votes.Count > 0) return votes;
+
+        // Fallback: the genre of the styles taken together.
+        var byGenre = all.GroupBy(g => g.Parent).Select(x => (Genre: x.Key, Sample: x.First(), Score: x.Sum(g => g.Score)))
+            .Where(x => x.Score >= minGenreScore).OrderByDescending(x => x.Score);
+        foreach (var (_, sample, score) in byGenre)
+        {
+            foreach (var parent in Parents(sample))
+                Vote(Key(parent), score);
+            if (votes.Count > 0) break;
+        }
+
         return votes;
+
+        static string[] Parents(Model.AudioGenre g) => g.Parent.Split(" / ", StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
 
         void Vote(string key, double score)
         {

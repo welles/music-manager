@@ -390,7 +390,8 @@ Party, Zum Mitsingen, Workout, Volle Wucht, Düster, Chill, Lounge, Fokus, Zur R
 Akustisch, Melancholisch.
 
 The recognized genres are a **genre source** (*Einstellungen → Genres*, "Audioanalyse als Ersatz"):
-after the Last.fm artist tags and before the AI suggestion, only names MusicBrainz knows as genres,
+after the Last.fm artist tags and before the AI suggestion, only names MusicBrainz knows as genres: styles
+from 10 % on with their genre, else the genre whose styles add up to 30 % or more (just "Hip Hop", "Rock", …),
 origin `audio|low`. A new file is analyzed for this while it is tagged; "Neu taggen" gives songs
 without genres those of their stored analysis.
 
