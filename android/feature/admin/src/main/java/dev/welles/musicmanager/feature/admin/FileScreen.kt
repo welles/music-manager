@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.TravelExplore
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -92,6 +93,7 @@ fun FileScreen(
     var preview by remember { mutableStateOf<Pair<Choice, Tags?>?>(null) }
     var ask by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
     var search by remember { mutableStateOf(false) }
+    var externalSearch by remember { mutableStateOf(false) }
     var previewing by remember { mutableStateOf(false) }
     LifecycleResumeEffect(model) {
         model.refresh()
@@ -150,6 +152,7 @@ fun FileScreen(
                                 }
                             },
                             onSearch = { search = true },
+                            onSearchExternal = { externalSearch = true },
                             onManualTag = onManualTag,
                             onRetry = { run("Wird erneut verarbeitet") { api.retry(file.id) } },
                             onDiscard = {
@@ -246,6 +249,15 @@ fun FileScreen(
                     dismissButton = { TextButton(onClick = { preview = null }) { Text("Schließen") } },
                 )
             }
+            if (externalSearch) {
+                val tags = file.cleaned ?: file.original
+                ExternalSearchSheet(
+                    api, file.id, initialQuery = listOfNotNull(tags?.artist, tags?.title).filter { it.isNotBlank() }.joinToString(" "),
+                    alreadyAdded = file.externalMatches.map { it.key }.toSet(),
+                    onDismiss = { externalSearch = false },
+                    onAdded = { model.refresh() },
+                )
+            }
             if (search) {
                 ReleaseSearchSheet(
                     api, listOf(file.id), initialQuery = releaseQuery(file.cleaned ?: file.original),
@@ -282,7 +294,8 @@ private fun Header(file: FileDetail, api: MusicManagerApi, client: OkHttpClient,
 
 @Composable
 private fun Actions(
-    file: FileDetail, onApprove: () -> Unit, onSearch: () -> Unit, onManualTag: () -> Unit, onRetry: () -> Unit, onDiscard: () -> Unit,
+    file: FileDetail, onApprove: () -> Unit, onSearch: () -> Unit, onSearchExternal: () -> Unit, onManualTag: () -> Unit, onRetry: () -> Unit,
+    onDiscard: () -> Unit,
 ) {
     FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (file.canApprove) {
@@ -296,6 +309,14 @@ private fun Actions(
                 Icon(Icons.Default.Search, null, Modifier.size(ButtonDefaults.IconSize))
                 Text("Release suchen", Modifier.padding(start = 6.dp))
             }
+        }
+        if (file.open || file.filed) {
+            OutlinedButton(onClick = onSearchExternal) {
+                Icon(Icons.Default.TravelExplore, null, Modifier.size(ButtonDefaults.IconSize))
+                Text("Spotify/Deezer suchen", Modifier.padding(start = 6.dp))
+            }
+        }
+        if (file.open) {
             OutlinedButton(onClick = onManualTag) {
                 Icon(Icons.Default.Edit, null, Modifier.size(ButtonDefaults.IconSize))
                 Text("Manuell taggen", Modifier.padding(start = 6.dp))

@@ -72,6 +72,18 @@ public sealed class SpotifyClient(HttpClient http, IOptions<MusicManagerOptions>
         return [];
     }
 
+    /// <summary>Free text search as typed (field filters like <c>artist:</c> work too), at most 10 tracks.</summary>
+    public async Task<List<ExternalMatch>> SearchTextAsync(string query, CancellationToken ct)
+    {
+        if (!IsConfigured) return [];
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"https://api.spotify.com/v1/search?type=track&limit=10&q={Uri.EscapeDataString(query)}");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await TokenAsync(ct));
+        using var response = await http.SendAsync(request, ct);
+        if (!response.IsSuccessStatusCode) throw new HttpRequestException($"Spotify: HTTP {(int)response.StatusCode}");
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+        return doc.RootElement.GetProperty("tracks").GetProperty("items").EnumerateArray().Select(Map).ToList();
+    }
+
     /// <summary>Loads one track by its Spotify ID (e.g. from a URL in the file's tags).</summary>
     public async Task<ExternalMatch?> GetTrackAsync(string id, CancellationToken ct)
     {
@@ -133,9 +145,13 @@ public sealed class SpotifyClient(HttpClient http, IOptions<MusicManagerOptions>
 /// <summary>Deezer public API (no key). Track details add roles (Main/Featured), label and genres.</summary>
 public sealed class DeezerClient(HttpClient http, ILogger<DeezerClient> logger)
 {
-    public async Task<List<ExternalMatch>> SearchAsync(string? artist, string title, CancellationToken ct)
+    public Task<List<ExternalMatch>> SearchAsync(string? artist, string title, CancellationToken ct) =>
+        SearchTextAsync($"{artist} {title}".Trim(), 10, ct);
+
+    /// <summary>Free text search as typed (Deezer's filters like <c>artist:"…"</c> work too).</summary>
+    public async Task<List<ExternalMatch>> SearchTextAsync(string query, int limit, CancellationToken ct)
     {
-        var url = $"https://api.deezer.com/search?limit=10&q={Uri.EscapeDataString($"{artist} {title}".Trim())}";
+        var url = $"https://api.deezer.com/search?limit={limit}&q={Uri.EscapeDataString(query)}";
         using var doc = JsonDocument.Parse(await http.GetStringAsync(url, ct));
         if (doc.RootElement.TryGetProperty("error", out var err))
         {
@@ -423,6 +439,42 @@ public sealed class ExternalSourceService(
         await Run("Deezer", settings.DeezerEnabled, () => deezer.SearchAsync(artist, plainTitle, ct), m => deezer.DetailsAsync(m, ct));
         // On equal scores Deezer comes first: it distinguishes featured artists and adds label and genres.
         return (matches.OrderByDescending(m => m.Score).ThenBy(m => m.Source == "deezer" ? 0 : 1).ToList(), messages);
+    }
+
+    /// <summary>
+    /// Free search typed by the user in "spotify" or "deezer", rated against the file. A track link of that source
+    /// (open.spotify.com/track/…, deezer.com/track/…) loads just that track.
+    /// </summary>
+    public async Task<List<ExternalMatch>> SearchFreeAsync(string source, string query, TagSet? fileTags, string fallbackTitle, double? duration,
+        CancellationToken ct)
+    {
+        if (source == "spotify" && !spotify.IsConfigured) throw new InvalidOperationException("Spotify ist nicht eingerichtet (Client-ID und -Secret fehlen)");
+        var link = ExternalLinks.Find([new TagField("Suche", [query])]).FirstOrDefault(l => l.Source == source);
+        var found = link != null
+            ? (await GetTrackAsync(source, link.Id, ct) is { } track ? [track] : [])
+            : source switch
+            {
+                "spotify" => await spotify.SearchTextAsync(query, ct),
+                "deezer" => await deezer.SearchTextAsync(query, 25, ct),
+                _ => throw new ArgumentException($"Unbekannte Quelle: {source}", nameof(source)),
+            };
+        foreach (var m in found) m.Score = RateFor(m, fileTags, fallbackTitle, duration);
+        return found;
+    }
+
+    /// <summary>One track of "spotify" or "deezer" with all its data (Deezer: contributors, album, label, genres), or null.</summary>
+    public Task<ExternalMatch?> GetTrackAsync(string source, string id, CancellationToken ct) => source switch
+    {
+        "spotify" => spotify.GetTrackAsync(id, ct),
+        "deezer" => deezer.GetTrackAsync(id, ct),
+        _ => throw new ArgumentException($"Unbekannte Quelle: {source}", nameof(source)),
+    };
+
+    /// <summary><see cref="Rate"/> against the file's tags as the automatic search uses them; without a title the file name.</summary>
+    public static double RateFor(ExternalMatch m, TagSet? fileTags, string fallbackTitle, double? duration)
+    {
+        var (plainTitle, _) = TaggingRules.ExtractFeatures(string.IsNullOrWhiteSpace(fileTags?.Title) ? fallbackTitle : fileTags.Title);
+        return Rate(m, plainTitle, fileTags?.Artists.FirstOrDefault() ?? fileTags?.Artist, duration);
     }
 
     /// <summary>Similarity of a hit to the file: title 50 %, artist 30 %, duration 20 %.</summary>

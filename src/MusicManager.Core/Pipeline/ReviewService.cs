@@ -11,6 +11,7 @@ public sealed class ReviewService(
     IDbContextFactory<AppDbContext> dbFactory,
     MatchingPipeline pipeline,
     MusicBrainzService musicBrainz,
+    ExternalSourceService external,
     CoverArtService coverArt,
     SettingsService settingsService,
     Storage storage,
@@ -140,6 +141,42 @@ public sealed class ReviewService(
 
     public Task<List<ReleaseAppearance>> SearchReleasesAsync(string query, CancellationToken ct = default) =>
         musicBrainz.SearchReleasesAsync(query, 25, ct);
+
+    /// <summary>Statuses in which a found Spotify/Deezer track may be added: waiting for a decision (to choose) or filed (to rebook).</summary>
+    public static readonly FileStatus[] ExternalSearchStatuses = [.. OpenStatuses, FileStatus.Done];
+
+    /// <summary>Free search in Spotify or Deezer ("spotify", "deezer"), the hits rated against the file; nothing is saved.</summary>
+    public async Task<List<ExternalMatch>> SearchExternalAsync(int fileId, string source, string query, CancellationToken ct = default)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var file = await db.Files.AsNoTracking().FirstAsync(f => f.Id == fileId, ct);
+        var hits = await external.SearchFreeAsync(source, query, file.CleanedTags ?? file.OriginalTags, Path.GetFileNameWithoutExtension(file.FileName),
+            file.DurationSeconds, ct);
+        return hits.OrderByDescending(m => m.Score).ToList();
+    }
+
+    /// <summary>
+    /// Adds a track found by <see cref="SearchExternalAsync"/> to the file's matches (loaded again with all its data), where
+    /// it can be previewed, chosen or – for a filed song – rebooked like the matches of the automatic search.
+    /// </summary>
+    public async Task<ExternalMatch> AddExternalMatchAsync(int fileId, string source, string trackId, CancellationToken ct = default)
+    {
+        var match = await external.GetTrackAsync(source, trackId, ct)
+                    ?? throw new InvalidOperationException($"{MatchingPipeline.SourceName(source)} kennt den Titel nicht ({trackId})");
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var file = await db.Files.FirstAsync(f => f.Id == fileId, ct);
+        // While the pipeline works on the file it would overwrite the list (and the match would be lost).
+        if (!ExternalSearchStatuses.Contains(file.Status))
+            throw new InvalidOperationException("Die Datei wird gerade verarbeitet – bitte gleich noch einmal versuchen");
+        match.Score = ExternalSourceService.RateFor(match, file.CleanedTags ?? file.OriginalTags, Path.GetFileNameWithoutExtension(file.FileName),
+            file.DurationSeconds);
+        // A new list: the JSON column is only saved when EF sees a changed value.
+        file.ExternalMatches = [.. file.ExternalMatches.Where(m => m.Key != match.Key), match];
+        MatchingPipeline.AddEvent(file, $"Aus der Suche in {MatchingPipeline.SourceName(source)} hinzugefügt: {match.Title} ({match.Album})");
+        await db.SaveChangesAsync(ct);
+        notifier.Notify();
+        return match;
+    }
 
     /// <summary>
     /// Assigns a release (e.g. from the manual search) to files. The track is found by recording ID
