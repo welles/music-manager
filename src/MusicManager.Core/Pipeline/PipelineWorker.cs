@@ -62,20 +62,31 @@ public sealed class PipelineWorker(
 public sealed class CandidateCheckService(MatchingPipeline pipeline, PipelineNotifier notifier, ILogger<CandidateCheckService> logger)
     : BackgroundService
 {
+    private const int MaxFailuresInARow = 3;
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         try
         {
+            var failures = 0;
             foreach (var id in await pipeline.PendingCandidateChecksAsync(stoppingToken))
             {
                 try
                 {
-                    await pipeline.CheckCandidateAsync(id, stoppingToken);
+                    failures = await pipeline.CheckCandidateAsync(id, stoppingToken) ? 0 : failures + 1;
                 }
                 catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
                 {
                     // One file (the database busy, the row gone meanwhile) must not leave all the others without an answer.
                     logger.LogWarning(ex, "AI check of file {Id} failed", id);
+                    failures++;
+                }
+
+                // The AI keeps failing (key, quota, outage): stop instead of one failing request per file; the next start tries again.
+                if (failures >= MaxFailuresInARow)
+                {
+                    logger.LogWarning("AI check of the review queue stopped after {Count} failures in a row", failures);
+                    break;
                 }
             }
         }
