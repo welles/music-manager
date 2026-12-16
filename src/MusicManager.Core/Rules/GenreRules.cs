@@ -112,8 +112,13 @@ public static partial class GenreRules
         var best = all.GroupBy(g => g.Parent).Select(x => (Sample: x.First(), Score: x.Sum(g => g.Score), Sure: x.Any(g => g.Score >= minScore)))
             .OrderByDescending(x => x.Score).FirstOrDefault();
         if (best.Sample != null && !best.Sure && best.Score >= minGenreScore)
+        {
+            // Next to sure styles at most as strong as the strongest of them: a sum and single scores are different scales,
+            // the genre joins them instead of pushing them out.
+            var score = votes.Count > 0 ? Math.Min(best.Score, votes.Values.Max()) : best.Score;
             foreach (var parent in Parents(best.Sample))
-                Vote(Key(parent), best.Score);
+                Vote(Key(parent), score);
+        }
 
         return votes;
 
