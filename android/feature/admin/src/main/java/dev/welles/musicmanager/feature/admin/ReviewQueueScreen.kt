@@ -34,7 +34,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -101,6 +104,8 @@ fun ReviewQueueScreen(
 
     var confirm by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
     var searchFor by remember { mutableStateOf<List<ReviewFile>?>(null) }
+    var minScore by rememberSaveable { mutableStateOf<Double?>(null) }
+    var scoredDialog by remember { mutableStateOf<Pair<List<Double>, Double>?>(null) }
     LifecycleResumeEffect(model) {
         model.refresh()
         onPauseOrDispose {}
@@ -205,9 +210,22 @@ fun ReviewQueueScreen(
                         }
                     }
                     q.batch?.let { batch -> item { BatchCard(batch) } }
-                    if (q.perfect.values.any { it > 0 }) {
+                    if (q.perfect.values.any { it > 0 } || q.scores.isNotEmpty()) {
                         item {
-                            Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                if (q.scores.isNotEmpty()) {
+                                    val threshold = minScore ?: q.defaultMinScore
+                                    OutlinedButton(enabled = !busy && !running, onClick = { scoredDialog = q.scores to threshold }) {
+                                        Icon(Icons.Default.DoneAll, null, Modifier.size(18.dp))
+                                        Text(
+                                            "MusicBrainz ab ${threshold.toInt()} P. + KI (${q.scores.count { it >= threshold }})",
+                                            Modifier.padding(start = 6.dp),
+                                        )
+                                    }
+                                }
                                 perfectSources.forEach { (source, name) ->
                                     val count = q.perfect[source] ?: 0
                                     OutlinedButton(
@@ -255,6 +273,13 @@ fun ReviewQueueScreen(
         }
     }
 
+    scoredDialog?.let { (scores, initial) ->
+        ScoredDialog(scores, initial, onDismiss = { scoredDialog = null }) { threshold ->
+            scoredDialog = null
+            minScore = threshold
+            run { started(api.applyScored(threshold).files, "MusicBrainz-Kandidaten ab ${threshold.toInt()} Punkten übernehmen") }
+        }
+    }
     confirm?.let { (text, action) ->
         Confirm("Bestätigen", text, "Ausführen", { confirm = null }) { confirm = null; action() }
     }
@@ -302,6 +327,13 @@ private fun ReviewRow(
                 fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
             Text(bestChoice(file), style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            file.aiCheck?.let { check ->
+                Text(
+                    (if (check.fits) "KI: passt" else "KI: passt nicht") + (check.reasoning?.let { " – $it" } ?: ""),
+                    style = MaterialTheme.typography.labelSmall, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    color = if (check.fits) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                )
+            }
             Text(
                 listOfNotNull(file.statusLabel, file.statusReason).joinToString(" · "), style = MaterialTheme.typography.labelSmall,
                 color = if (file.status == "error") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.tertiary,
@@ -309,6 +341,27 @@ private fun ReviewRow(
             )
         }
     }
+}
+
+/** Threshold for the "MusicBrainz ab … Punkten" button, with the number of files it takes at each value. */
+@Composable
+private fun ScoredDialog(scores: List<Double>, initial: Double, onDismiss: () -> Unit, onApply: (Double) -> Unit) {
+    var threshold by remember { mutableStateOf(initial.toFloat()) }
+    val value = threshold.toDouble()
+    val count = scores.count { it >= value }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("MusicBrainz-Kandidaten übernehmen") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Mindestens ${value.toInt()} Punkte (höchstens etwa 164) und die KI-Vorprüfung sagt „passt“.")
+                Slider(threshold, { threshold = it }, valueRange = 60f..170f, steps = 21)
+                Text("$count Datei(en) werden mit ihrem besten Kandidaten einsortiert.", fontWeight = FontWeight.Medium)
+            }
+        },
+        confirmButton = { TextButton(onClick = { onApply(value) }, enabled = count > 0) { Text("Übernehmen") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Abbrechen") } },
+    )
 }
 
 /** What the file would most likely become: the best MusicBrainz candidate, else the best external match or the AI guess. */

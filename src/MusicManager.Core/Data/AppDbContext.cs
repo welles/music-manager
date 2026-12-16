@@ -57,6 +57,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             e.Json(x => x.FinalTags);
             e.Json(x => x.Candidates);
             e.Json(x => x.AiDecision);
+            e.Json(x => x.AiCandidateCheck);
             e.Json(x => x.AiSuggestion);
             e.Json(x => x.ExternalMatches);
             e.Json(x => x.Duplicates);

@@ -144,7 +144,19 @@
         <TagDiff File="_file" Preview="_preview" PreviewLabel="@_previewLabel" OnClearPreview="() => _preview = null" />
     </MudTabPanel>
 
-    <MudTabPanel Text="KI" Icon="@Icons.Material.Filled.AutoAwesome" Disabled="_file.AiDecision == null && _file.AiSuggestion == null">
+    <MudTabPanel Text="KI" Icon="@Icons.Material.Filled.AutoAwesome" Disabled="_file.AiDecision == null && _file.AiSuggestion == null && _file.AiCandidateCheck == null">
+        @if (_file.AiCandidateCheck is { } check)
+        {
+            <MudText Typo="Typo.h6">Vorprüfung des besten Kandidaten</MudText>
+            <MudSimpleTable Dense="true" Class="mb-4">
+                <tbody>
+                    <tr><td>Ergebnis</td><td>@(check.Accepted ? "passt" : "passt nicht")@(ReviewService.AiCheckOf(_file) == null ? " (für einen früheren besten Kandidaten)" : "")</td></tr>
+                    <tr><td>Kandidat</td><td>@(_file.Candidates.FirstOrDefault(c => c.Release.ReleaseId == check.ReleaseId && c.RecordingId == check.RecordingId) is { } c ? $"{c.RecordingArtist} – {c.RecordingTitle} ({c.Release.Title}, {c.Score:0.#} Punkte)" : check.ReleaseId)</td></tr>
+                    <tr><td>Begründung</td><td>@check.Reasoning</td></tr>
+                    <tr><td>Modell</td><td>@check.Model · @check.Timestamp.ToLocalTime().ToString("g")</td></tr>
+                </tbody>
+            </MudSimpleTable>
+        }
         @if (_file.AiDecision is { } d)
         {
             <MudText Typo="Typo.h6">Release-Entscheidung</MudText>

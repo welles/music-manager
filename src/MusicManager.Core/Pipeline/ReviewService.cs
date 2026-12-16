@@ -251,6 +251,92 @@ public sealed class ReviewService(
         return (ids.Count - problems.Count, problems);
     }
 
+    /// <summary>Preset of the minimum score for <see cref="ApplyScoredCandidatesAsync"/> (points, of at most about 164).</summary>
+    public const double DefaultMinCandidateScore = 120;
+
+    /// <summary>
+    /// The best MusicBrainz candidate of a file in the queue that the button "MusicBrainz ab … Punkten" may take: the file
+    /// waits for review (or was not found but has a weak candidate), has no chosen candidate, and the AI's check said yes to
+    /// exactly this candidate. The caller compares its <see cref="ReleaseCandidate.Score"/> with the threshold.
+    /// </summary>
+    public static ReleaseCandidate? ScoredCandidate(TrackFile file) =>
+        file.Status is FileStatus.NeedsReview or FileStatus.NotInMusicBrainz
+        && file.SelectedCandidateKey == null
+        && file.Candidates.FirstOrDefault() is { } best
+        && AiCheckOf(file) is { Accepted: true }
+            ? best
+            : null;
+
+    /// <summary>The AI's yes/no on the file's current best candidate; null when it has not answered for that one.</summary>
+    public static AiDecisionRecord? AiCheckOf(TrackFile file) =>
+        file.AiCandidateCheck is { } c && file.Candidates.FirstOrDefault() is { } best
+        && c.ReleaseId == best.Release.ReleaseId && c.RecordingId == best.RecordingId
+            ? c
+            : null;
+
+    /// <summary>
+    /// Files every file in the queue whose <see cref="ScoredCandidate"/> has at least <paramref name="minScore"/> points with
+    /// that candidate. Returns the number of files taken over and the problems.
+    /// </summary>
+    public async Task<(int Applied, List<string> Problems)> ApplyScoredCandidatesAsync(double minScore, CancellationToken ct = default)
+    {
+        List<int> ids;
+        await using (var db = await dbFactory.CreateDbContextAsync(ct))
+        {
+            var open = await db.Files.AsNoTracking()
+                .Where(f => f.Status == FileStatus.NeedsReview || f.Status == FileStatus.NotInMusicBrainz).ToListAsync(ct);
+            ids = open.Where(f => ScoredCandidate(f)?.Score >= minScore).Select(f => f.Id).ToList();
+        }
+
+        var problems = new List<string>();
+        var applied = 0;
+        if (ids.Count == 0) return (0, problems);
+        var settings = await settingsService.GetAsync(ct);
+        try
+        {
+            for (var i = 0; i < ids.Count; i++)
+            {
+                // A context of its own per file, as in ApplyExternalAsync: every file is saved and queued on its own.
+                await using var db = await dbFactory.CreateDbContextAsync(ct);
+                var file = await db.Files.FirstOrDefaultAsync(f => f.Id == ids[i], ct);
+                if (file == null) continue;
+                // Decided or changed meanwhile: only what still qualifies is taken.
+                if (ScoredCandidate(file) is not { } candidate || candidate.Score < minScore)
+                {
+                    problems.Add($"{file.FileName}: wartet nicht mehr mit diesem Kandidaten auf eine Entscheidung");
+                    continue;
+                }
+
+                notifier.SetBackgroundActivity(
+                    $"MusicBrainz-Kandidaten übernehmen ({i + 1}/{ids.Count}): {candidate.RecordingArtist} – {candidate.RecordingTitle}");
+                try
+                {
+                    file.SelectedCandidateKey = candidate.Key;
+                    file.Decision = DecisionSource.Ai;
+                    file.ExternalSource = null;
+                    await pipeline.BuildFinalTagsAsync(file, candidate, settings, ct);
+                    Approve(file, $"Kandidat mit {candidate.Score:0.#} Punkten übernommen (ab {minScore:0.#} Punkten, KI-Vorprüfung: passt)");
+                    await db.SaveChangesAsync(ct);
+                    queue.Enqueue(new WorkItem(WorkKind.WriteFile, file.Id));
+                    applied++;
+                }
+                catch (Exception e) when (!ct.IsCancellationRequested)
+                {
+                    // One failing file (a MusicBrainz timeout included) must not stop the rest.
+                    problems.Add($"{file.FileName}: {e.Message}");
+                }
+
+                notifier.Notify();
+            }
+        }
+        finally
+        {
+            notifier.SetBackgroundActivity(null);
+        }
+
+        return (applied, problems);
+    }
+
     private async Task<List<string>> ApplyExternalAsync(IReadOnlyList<int> fileIds, Func<TrackFile, ExternalMatch?> pick, CancellationToken ct)
     {
         var problems = new List<string>();
@@ -450,6 +536,7 @@ public sealed class ReviewService(
         file.SelectedCandidateKey = null;
         file.Decision = DecisionSource.None;
         file.AiDecision = null;
+        file.AiCandidateCheck = null;
         file.Duplicates = [];
         file.DuplicateDecision = null;
         file.ReplaceLibraryPath = null;

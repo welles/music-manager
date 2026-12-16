@@ -30,15 +30,24 @@ public sealed record ExternalMatchDto(
 
 public sealed record AiSuggestionDto(string? Artist, string? Title, string? Album, double Confidence, string? Notes);
 
+/// <summary>The AI's yes/no on the file's best MusicBrainz candidate, made when the file came into the queue.</summary>
+public sealed record AiCheckDto(bool Fits, string? Reasoning);
+
 /// <summary>A file waiting for a decision, as a row of the review queue.</summary>
 public sealed record ReviewFileDto(
     int Id, string Folder, string FileName, string Status, string StatusLabel, string? StatusReason, TagsDto? Original,
-    CandidateDto? BestCandidate, ExternalMatchDto? BestExternal, AiSuggestionDto? Ai, int Candidates, int ExternalMatches);
+    CandidateDto? BestCandidate, ExternalMatchDto? BestExternal, AiSuggestionDto? Ai, int Candidates, int ExternalMatches, AiCheckDto? AiCheck);
 
 /// <summary>The batch the app started last: running, or what it did (with its problems).</summary>
 public sealed record BatchStateDto(string What, bool Running, int Files, IReadOnlyList<string> Problems, DateTimeOffset At);
 
-public sealed record ReviewQueueDto(IReadOnlyList<ReviewFileDto> Files, IReadOnlyDictionary<string, int> Perfect, BatchStateDto? Batch);
+/// <summary>
+/// The queue. Perfect: files per source for its 100 % button. Scores: the points of the best MusicBrainz candidate of every
+/// file the button "MusicBrainz ab … Punkten" could take (the AI said yes to it); the app counts those at or above its threshold.
+/// </summary>
+public sealed record ReviewQueueDto(
+    IReadOnlyList<ReviewFileDto> Files, IReadOnlyDictionary<string, int> Perfect, BatchStateDto? Batch, IReadOnlyList<double> Scores,
+    double DefaultMinScore);
 
 public sealed record FileEventDto(DateTimeOffset At, string Level, string Message);
 
@@ -57,6 +66,9 @@ public sealed record FileIdsRequest(List<int> FileIds);
 public sealed record AssignReleaseRequest(List<int> FileIds, string ReleaseId);
 
 public sealed record SourceRequest(string Source);
+
+/// <summary>Take the best MusicBrainz candidate of every file with at least MinScore points and the AI's yes.</summary>
+public sealed record ScoredRequest(double MinScore);
 
 /// <summary>What a batch action did: how many files, and what went wrong with others.</summary>
 public sealed record BatchResultDto(int Done, IReadOnlyList<string> Problems);
@@ -87,7 +99,9 @@ public static class AppReviewEndpoints
                 .OrderBy(f => f.Group!.RelativeFolder).ThenBy(f => f.RelativePath)
                 .ToListAsync(ct);
             var perfect = PerfectSources.ToDictionary(s => s, s => files.Count(f => ReviewService.PerfectMatch(f, s) != null));
-            return AppApiEndpoints.Json(new ReviewQueueDto(files.Select(Row).ToList(), perfect, Batch.State));
+            var scores = files.Select(ReviewService.ScoredCandidate).OfType<ReleaseCandidate>().Select(c => c.Score).ToList();
+            return AppApiEndpoints.Json(new ReviewQueueDto(files.Select(Row).ToList(), perfect, Batch.State, scores,
+                ReviewService.DefaultMinCandidateScore));
         });
 
         api.MapGet("/files/{id:int}", async (int id, IDbContextFactory<AppDbContext> dbFactory, CancellationToken ct) =>
@@ -165,6 +179,14 @@ public static class AppReviewEndpoints
             if (!PerfectSources.Contains(body.Source)) return AppApiEndpoints.Error(StatusCodes.Status400BadRequest, $"Unknown source: {body.Source}");
             return Background(logs, $"100-%-Treffer von {MatchingPipeline.SourceName(body.Source)} übernehmen", 0,
                 async () => (await review.ApplyPerfectExternalAsync(body.Source, CancellationToken.None)).Problems);
+        });
+
+        api.MapPost("/review/scored", (ScoredRequest body, ReviewService review, ILoggerFactory logs) =>
+        {
+            if (double.IsNaN(body.MinScore) || body.MinScore is < 0 or > 1000)
+                return AppApiEndpoints.Error(StatusCodes.Status400BadRequest, "minScore must be between 0 and 1000");
+            return Background(logs, $"MusicBrainz-Kandidaten ab {body.MinScore:0} Punkten übernehmen", 0,
+                async () => (await review.ApplyScoredCandidatesAsync(body.MinScore, CancellationToken.None)).Problems);
         });
 
         api.MapGet("/releases/search", async (string? q, ReviewService review, CancellationToken ct) =>
@@ -334,7 +356,8 @@ public static class AppReviewEndpoints
         f.Id, Folder(f), f.FileName, Camel(f.Status.ToString()), StatusChip.LabelFor(f.Status), f.StatusReason, TagsDto.From(f.OriginalTags ?? f.CleanedTags),
         f.Candidates.FirstOrDefault() is { } best ? Candidate(best, f.SelectedCandidateKey) : null,
         f.ExternalMatches.OrderByDescending(m => m.Score).FirstOrDefault() is { } ext ? External(ext) : null,
-        Ai(f), f.Candidates.Count, f.ExternalMatches.Count);
+        Ai(f), f.Candidates.Count, f.ExternalMatches.Count,
+        ReviewService.AiCheckOf(f) is { } check ? new AiCheckDto(check.Accepted, check.Reasoning) : null);
 
     private static FileDetailDto Detail(TrackFile f, TagSet? final) => new(
         f.Id, Folder(f), f.FileName, f.RelativePath, Camel(f.Status.ToString()), StatusChip.LabelFor(f.Status), f.StatusReason,

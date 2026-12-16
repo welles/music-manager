@@ -324,6 +324,10 @@ class MusicManagerApi(private val client: OkHttpClient, private val config: () -
     suspend fun applyPerfect(source: String): BatchStarted =
         decode(send(Request.Builder().url(url("review/perfect")).post(body(SourceBody(source))).build()))
 
+    /** Files every queued file whose best MusicBrainz candidate has at least [minScore] points and the AI's yes. */
+    suspend fun applyScored(minScore: Double): BatchStarted =
+        decode(send(Request.Builder().url(url("review/scored")).post(body(ScoredBody(minScore))).build()))
+
     suspend fun searchReleases(query: String): List<ReleaseHit> = get("releases/search", "q" to query)
 
     /** Files the files with a release found by search; runs on the server. */

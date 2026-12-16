@@ -274,6 +274,10 @@ data class ExternalMatch(
     val url: String? = null,
 )
 
+/** The AI's yes/no on the file's best MusicBrainz candidate, made when the file came into the queue. */
+@Serializable
+data class AiCheck(val fits: Boolean, val reasoning: String? = null)
+
 @Serializable
 data class AiSuggestion(val artist: String? = null, val title: String? = null, val album: String? = null, val confidence: Double = 0.0, val notes: String? = null)
 
@@ -291,6 +295,7 @@ data class ReviewFile(
     val ai: AiSuggestion? = null,
     val candidates: Int = 0,
     val externalMatches: Int = 0,
+    val aiCheck: AiCheck? = null,
 )
 
 /** The batch the app started last: running, or what it did. */
@@ -298,7 +303,14 @@ data class ReviewFile(
 data class BatchState(val what: String, val running: Boolean, val files: Int = 0, val problems: List<String> = emptyList(), val at: String)
 
 @Serializable
-data class ReviewQueue(val files: List<ReviewFile> = emptyList(), val perfect: Map<String, Int> = emptyMap(), val batch: BatchState? = null)
+data class ReviewQueue(
+    val files: List<ReviewFile> = emptyList(),
+    val perfect: Map<String, Int> = emptyMap(),
+    val batch: BatchState? = null,
+    /** Points of the best MusicBrainz candidate of every file the AI said yes to: the "MusicBrainz ab … Punkten" button. */
+    val scores: List<Double> = emptyList(),
+    val defaultMinScore: Double = 120.0,
+)
 
 @Serializable
 data class FileEvent(val at: String, val level: String, val message: String)
@@ -361,6 +373,9 @@ internal data class AssignReleaseBody(val fileIds: List<Int>, val releaseId: Str
 
 @Serializable
 internal data class SourceBody(val source: String)
+
+@Serializable
+internal data class ScoredBody(val minScore: Double)
 
 // Duplicates of new files.
 
