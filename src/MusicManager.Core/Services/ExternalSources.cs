@@ -191,6 +191,10 @@ public sealed class DeezerClient(HttpClient http, ILogger<DeezerClient> logger)
         return null;
     }
 
+    /// <summary>Deezer's error 800 ("no data"): what was asked for does not exist.</summary>
+    private static bool IsNoData(JsonElement error) =>
+        error.TryGetProperty("code", out var code) && code.ValueKind == JsonValueKind.Number && code.GetInt32() == 800;
+
     /// <summary>Completes a search hit with track position, contributors and album data.</summary>
     public async Task<ExternalMatch> DetailsAsync(ExternalMatch m, CancellationToken ct)
     {
@@ -222,8 +226,7 @@ public sealed class DeezerClient(HttpClient http, ILogger<DeezerClient> logger)
         var t = track.RootElement;
         if (t.TryGetProperty("error", out var error))
         {
-            // 800: "no data" – the track does not exist.
-            if (error.TryGetProperty("code", out var code) && code.ValueKind == JsonValueKind.Number && code.GetInt32() == 800) return null;
+            if (IsNoData(error)) return null;
             throw new HttpRequestException($"Deezer: {error}");
         }
         var contributors = t.TryGetProperty("contributors", out var cs)
@@ -232,6 +235,9 @@ public sealed class DeezerClient(HttpClient http, ILogger<DeezerClient> logger)
         var albumId = t.GetProperty("album").GetProperty("id").GetInt64();
         using var album = JsonDocument.Parse(await http.GetStringAsync($"https://api.deezer.com/album/{albumId}", ct));
         var a = album.RootElement;
+        // A track without its album data (date, album artist, track count) must not pass for complete; an album
+        // Deezer does not know (any more) only leaves those fields empty.
+        if (a.TryGetProperty("error", out var albumError) && !IsNoData(albumError)) throw new HttpRequestException($"Deezer: {albumError}");
 
         var main = contributors.Where(c => c.Role != "Featured").Select(c => c.Name).ToList();
         var tAlbum = t.GetProperty("album");

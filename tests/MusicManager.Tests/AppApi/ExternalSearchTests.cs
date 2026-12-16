@@ -64,6 +64,9 @@ public sealed class ExternalSearchTests : IDisposable
                     """,
                 // The quota: Deezer answers it with 200 and an error object, too.
                 "/track/429" => """{"error":{"type":"Exception","message":"Quota limit exceeded","code":4}}""",
+                // The track loads, its album hits the quota.
+                "/track/3" => """{"id":3,"title":"Song C","artist":{"name":"Band X"},"album":{"id":11,"title":"Other"}}""",
+                "/album/11" => """{"error":{"type":"Exception","message":"Quota limit exceeded","code":4}}""",
                 "/album/10" => """
                     {"artist":{"name":"Band X"},"record_type":"single","release_date":"2021-05-07","nb_tracks":5,"label":"Label",
                      "genres":{"data":[{"name":"Pop"}]}}
@@ -143,6 +146,10 @@ public sealed class ExternalSearchTests : IDisposable
         Assert.Equal(HttpStatusCode.BadRequest, (await _client.PostAsJsonAsync($"/api/v1/files/{id}/external", new { source = "tidal", id = "1" })).StatusCode);
         // Deezer's quota is not "unknown track": the server says it is not possible right now.
         Assert.Equal(HttpStatusCode.BadGateway, (await _client.PostAsJsonAsync($"/api/v1/files/{id}/external", new { source = "deezer", id = "429" })).StatusCode);
+        // Also on the album: nothing incomplete is saved.
+        Assert.Equal(HttpStatusCode.BadGateway, (await _client.PostAsJsonAsync($"/api/v1/files/{id}/external", new { source = "deezer", id = "3" })).StatusCode);
+        await using (var after = await _host.Services.GetRequiredService<IDbContextFactory<AppDbContext>>().CreateDbContextAsync())
+            Assert.DoesNotContain((await after.Files.AsNoTracking().FirstAsync(f => f.Id == id)).ExternalMatches, m => m.Key == "deezer:3");
         // Spotify without client ID and secret: said as it is, not "unknown track".
         var spotify = await _client.PostAsJsonAsync($"/api/v1/files/{id}/external", new { source = "spotify", id = "4uLU6hMCjMI75M1A2tKUQC" });
         Assert.Equal(HttpStatusCode.Conflict, spotify.StatusCode);
