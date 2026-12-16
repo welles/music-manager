@@ -53,7 +53,9 @@ first source with a result wins:
 5. Last.fm tags of the **artist**, looked up by MusicBrainz ID only – names are ambiguous ("August Moon"
    finds a Finnish death metal band).
 6. Genres the **audio analysis** recognizes in the sound itself (Discogs genres and styles, only names
-   MusicBrainz lists as genres; a style brings its genre along, "Funk / Soul" counts as both). Needs the
+   MusicBrainz lists as genres; styles from 10 % on, a style brings its genre along, "Funk / Soul" counts
+   as both). When no style is that sure, the genre whose styles add up to 30 % or more is taken alone
+   ("Hip Hop" from Conscious 10 %, Jazzy Hip-Hop 10 %, Boom Bap 7 %, …). Needs the
    analyzer service (`MusicManager__AnalyzerUrl`); origin `audio|low`. "Neu taggen" fills in songs
    without genres from their stored analysis (not those tagged by hand).
 7. Trial, off by default: genres Claude knows for the song (origin `ai|verylow`).
