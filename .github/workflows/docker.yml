@@ -272,6 +272,8 @@ jobs:
   analyzer:
     # Like the server image: only a commit whose tests pass is published.
     needs: test
+    # The nixos-config update waits for this job: a stalled model download must not hold it back for hours.
+    timeout-minutes: 30
     runs-on: ubuntu-latest
     permissions:
       contents: read
