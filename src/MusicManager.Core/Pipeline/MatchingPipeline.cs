@@ -568,9 +568,10 @@ public sealed partial class MatchingPipeline(
     /// The AI's yes/no on the best candidate of a file that stays in the review queue, stored for the button
     /// "MusicBrainz ab … Punkten" (it takes only candidates with a yes). A failure leaves no answer: the next start asks again.
     /// </summary>
-    public async Task CheckCandidateWithAiAsync(TrackFile file, AppSettings settings, CancellationToken ct, bool background = false)
+    /// <returns>False when the AI was asked but gave no answer (error, refusal).</returns>
+    public async Task<bool> CheckCandidateWithAiAsync(TrackFile file, AppSettings settings, CancellationToken ct, bool background = false)
     {
-        if (!NeedsCandidateCheck(file, settings)) return;
+        if (!NeedsCandidateCheck(file, settings)) return true;
 
         var best = file.Candidates[0];
         // Only in the activity: the status reason stays why the file waits (the AI is shown it, too). The check of the
@@ -581,14 +582,18 @@ public sealed partial class MatchingPipeline(
         try
         {
             var check = await ai.ConfirmCandidateAsync(file, best, settings, ct);
-            if (check == null) return;
+            if (check == null) return false;
             file.AiCandidateCheck = check;
             AddEvent(file, $"KI-Vorprüfung von \"{best.RecordingArtist} – {best.RecordingTitle}\" ({best.Release.Title}): " +
                            $"{(check.Accepted ? "passt" : "passt nicht")} – {check.Reasoning}");
+            return true;
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
-            AddEvent(file, $"KI-Vorprüfung fehlgeschlagen: {ex.Message}", EventLevel.Warning);
+            // The start-up pass only logs: a dead key would otherwise add a warning to every queued file on every start.
+            if (background) logger.LogWarning(ex, "AI check of {File} failed", file.FileName);
+            else AddEvent(file, $"KI-Vorprüfung fehlgeschlagen: {ex.Message}", EventLevel.Warning);
+            return false;
         }
     }
 
@@ -596,16 +601,26 @@ public sealed partial class MatchingPipeline(
     /// The AI check for a file already in the queue (files from before the check existed, or whose check failed). Runs beside
     /// the pipeline worker (<see cref="CandidateCheckService"/>): it only stores the answer and touches no file on disk.
     /// </summary>
-    public async Task CheckCandidateAsync(int fileId, CancellationToken ct)
+    /// <returns>False when the AI gave no answer.</returns>
+    public async Task<bool> CheckCandidateAsync(int fileId, CancellationToken ct)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var file = await db.Files.FirstOrDefaultAsync(f => f.Id == fileId, ct);
         var settings = await settingsService.GetAsync(ct);
-        if (file == null || !NeedsCandidateCheck(file, settings)) return;
-        await CheckCandidateWithAiAsync(file, settings, ct, background: true);
-        // Only the answer and the event are saved: a decision made meanwhile in the web or the app is not touched.
+        if (file == null || !NeedsCandidateCheck(file, settings)) return true;
+        var best = file.Candidates[0].Key;
+        if (!await CheckCandidateWithAiAsync(file, settings, ct, background: true)) return false;
+
+        // Changed during the AI call (retried, reprocessed, decided): the answer belongs to a state that is gone.
+        var now = await db.Files.AsNoTracking().FirstOrDefaultAsync(f => f.Id == fileId, ct);
+        if (now == null || now.Status != FileStatus.NeedsReview || now.AiCandidateCheck != null
+            || now.Candidates.FirstOrDefault()?.Key != best)
+            return true;
+
+        // Only the answer and the event are saved: nothing else of the file is touched.
         await db.SaveChangesAsync(ct);
         notifier.Notify();
+        return true;
     }
 
     /// <summary>Files in the review queue still without the AI's answer on their best candidate (checked again on every start).</summary>
