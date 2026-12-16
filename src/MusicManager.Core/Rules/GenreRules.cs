@@ -90,7 +90,7 @@ public static partial class GenreRules
     /// <para>
     /// Fallback when no style is that sure (the model spreads over many similar styles): the genre whose styles add up to
     /// at least <paramref name="minGenreScore"/>, alone (e.g. "Hip Hop" from Conscious 10 %, Jazzy Hip-Hop 10 %, Boom Bap 7 %,
-    /// …). The best genre MusicBrainz knows wins.
+    /// …). Only the strongest genre; none if MusicBrainz does not know it.
     /// </para>
     /// </summary>
     public static Dictionary<string, double> AudioVotes(IEnumerable<Model.AudioGenre> genres, IReadOnlySet<string> known, double minScore = 0.1,
@@ -108,15 +108,13 @@ public static partial class GenreRules
         // Fallback only when no style was sure: a sure style MusicBrainz does not know gives no genre, not a weaker one.
         if (votes.Count > 0 || all.Any(g => g.Score >= minScore)) return votes;
 
-        // Fallback: the genre of the styles taken together.
-        var byGenre = all.GroupBy(g => g.Parent).Select(x => (Genre: x.Key, Sample: x.First(), Score: x.Sum(g => g.Score)))
-            .Where(x => x.Score >= minGenreScore).OrderByDescending(x => x.Score);
-        foreach (var (_, sample, score) in byGenre)
-        {
-            foreach (var parent in Parents(sample))
-                Vote(Key(parent), score);
-            if (votes.Count > 0) break;
-        }
+        // Fallback: the genre of the styles taken together, only the strongest one. If MusicBrainz does not know it, no genre
+        // rather than a weaker one the model hears less.
+        var best = all.GroupBy(g => g.Parent).Select(x => (Sample: x.First(), Score: x.Sum(g => g.Score)))
+            .OrderByDescending(x => x.Score).FirstOrDefault();
+        if (best.Sample != null && best.Score >= minGenreScore)
+            foreach (var parent in Parents(best.Sample))
+                Vote(Key(parent), best.Score);
 
         return votes;
 
