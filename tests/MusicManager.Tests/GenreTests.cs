@@ -109,7 +109,7 @@ public class GenreOriginTests
     [Fact]
     public void WithoutASureStyleTheGenreOfAllStylesTogetherIsTaken()
     {
-        // Seen in the library (Kai Straw – Slaughterhouse): no style reaches 10 %, Hip Hop together 47 %.
+        // Like Kai Straw – Slaughterhouse in the library: no style reaches 10 %, the Hip Hop styles here add up to 37.5 %.
         var recognized = new List<MusicManager.Core.Model.AudioGenre>
         {
             new("Hip Hop---Conscious", 0.098), new("Hip Hop---Jazzy Hip-Hop", 0.097), new("Electronic---Experimental", 0.08),
@@ -126,16 +126,16 @@ public class GenreOriginTests
     }
 
     [Fact]
-    public void TheFallbackSkipsGenresMusicBrainzDoesNotKnowAndNeedsEnoughTogether()
+    public void TheFallbackTakesOnlyTheStrongestGenreAndNeedsEnoughTogether()
     {
-        // "Folk, World, & Country" is no MusicBrainz genre: the next one ("Funk / Soul", both) is taken.
+        // "Folk, World, & Country" is strongest but no MusicBrainz genre: no genre, not the weaker "Funk / Soul".
         var folk = new List<MusicManager.Core.Model.AudioGenre>
         {
             new("Folk, World, & Country---Folk", 0.095), new("Folk, World, & Country---Flamenco", 0.095), new("Folk, World, & Country---Fado", 0.095),
             new("Folk, World, & Country---Raï", 0.095), new("Funk / Soul---Neo Soul", 0.095), new("Funk / Soul---Funk", 0.095),
             new("Funk / Soul---Gospel", 0.09), new("Funk / Soul---Disco", 0.05), new("Rock---Pop Rock", 0.08),
         };
-        Assert.Equal(["funk", "soul"], GenreRules.AudioVotes(folk, Known).Keys.Order());
+        Assert.Empty(GenreRules.AudioVotes(folk, Known));
 
         // Spread over many genres, none reaches 30 % together: no genres.
         var spread = new List<MusicManager.Core.Model.AudioGenre>

@@ -316,17 +316,18 @@ jobs:
   # After the image of a push to main is published: the owner's NixOS
   # configuration (welles/nixos-config) sets the music_manager stack to
   # ghcr.io/welles/music-manager:sha-<this commit> (its workflow
-  # update-music-manager.yml), so the next deploy brings this version. The
-  # analyzer image is not waited for: a failed analyzer build (e.g. the model
-  # server unreachable) does not hold back the server; the stack takes the
-  # analyzer only once its workflow knows it. It gets
+  # update-music-manager.yml), so the next deploy brings this version, and the
+  # analyzer to ghcr.io/welles/music-manager-analyzer:sha-<this commit> when that
+  # image exists. It starts once the analyzer build is over, successful or not: a
+  # failed analyzer build (e.g. the model server unreachable) does not hold back
+  # the server, which then keeps its older analyzer. It gets
   # the full SHA (to check that it is newer than the current tag) and shortens
   # it to 7 characters itself, matching the short tag of type=sha above. Needs the
   # secret NIXOS_CONFIG_DISPATCH_TOKEN: a fine-grained token for
   # welles/nixos-config only, with "Actions: read and write" (starting a
   # workflow; it cannot change code). Skipped without it.
   update-nixos-config:
-    needs: [test, image]
+    needs: [test, image, analyzer]
     if: ${{ !cancelled() && needs.image.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     permissions: {}
