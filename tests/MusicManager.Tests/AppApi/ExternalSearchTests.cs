@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -61,6 +62,8 @@ public sealed class ExternalSearchTests : IDisposable
                 "/track/2" => """
                     {"id":2,"title":"Something Else","artist":{"name":"Nobody"},"album":{"id":10,"title":"Album"},"duration":90}
                     """,
+                // The quota: Deezer answers it with 200 and an error object, too.
+                "/track/429" => """{"error":{"type":"Exception","message":"Quota limit exceeded","code":4}}""",
                 "/album/10" => """
                     {"artist":{"name":"Band X"},"record_type":"single","release_date":"2021-05-07","nb_tracks":5,"label":"Label",
                      "genres":{"data":[{"name":"Pop"}]}}
@@ -138,6 +141,8 @@ public sealed class ExternalSearchTests : IDisposable
         // Unknown at Deezer, or a source that does not exist.
         Assert.Equal(HttpStatusCode.Conflict, (await _client.PostAsJsonAsync($"/api/v1/files/{id}/external", new { source = "deezer", id = "404" })).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await _client.PostAsJsonAsync($"/api/v1/files/{id}/external", new { source = "tidal", id = "1" })).StatusCode);
+        // Deezer's quota is not "unknown track": the server says it is not possible right now.
+        Assert.Equal(HttpStatusCode.BadGateway, (await _client.PostAsJsonAsync($"/api/v1/files/{id}/external", new { source = "deezer", id = "429" })).StatusCode);
         // Spotify without client ID and secret: said as it is, not "unknown track".
         var spotify = await _client.PostAsJsonAsync($"/api/v1/files/{id}/external", new { source = "spotify", id = "4uLU6hMCjMI75M1A2tKUQC" });
         Assert.Equal(HttpStatusCode.Conflict, spotify.StatusCode);
@@ -184,5 +189,103 @@ public sealed class ExternalSearchTests : IDisposable
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
         await using var db = await _host.Services.GetRequiredService<IDbContextFactory<AppDbContext>>().CreateDbContextAsync();
         Assert.Single((await db.Files.AsNoTracking().FirstAsync(f => f.Id == id)).ExternalMatches);
+    }
+}
+
+/// <summary>The same with Spotify set up (client ID and secret) and faked: search, a pasted link and adding a hit.</summary>
+public sealed class SpotifySearchTests : IDisposable
+{
+    private const string TrackId = "4uLU6hMCjMI75M1A2tKUQC";
+
+    private readonly SubsonicTestHost _base = new();
+    private readonly Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory<Program> _host;
+    private readonly HttpClient _client;
+
+    public SpotifySearchTests()
+    {
+        _host = _base.WithWebHostBuilder(b =>
+        {
+            b.UseSetting("MusicManager:SpotifyClientId", "id");
+            b.UseSetting("MusicManager:SpotifyClientSecret", "secret");
+            b.ConfigureTestServices(services =>
+                services.AddHttpClient<SpotifyClient>().ConfigurePrimaryHttpMessageHandler(() => new FakeSpotify()));
+        });
+        _client = _host.CreateClient();
+        _client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", SubsonicTestHost.AppKey);
+    }
+
+    public void Dispose()
+    {
+        _client.Dispose();
+        _host.Dispose();
+        _base.Dispose();
+    }
+
+    private const string Track = $$$"""
+        {"id":"{{{TrackId}}}","name":"Song A","artists":[{"name":"Band X"},{"name":"Guest"}],
+         "album":{"name":"Album","artists":[{"name":"Band X"}],"album_type":"single","release_date":"2021-05-07","total_tracks":5,
+                  "images":[{"url":"https://covers.test/s.jpg"}]},
+         "track_number":3,"disc_number":1,"duration_ms":200000,"external_ids":{"isrc":"DE0000000001"},
+         "external_urls":{"spotify":"https://open.spotify.com/track/{{{TrackId}}}"}}
+        """;
+
+    private sealed class FakeSpotify : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            var uri = request.RequestUri!;
+            var (status, json) = uri.Host == "accounts.spotify.com"
+                ? (HttpStatusCode.OK, """{"access_token":"token","expires_in":3600}""")
+                : request.Headers.Authorization?.Parameter != "token" ? (HttpStatusCode.Unauthorized, "{}")
+                : uri.AbsolutePath switch
+                {
+                    "/v1/search" => (HttpStatusCode.OK, $$$"""{"tracks":{"items":[{{{Track}}}]}}"""),
+                    $"/v1/tracks/{TrackId}" => (HttpStatusCode.OK, Track),
+                    _ => (HttpStatusCode.NotFound, """{"error":{"status":404}}"""),
+                };
+            return Task.FromResult(new HttpResponseMessage(status) { Content = new StringContent(json, Encoding.UTF8, "application/json") });
+        }
+    }
+
+    private async Task<int> SeedAsync()
+    {
+        await using var db = await _host.Services.GetRequiredService<IDbContextFactory<AppDbContext>>().CreateDbContextAsync();
+        var file = new TrackFile
+        {
+            RelativePath = "dl/a.m4a", Group = new InboxGroup { RelativeFolder = "dl" }, Status = FileStatus.NotInMusicBrainz, DurationSeconds = 200,
+            CleanedTags = new TagSet { Title = "Song A", Artist = "Band X", Artists = ["Band X"] },
+        };
+        db.Files.Add(file);
+        await db.SaveChangesAsync();
+        return file.Id;
+    }
+
+    [Fact]
+    public async Task SearchLinkAndAddWork()
+    {
+        var id = await SeedAsync();
+        Assert.True((await _client.GetFromJsonAsync<JsonElement>($"/api/v1/files/{id}")).GetProperty("spotifyConfigured").GetBoolean());
+
+        var hits = await _client.GetFromJsonAsync<JsonElement>($"/api/v1/files/{id}/external/search?source=spotify&q=band%20x%20song%20a");
+        var hit = Assert.Single(hits.EnumerateArray());
+        Assert.Equal($"spotify:{TrackId}", hit.GetProperty("key").GetString());
+        Assert.Equal(1.0, hit.GetProperty("score").GetDouble());
+
+        // A Spotify link, even with Deezer chosen.
+        var linked = await _client.GetFromJsonAsync<JsonElement>(
+            $"/api/v1/files/{id}/external/search?source=deezer&q={Uri.EscapeDataString($"https://open.spotify.com/intl-de/track/{TrackId}?si=x")}");
+        Assert.Equal($"spotify:{TrackId}", Assert.Single(linked.EnumerateArray()).GetProperty("key").GetString());
+
+        var added = await _client.PostAsJsonAsync($"/api/v1/files/{id}/external", new { source = "spotify", id = TrackId });
+        Assert.Equal(HttpStatusCode.OK, added.StatusCode);
+        await using var db = await _host.Services.GetRequiredService<IDbContextFactory<AppDbContext>>().CreateDbContextAsync();
+        var match = Assert.Single((await db.Files.AsNoTracking().FirstAsync(f => f.Id == id)).ExternalMatches);
+        Assert.Equal(["Band X", "Guest"], match.Artists);
+        Assert.Equal(3, match.TrackNumber);
+        Assert.Equal("DE0000000001", match.Isrc);
+
+        // Unknown at Spotify.
+        Assert.Equal(HttpStatusCode.Conflict,
+            (await _client.PostAsJsonAsync($"/api/v1/files/{id}/external", new { source = "spotify", id = "0000000000000000000000" })).StatusCode);
     }
 }

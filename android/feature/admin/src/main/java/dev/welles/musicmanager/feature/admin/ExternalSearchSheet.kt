@@ -109,7 +109,7 @@ fun ExternalSearchSheet(
             Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("spotify" to "Spotify", "deezer" to "Deezer").forEach { (key, label) ->
                     FilterChip(
-                        selected = source == key, onClick = { source = key; hits = null }, label = { Text(label) },
+                        selected = source == key, onClick = { if (source != key) { source = key; hits = null } }, label = { Text(label) },
                         enabled = key != "spotify" || spotifyConfigured,
                     )
                 }
