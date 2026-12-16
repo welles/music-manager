@@ -144,6 +144,20 @@ public class GenreOriginTests
         };
         Assert.Empty(GenreRules.AudioVotes(spread, Known));
 
+        // One style of another genre just at the threshold does not push out the genre heard most.
+        var mixed = new List<MusicManager.Core.Model.AudioGenre>
+        {
+            new("Hip Hop---Conscious", 0.098), new("Hip Hop---Jazzy Hip-Hop", 0.097), new("Electronic---Experimental", 0.10),
+            new("Hip Hop---Boom Bap", 0.07), new("Hip Hop---Instrumental", 0.06), new("Hip Hop---Trip Hop", 0.05),
+        };
+        Assert.Equal(["Hip Hop"], GenreRules.Finish(GenreRules.Select(GenreRules.AudioVotes(mixed, Known), new AppSettings()), new AppSettings()));
+        var mixedUnknown = new List<MusicManager.Core.Model.AudioGenre>
+        {
+            new("Non-Music---Field Recording", 0.10), new("Hip Hop---Conscious", 0.098), new("Hip Hop---Boom Bap", 0.09),
+            new("Hip Hop---Trap", 0.09), new("Hip Hop---Pop Rap", 0.08), new("Hip Hop---Grime", 0.07),
+        };
+        Assert.Equal(["hip hop"], GenreRules.AudioVotes(mixedUnknown, Known).Keys);
+
         // A sure style MusicBrainz does not know (here "Non-Music"): no genres, not a weaker genre from the fallback.
         var unknownButSure = new List<MusicManager.Core.Model.AudioGenre>
         {

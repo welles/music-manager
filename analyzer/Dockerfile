@@ -7,7 +7,7 @@ WORKDIR /models
 COPY models.sha256 .
 # The Essentia models (CC BY-NC-SA 4.0, https://essentia.upf.edu/models.html), checked against pinned checksums.
 RUN set -e; while read -r sum rel; do \
-        curl -fsSL --retry 3 -o "$(basename "$rel")" "https://essentia.upf.edu/models/$rel" || exit 1; \
+        curl -fsSL --retry 3 --connect-timeout 30 --max-time 600 -o "$(basename "$rel")" "https://essentia.upf.edu/models/$rel" || exit 1; \
         echo "$sum  $(basename "$rel")" | sha256sum -c - || exit 1; \
     done < models.sha256; rm models.sha256
 

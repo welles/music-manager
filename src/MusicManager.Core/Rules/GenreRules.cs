@@ -105,14 +105,13 @@ public static partial class GenreRules
                 Vote(Key(parent), g.Score);
         }
 
-        // Fallback only when no style was sure: a sure style MusicBrainz does not know gives no genre, not a weaker one.
-        if (votes.Count > 0 || all.Any(g => g.Score >= minScore)) return votes;
-
-        // Fallback: the genre of the styles taken together, only the strongest one. If MusicBrainz does not know it, no genre
-        // rather than a weaker one the model hears less.
-        var best = all.GroupBy(g => g.Parent).Select(x => (Sample: x.First(), Score: x.Sum(g => g.Score)))
+        // Fallback: the genre the model hears most, its styles taken together, when none of its styles is sure (a sure one
+        // brought it along above). Added to the sure styles of other genres, so one of them just at the threshold does not
+        // push it out; the selection then keeps the strong ones. If MusicBrainz does not know it, no genre from it, and
+        // none from a weaker genre either.
+        var best = all.GroupBy(g => g.Parent).Select(x => (Sample: x.First(), Score: x.Sum(g => g.Score), Sure: x.Any(g => g.Score >= minScore)))
             .OrderByDescending(x => x.Score).FirstOrDefault();
-        if (best.Sample != null && best.Score >= minGenreScore)
+        if (best.Sample != null && !best.Sure && best.Score >= minGenreScore)
             foreach (var parent in Parents(best.Sample))
                 Vote(Key(parent), best.Score);
 
