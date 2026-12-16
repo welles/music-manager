@@ -309,7 +309,7 @@ data class ReviewQueue(
     val batch: BatchState? = null,
     /** Points of the best MusicBrainz candidate of every file the AI said yes to: the "MusicBrainz ab … Punkten" button. */
     val scores: List<Double> = emptyList(),
-    val defaultMinScore: Double = 120.0,
+    val defaultMinScore: Double = 100.0,
 )
 
 @Serializable
