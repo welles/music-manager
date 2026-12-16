@@ -143,6 +143,9 @@ public class GenreOriginTests
             new("Rock---Alternative Rock", 0.07), new("Hip Hop---Trap", 0.06), new("Electronic---House", 0.05), new("Pop---K-pop", 0.05),
         };
         Assert.Empty(GenreRules.AudioVotes(spread, Known));
+        // Exactly 30 % together (0.29999999999999993 in binary) is enough.
+        var exact = new List<MusicManager.Core.Model.AudioGenre> { new("Rock---Indie Rock", 0.09), new("Rock---Pop Rock", 0.09), new("Rock---Punk", 0.06), new("Rock---Grunge", 0.06) };
+        Assert.Equal(["rock"], GenreRules.AudioVotes(exact, Known).Keys);
 
         // One style of another genre just at the threshold does not push out the genre heard most: both come.
         var mixed = new List<MusicManager.Core.Model.AudioGenre>

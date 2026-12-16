@@ -114,7 +114,8 @@ public static partial class GenreRules
         // none from a weaker genre either.
         var best = all.GroupBy(g => g.Parent).Select(x => (Sample: x.First(), Score: x.Sum(g => g.Score), Sure: x.Any(g => g.Score >= minScore)))
             .OrderByDescending(x => x.Score).FirstOrDefault();
-        if (best.Sample != null && !best.Sure && best.Score >= minGenreScore)
+        // A small tolerance: styles adding up to exactly 30 % may sum to just under it in binary.
+        if (best.Sample != null && !best.Sure && best.Score >= minGenreScore - 1e-9)
         {
             // Next to sure styles at most as strong as the strongest of them: a sum and single scores are different scales,
             // the genre joins them instead of pushing them out.
