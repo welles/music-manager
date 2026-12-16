@@ -1,0 +1,133 @@
+@inject ReviewService Review
+@inject ISnackbar Snackbar
+
+<MudDialog>
+    <TitleContent>In Spotify oder Deezer suchen</TitleContent>
+    <DialogContent>
+        <MudText Typo="Typo.body2" Class="mb-2">
+            Freie Suche nach Künstler und Titel, oder füge einen Spotify- bzw. Deezer-Link zum Titel ein.
+            „Hinzufügen“ nimmt den Treffer in die Vorschläge der Datei auf – dort lässt er sich in der Vorschau ansehen und wählen
+            (bzw. ein einsortierter Titel darauf umbuchen).
+        </MudText>
+        <MudStack Row="true" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap">
+            <MudToggleGroup T="string" Value="_source" ValueChanged="SetSource" SelectionMode="SelectionMode.SingleSelection" Color="Color.Primary"
+                            Size="Size.Small" Outlined="true">
+                <MudToggleItem Value="@("spotify")" Text="Spotify" Disabled="!SpotifyConfigured" />
+                <MudToggleItem Value="@("deezer")" Text="Deezer" />
+            </MudToggleGroup>
+            <MudTextField @bind-Value="Query" Label="Suche" Variant="Variant.Outlined" Immediate="true" OnKeyUp="OnKey" Style="min-width: 260px" />
+            <ActionButton Variant="Variant.Filled" Color="Color.Primary" OnClick="Search" Disabled="_busy">Suchen</ActionButton>
+        </MudStack>
+        @if (!SpotifyConfigured)
+        {
+            <MudText Typo="Typo.caption" Color="Color.Secondary">Spotify ist nicht eingerichtet (Client-ID und -Secret fehlen).</MudText>
+        }
+        @if (_busy)
+        {
+            <MudProgressLinear Indeterminate="true" Class="my-2" />
+        }
+        @if (_results != null && _results.Count == 0 && !_busy)
+        {
+            <MudText Class="mt-3">Nichts gefunden.</MudText>
+        }
+        <MudStack Spacing="2" Class="mt-2" Style="max-height: 60vh; overflow-y: auto">
+            @foreach (var m in _results ?? [])
+            {
+                <div class="candidate">
+                    <div class="candidate-head">
+                        <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="@(m.Source == "spotify" ? Color.Success : Color.Info)" Class="ma-0">
+                            @MatchingPipeline.SourceName(m.Source)
+                        </MudChip>
+                        <span class="candidate-score">
+                            <span class="song-label">Übereinstimmung</span><MudText Typo="Typo.inherit" Inline="true" Color="@(m.Score >= 0.95 ? Color.Success : Color.Default)"><b>@m.Score.ToString("P0")</b></MudText>
+                        </span>
+                    </div>
+                    <SongCard Song="SongInfo.From(m, FileSeconds)" Dense="true" />
+                    <div class="candidate-actions">
+                        @if (Added.Contains(m.Key))
+                        {
+                            <MudChip T="string" Size="Size.Small" Color="Color.Success" Icon="@Icons.Material.Filled.Check">Hinzugefügt</MudChip>
+                        }
+                        else
+                        {
+                            <ActionButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" StartIcon="@Icons.Material.Filled.Add"
+                                          OnClick="() => Add(m)">Hinzufügen</ActionButton>
+                        }
+                    </div>
+                </div>
+            }
+        </MudStack>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="() => MudDialog.Close(DialogResult.Ok(Added.Count > 0))">Schließen</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter] private IMudDialogInstance MudDialog { get; set; } = null!;
+    [Parameter] public int FileId { get; set; }
+    [Parameter] public string? Query { get; set; }
+    [Parameter] public double? FileSeconds { get; set; }
+    [Parameter] public bool SpotifyConfigured { get; set; }
+    /// <summary>Keys of the file's matches: those hits show as added already.</summary>
+    [Parameter] public HashSet<string> Added { get; set; } = [];
+
+    private string _source = "deezer";
+    private List<ExternalMatch>? _results;
+    private bool _busy;
+
+    protected override void OnInitialized()
+    {
+        if (SpotifyConfigured) _source = "spotify";
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!string.IsNullOrWhiteSpace(Query)) await Search();
+    }
+
+    private async Task SetSource(string source)
+    {
+        if (source == null || source == _source) return;
+        _source = source;
+        _results = null;
+        if (!string.IsNullOrWhiteSpace(Query)) await Search();
+    }
+
+    private async Task OnKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter") await Search();
+    }
+
+    private async Task Search()
+    {
+        if (string.IsNullOrWhiteSpace(Query)) return;
+        _busy = true;
+        try
+        {
+            _results = await Review.SearchExternalAsync(FileId, _source, Query.Trim());
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Suche fehlgeschlagen: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task Add(ExternalMatch m)
+    {
+        try
+        {
+            var added = await Review.AddExternalMatchAsync(FileId, m.Source, m.Id);
+            Added.Add(added.Key);
+            Snackbar.Add($"„{added.Title}“ zu den Vorschlägen hinzugefügt.", Severity.Success);
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Hinzufügen fehlgeschlagen: {ex.Message}", Severity.Error);
+        }
+    }
+}

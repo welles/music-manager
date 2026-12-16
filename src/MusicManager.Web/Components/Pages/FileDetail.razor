@@ -2,6 +2,7 @@
 @inherits LivePage
 @inject IDbContextFactory<AppDbContext> DbFactory
 @inject ReviewService Review
+@inject MusicManager.Core.Services.ExternalSourceService External
 @inject IDialogService Dialogs
 @inject ISnackbar Snackbar
 @inject NavigationManager Nav
@@ -30,6 +31,7 @@
             <ActionButton StartIcon="@Icons.Material.Filled.Check" Color="Color.Success" OnClick="Approve">Vorschau bestätigen</ActionButton>
         }
         <MudButton StartIcon="@Icons.Material.Filled.Search" OnClick="SearchRelease" Disabled="!IsOpen">Release suchen</MudButton>
+        <MudButton StartIcon="@Icons.Material.Filled.TravelExplore" OnClick="SearchExternal" Disabled="!IsOpen && !IsFiled">Spotify/Deezer suchen</MudButton>
         <MudButton StartIcon="@Icons.Material.Filled.Edit" Href="@($"manuell?ids={_file.Id}")" Disabled="!IsOpen">Manuell taggen</MudButton>
         <ActionButton StartIcon="@Icons.Material.Filled.Replay" OnClick="Retry" Disabled="!CanRetry">Erneut verarbeiten</ActionButton>
         <ActionButton StartIcon="@Icons.Material.Filled.Delete" Color="Color.Error" OnClick="Discard" Disabled="!IsOpen">Verwerfen</ActionButton>
@@ -49,7 +51,7 @@
     <MudTabPanel Text="Kandidaten" BadgeData="@(CandidateRows.Count > 0 ? CandidateRows.Count : null)">
         @if (CandidateRows.Count == 0)
         {
-            <MudText>Keine Kandidaten von MusicBrainz, Spotify, Deezer oder YouTube. Nutze „Release suchen“ oder „Manuell taggen“.</MudText>
+            <MudText>Keine Kandidaten von MusicBrainz, Spotify, Deezer oder YouTube. Nutze „Release suchen“, „Spotify/Deezer suchen“ oder „Manuell taggen“.</MudText>
         }
         else
         {
@@ -360,6 +362,20 @@
         var query = string.Join(" ", new[] { t?.Album ?? t?.Title, t?.AlbumArtist ?? t?.Artist }.Where(x => !string.IsNullOrWhiteSpace(x)));
         var parameters = new DialogParameters<ReleaseSearchDialog> { { x => x.FileIds, [Id] }, { x => x.Query, query } };
         await Dialogs.ShowAsync<ReleaseSearchDialog>("Release suchen", parameters, new DialogOptions { MaxWidth = MaxWidth.Large, FullWidth = true });
+    }
+
+    private async Task SearchExternal()
+    {
+        var t = _file!.CleanedTags ?? _file.OriginalTags;
+        var query = string.Join(" ", new[] { t?.Artist, t?.Title }.Where(x => !string.IsNullOrWhiteSpace(x)));
+        var parameters = new DialogParameters<ExternalSearchDialog>
+        {
+            { x => x.FileId, Id }, { x => x.Query, query }, { x => x.FileSeconds, _file.DurationSeconds },
+            { x => x.SpotifyConfigured, External.SpotifyConfigured }, { x => x.Added, _file.ExternalMatches.Select(m => m.Key).ToHashSet() },
+        };
+        var dialog = await Dialogs.ShowAsync<ExternalSearchDialog>("Spotify/Deezer suchen", parameters,
+            new DialogOptions { MaxWidth = MaxWidth.Medium, FullWidth = true });
+        if (await dialog.Result is { Canceled: false, Data: true }) _tab = 0;
     }
 
     private async Task Retry()

@@ -67,6 +67,9 @@ public sealed record AssignReleaseRequest(List<int> FileIds, string ReleaseId);
 
 public sealed record SourceRequest(string Source);
 
+/// <summary>A track found by the free search in Spotify or Deezer, to add to a file's matches.</summary>
+public sealed record AddMatchRequest(string Source, string Id);
+
 /// <summary>Take the best MusicBrainz candidate of every file with at least MinScore points and the AI's yes.</summary>
 public sealed record ScoredRequest(double? MinScore);
 
@@ -204,6 +207,28 @@ public static class AppReviewEndpoints
             {
                 return Unavailable(e);
             }
+        });
+
+        // Free search in Spotify or Deezer for one file: the hits are rated against it, nothing is saved.
+        api.MapGet("/files/{id:int}/external/search", (int id, string? source, string? q, IDbContextFactory<AppDbContext> dbFactory,
+            ReviewService review, CancellationToken ct) =>
+        {
+            if (source is null || !PerfectSources.Contains(source))
+                return Task.FromResult(AppApiEndpoints.Error(StatusCodes.Status400BadRequest, "source spotify or deezer needed"));
+            if (string.IsNullOrWhiteSpace(q)) return Task.FromResult(AppApiEndpoints.Json(Array.Empty<ExternalMatchDto>()));
+            if (q.Length > 200) return Task.FromResult(AppApiEndpoints.Error(StatusCodes.Status400BadRequest, "Query too long"));
+            return Run(dbFactory, id, null, ct, async () =>
+                AppApiEndpoints.Json((await review.SearchExternalAsync(id, source, q.Trim(), ct)).Select(External).ToList()));
+        });
+
+        // Adds a hit of the free search to the file's matches, where it can be previewed, chosen or rebooked.
+        api.MapPost("/files/{id:int}/external", (int id, AddMatchRequest body, IDbContextFactory<AppDbContext> dbFactory, ReviewService review,
+            CancellationToken ct) =>
+        {
+            if (!PerfectSources.Contains(body.Source) || string.IsNullOrWhiteSpace(body.Id))
+                return Task.FromResult(AppApiEndpoints.Error(StatusCodes.Status400BadRequest, "source (spotify or deezer) and id needed"));
+            return Run(dbFactory, id, ReviewService.ExternalSearchStatuses, ct, async () =>
+                AppApiEndpoints.Json(External(await review.AddExternalMatchAsync(id, body.Source, body.Id.Trim(), ct))));
         });
 
         api.MapPost("/review/release", async (AssignReleaseRequest body, IDbContextFactory<AppDbContext> dbFactory, ReviewService review,

@@ -330,6 +330,14 @@ class MusicManagerApi(private val client: OkHttpClient, private val config: () -
 
     suspend fun searchReleases(query: String): List<ReleaseHit> = get("releases/search", "q" to query)
 
+    /** Free search in "spotify" or "deezer" for a file (also a track link), the hits rated against it; nothing is saved. */
+    suspend fun searchExternal(fileId: Int, source: String, query: String): List<ExternalMatch> =
+        get("files/$fileId/external/search", "source" to source, "q" to query)
+
+    /** Adds a hit of [searchExternal] (its key is "source:id") to the file's matches, to preview, choose or rebook it there. */
+    suspend fun addExternalMatch(fileId: Int, source: String, id: String): ExternalMatch =
+        decode(send(Request.Builder().url(url("files/$fileId/external")).post(body(AddMatchBody(source, id))).build()))
+
     /** Files the files with a release found by search; runs on the server. */
     suspend fun assignRelease(fileIds: List<Int>, releaseId: String): BatchStarted =
         decode(send(Request.Builder().url(url("review/release")).post(body(AssignReleaseBody(fileIds, releaseId))).build()))

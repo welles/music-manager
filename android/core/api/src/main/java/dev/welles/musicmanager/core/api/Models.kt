@@ -372,6 +372,9 @@ internal data class FileIdsBody(val fileIds: List<Int>)
 internal data class AssignReleaseBody(val fileIds: List<Int>, val releaseId: String)
 
 @Serializable
+internal data class AddMatchBody(val source: String, val id: String)
+
+@Serializable
 internal data class SourceBody(val source: String)
 
 @Serializable
