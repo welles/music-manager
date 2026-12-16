@@ -228,6 +228,11 @@ public static class AppReviewEndpoints
         {
             if (!PerfectSources.Contains(body.Source) || string.IsNullOrWhiteSpace(body.Id))
                 return Task.FromResult(AppApiEndpoints.Error(StatusCodes.Status400BadRequest, "source (spotify or deezer) and id needed"));
+            // Only IDs as the sources write them: 22 base62 characters (Spotify), digits without leading zero (Deezer).
+            // Another spelling would be refused by Spotify (502 here) or stored next to the same Deezer track under another key.
+            var pattern = body.Source == "spotify" ? "^[A-Za-z0-9]{22}$" : "^[1-9][0-9]{0,18}$";
+            if (!System.Text.RegularExpressions.Regex.IsMatch(body.Id.Trim(), pattern))
+                return Task.FromResult(AppApiEndpoints.Error(StatusCodes.Status400BadRequest, $"Invalid {body.Source} track id"));
             return Run(dbFactory, id, ReviewService.ExternalSearchStatuses, ct, async () =>
                 AppApiEndpoints.Json(External(await review.AddExternalMatchAsync(id, body.Source, body.Id.Trim(), ct))));
         });

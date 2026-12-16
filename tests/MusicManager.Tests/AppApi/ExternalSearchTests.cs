@@ -144,6 +144,8 @@ public sealed class ExternalSearchTests : IDisposable
         // Unknown at Deezer, or a source that does not exist.
         Assert.Equal(HttpStatusCode.Conflict, (await _client.PostAsJsonAsync($"/api/v1/files/{id}/external", new { source = "deezer", id = "404" })).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await _client.PostAsJsonAsync($"/api/v1/files/{id}/external", new { source = "tidal", id = "1" })).StatusCode);
+        foreach (var (source, bad) in new[] { ("deezer", "01"), ("deezer", "abc"), ("spotify", "abc") })
+            Assert.Equal(HttpStatusCode.BadRequest, (await _client.PostAsJsonAsync($"/api/v1/files/{id}/external", new { source, id = bad })).StatusCode);
         // Deezer's quota is not "unknown track": the server says it is not possible right now.
         Assert.Equal(HttpStatusCode.BadGateway, (await _client.PostAsJsonAsync($"/api/v1/files/{id}/external", new { source = "deezer", id = "429" })).StatusCode);
         // Also on the album: nothing incomplete is saved.
