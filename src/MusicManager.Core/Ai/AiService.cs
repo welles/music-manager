@@ -249,6 +249,93 @@ public sealed class AiService(IOptions<MusicManagerOptions> options, ILogger<AiS
         };
     }
 
+    // --- Confirmation of a candidate --------------------------------------------------------
+
+    private const string ConfirmSystemPrompt = """
+        You check a candidate of a music library tool for an audio file. The tool found MusicBrainz
+        candidates for the file and scored them with a heuristic, but was not sure enough to file it on
+        its own (the reason is given). The user may later file all files with a high score and your yes
+        in one go, so your answer guards against mistakes. Answer yes or no: does the best candidate fit
+        the file well enough to file it with it?
+
+        Say yes only if:
+        1. The candidate's recording is the same song as the file: same artist (allowing for spelling,
+           translations, featured artists and bands credited by their members) and same title.
+        2. It is the same version: not a live, remix, acoustic, instrumental, karaoke or cover version
+           unless the file's tags or name say it is one. Compare the durations: a difference of more
+           than a few seconds hints at another version.
+        3. The release is acceptable: it fits the album tag of the file if there is one (a single or the
+           original album of the song is fine when the album tag names the song itself or is missing);
+           an unrelated compilation is acceptable only when the file has no album tag and no better
+           release of that recording is among the other candidates.
+
+        Say no if any of these is clearly violated or the data is too thin to tell. reasoning: one or two
+        short sentences in German, shown to the user.
+        """;
+
+    private static readonly Dictionary<string, JsonElement> ConfirmSchema = Schema(new
+    {
+        type = "object",
+        properties = new
+        {
+            approve = new { type = "boolean" },
+            reasoning = new { type = "string" },
+        },
+        required = new[] { "approve", "reasoning" },
+        additionalProperties = false,
+    });
+
+    private sealed record ConfirmResponse(bool Approve, string Reasoning);
+
+    /// <summary>
+    /// Asks whether <paramref name="chosen"/> fits the file (yes/no). The answer is a record with decision "confirm"
+    /// (Accepted) or "reject", or null when the AI is not configured or did not answer.
+    /// </summary>
+    public async Task<AiDecisionRecord?> ConfirmCandidateAsync(TrackFile file, ReleaseCandidate chosen, AppSettings settings, CancellationToken ct)
+    {
+        var others = file.Candidates.Where(c => c.Key != chosen.Key).Take(8);
+        var input = new
+        {
+            file_name = file.FileName,
+            folder = Path.GetDirectoryName(file.RelativePath),
+            duration_seconds = file.DurationSeconds is { } d ? Math.Round(d, 1) : (double?)null,
+            original_tags = file.OriginalTags == null ? null : Describe(file.OriginalTags),
+            why_not_filed_automatically = file.StatusReason,
+            candidate = DescribeCandidate(chosen),
+            other_candidates = others.Select(DescribeCandidate),
+        };
+
+        var json = await AskAsync(settings.AiModel, ConfirmSystemPrompt, JsonSerializer.Serialize(input, JsonOptions), ConfirmSchema, settings, ct);
+        if (json == null) return null;
+
+        var r = JsonSerializer.Deserialize<ConfirmResponse>(json, JsonOptions)!;
+        return new AiDecisionRecord
+        {
+            Decision = r.Approve ? "confirm" : "reject",
+            ReleaseId = chosen.Release.ReleaseId,
+            RecordingId = chosen.RecordingId,
+            Confidence = r.Approve ? 1 : 0,
+            Reasoning = r.Reasoning,
+            Accepted = r.Approve,
+            Model = settings.AiModel,
+        };
+    }
+
+    private static object DescribeCandidate(ReleaseCandidate c) => new
+    {
+        recording = $"{c.RecordingArtist} - {c.RecordingTitle}",
+        recording_length_seconds = c.RecordingLengthSeconds is { } l ? Math.Round(l, 1) : (double?)null,
+        found_by = c.MatchSource,
+        match_score = Math.Round(c.MatchScore, 2),
+        release_title = c.Release.Title,
+        release_artist = c.Release.ArtistString,
+        date = c.Release.Date,
+        status = c.Release.Status,
+        type = string.Join(" + ", new[] { c.Release.PrimaryType }.Concat(c.Release.SecondaryTypes).OfType<string>()),
+        track = c.Release.TrackPosition is { } p ? $"{p}/{c.Release.TrackCount}" : null,
+        heuristic_score = $"{c.Score:0.#} / {c.MaxScore:0.#}",
+    };
+
     // --- Title translation -----------------------------------------------------------------
 
     private const string TranslateSystemPrompt = """

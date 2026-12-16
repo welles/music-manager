@@ -85,6 +85,16 @@
                     </ActionButton>
                 </MudTooltip>
             }
+            <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1">
+                <MudTooltip Text="Alle Dateien einsortieren, deren bester MusicBrainz-Kandidat mindestens so viele Punkte hat (höchstens etwa 164, je nach vorhandenen Tags weniger) und laut KI-Vorprüfung passt">
+                    <ActionButton Variant="Variant.Outlined" Size="Size.Small" Color="Color.Primary" StartIcon="@Icons.Material.Filled.DoneAll"
+                                  Disabled="_busy || ScoredCount == 0" OnClick="ApplyScored" Style="white-space:nowrap">
+                        MusicBrainz ab @_minScore.ToString("0") P. + KI (@ScoredCount)
+                    </ActionButton>
+                </MudTooltip>
+                <MudNumericField T="double" @bind-Value="_minScore" Variant="Variant.Outlined" Margin="Margin.Dense" Min="0" Max="200" Step="5"
+                                 Immediate="true" Label="Punkte" Style="width:6.5rem" Disabled="_busy" />
+            </MudStack>
             <MudSpacer />
             <MudButtonGroup Variant="Variant.Outlined" Size="Size.Small">
                 <MudButton StartIcon="@Icons.Material.Filled.Search" Disabled="_selected.Count == 0" OnClick="SearchRelease">Release zuweisen</MudButton>
@@ -102,6 +112,15 @@
         {
             <SongCard Song="SongInfo.From(best)" />
             <MudText Typo="Typo.caption">MusicBrainz · @best.Score.ToString("0.#")@(best.MaxScore > 0 ? $" / {best.MaxScore:0.#}" : "") Punkte · @file.Candidates.Count Kandidaten</MudText>
+            @if (ReviewService.AiCheckOf(file) is { } check)
+            {
+                <MudTooltip Text="@check.Reasoning">
+                    <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Icon="@Icons.Material.Filled.AutoAwesome"
+                             Color="@(check.Accepted ? Color.Success : Color.Error)">
+                        KI: @(check.Accepted ? "passt" : "passt nicht")
+                    </MudChip>
+                </MudTooltip>
+            }
         }
         else if (file.ExternalMatches.OrderByDescending(m => m.Score).FirstOrDefault() is { } ext)
         {
@@ -200,6 +219,32 @@
             var (applied, problems) = await Review.ApplyPerfectExternalAsync(source);
             foreach (var p in problems) Snackbar.Add(p, Severity.Warning);
             Snackbar.Add($"{applied} Datei(en) mit dem 100-%-Treffer von {name} getaggt – werden geschrieben.", Severity.Success);
+            _selected.Clear();
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private double _minScore = ReviewService.DefaultMinCandidateScore;
+
+    private int ScoredCount => _files.Count(f => ReviewService.ScoredCandidate(f)?.Score >= _minScore);
+
+    private async Task ApplyScored()
+    {
+        var minScore = _minScore;
+        var ok = await Dialogs.ShowMessageBoxAsync($"MusicBrainz-Kandidaten ab {minScore:0} Punkten übernehmen",
+            $"{ScoredCount} Datei(en) mit ihrem besten MusicBrainz-Kandidaten einsortieren? Jeder hat mindestens {minScore:0} Punkte und passt laut KI-Vorprüfung.",
+            yesText: "Übernehmen", cancelText: "Abbrechen");
+        if (ok != true) return;
+
+        _busy = true;
+        try
+        {
+            var (applied, problems) = await Review.ApplyScoredCandidatesAsync(minScore);
+            foreach (var p in problems) Snackbar.Add(p, Severity.Warning);
+            Snackbar.Add($"{applied} Datei(en) mit ihrem MusicBrainz-Kandidaten getaggt – werden geschrieben.", Severity.Success);
             _selected.Clear();
         }
         finally

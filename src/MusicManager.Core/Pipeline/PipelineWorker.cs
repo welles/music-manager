@@ -28,6 +28,9 @@ public sealed class PipelineWorker(
                     case WorkKind.WriteFile:
                         await pipeline.WriteFileAsync(item.Id, stoppingToken);
                         break;
+                    case WorkKind.CheckCandidate:
+                        await pipeline.CheckCandidateAsync(item.Id, stoppingToken);
+                        break;
                 }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -51,6 +54,10 @@ public sealed class PipelineWorker(
         var approved = await db.Files.Where(f => f.Status == FileStatus.Approved).Select(f => f.Id).ToListAsync(ct);
         foreach (var id in approved)
             queue.Enqueue(new WorkItem(WorkKind.WriteFile, id));
+
+        // Files that waited for review before the AI checked candidates, or whose check failed: one item per file.
+        foreach (var id in await pipeline.PendingCandidateChecksAsync(ct))
+            queue.Enqueue(new WorkItem(WorkKind.CheckCandidate, id));
     }
 }
 

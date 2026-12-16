@@ -766,6 +766,9 @@ namespace MusicManager.Core.Data.Migrations
                     b.Property<string>("AcoustId")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("AiCandidateCheck")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("AiDecision")
                         .HasColumnType("TEXT");
 

@@ -5,6 +5,7 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using MusicManager.Core.Data;
 using MusicManager.Core.Model;
+using MusicManager.Core.Pipeline;
 using MusicManager.Tests.Subsonic;
 
 namespace MusicManager.Tests.AppApi;
@@ -57,6 +58,10 @@ public class AppReviewTests
         Assert.Equal("Deezer", file.GetProperty("bestExternal").GetProperty("sourceName").GetString());
         // A 100 % Deezer match without any MusicBrainz candidate counts as "perfect" only then; this file has one.
         Assert.Equal(JsonValueKind.Number, queue.GetProperty("perfect").GetProperty("deezer").ValueKind);
+        // No AI answer yet: the file does not count for the score button, and shows no check.
+        Assert.Empty(queue.GetProperty("scores").EnumerateArray());
+        Assert.True(!file.TryGetProperty("aiCheck", out var check) || check.ValueKind == JsonValueKind.Null);
+        Assert.Equal(ReviewService.DefaultMinCandidateScore, queue.GetProperty("defaultMinScore").GetDouble());
 
         var detail = await client.GetFromJsonAsync<JsonElement>($"/api/v1/files/{id}");
         Assert.True(detail.GetProperty("open").GetBoolean());
@@ -90,6 +95,7 @@ public class AppReviewTests
         var queue = await client.GetFromJsonAsync<JsonElement>("/api/v1/review");
         Assert.Empty(queue.GetProperty("files").EnumerateArray());
         Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/v1/review/perfect", new { source = "napster" })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/v1/review/scored", new { minScore = -1 })).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/v1/review/release", new { fileIds = Array.Empty<int>(), releaseId = "" })).StatusCode);
     }
 }

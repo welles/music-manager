@@ -108,6 +108,12 @@ public sealed class TrackFile
 
     public AiDecisionRecord? AiDecision { get; set; }
 
+    /// <summary>
+    /// The AI's yes/no on the best candidate of a file that waits for review ("confirm" or "reject"): the button
+    /// "MusicBrainz ab … Punkten" only takes candidates it said yes to. Belongs to the candidate in ReleaseId/RecordingId.
+    /// </summary>
+    public AiDecisionRecord? AiCandidateCheck { get; set; }
+
     /// <summary>AI suggestion for cleaned tags / files not in MusicBrainz.</summary>
     public AiTagSuggestion? AiSuggestion { get; set; }
 
