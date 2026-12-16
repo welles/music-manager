@@ -253,7 +253,7 @@ fun FileScreen(
                 val tags = file.cleaned ?: file.original
                 ExternalSearchSheet(
                     api, file.id, initialQuery = listOfNotNull(tags?.artist, tags?.title).filter { it.isNotBlank() }.joinToString(" "),
-                    alreadyAdded = file.externalMatches.map { it.key }.toSet(),
+                    alreadyAdded = file.externalMatches.map { it.key }.toSet(), spotifyConfigured = file.spotifyConfigured,
                     onDismiss = { externalSearch = false },
                     onAdded = { model.refresh() },
                 )

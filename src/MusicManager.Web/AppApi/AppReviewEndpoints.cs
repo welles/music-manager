@@ -56,7 +56,7 @@ public sealed record FileDetailDto(
     int Id, string Folder, string FileName, string RelativePath, string Status, string StatusLabel, string? StatusReason, bool Open,
     bool Filed, bool CanApprove, TagsDto? Original, TagsDto? Cleaned, TagsDto? Final, string? TargetPath, IReadOnlyList<CandidateDto> Candidates,
     IReadOnlyList<ExternalMatchDto> ExternalMatches, AiSuggestionDto? Ai, string? Codec, double? DurationSeconds, int? BitrateKbps,
-    long FileSize, IReadOnlyList<FileEventDto> Events);
+    long FileSize, IReadOnlyList<FileEventDto> Events, bool SpotifyConfigured);
 
 /// <summary>A candidate (MusicBrainz, by key) or a match (Spotify/Deezer/YouTube, by key) to preview, choose or rebook.</summary>
 public sealed record ChoiceRequest(string? CandidateKey, string? MatchKey);
@@ -107,11 +107,12 @@ public static class AppReviewEndpoints
                 ReviewService.DefaultMinCandidateScore));
         });
 
-        api.MapGet("/files/{id:int}", async (int id, IDbContextFactory<AppDbContext> dbFactory, CancellationToken ct) =>
+        api.MapGet("/files/{id:int}", async (int id, IDbContextFactory<AppDbContext> dbFactory, MusicManager.Core.Services.ExternalSourceService external,
+            CancellationToken ct) =>
         {
             await using var db = await dbFactory.CreateDbContextAsync(ct);
             var file = await db.Files.AsNoTracking().Include(f => f.Group).Include(f => f.Events.OrderByDescending(e => e.Timestamp).Take(100)).FirstOrDefaultAsync(f => f.Id == id, ct);
-            return file == null ? AppApiEndpoints.NotFound("File") : AppApiEndpoints.Json(Detail(file, file.FinalTags));
+            return file == null ? AppApiEndpoints.NotFound("File") : AppApiEndpoints.Json(Detail(file, file.FinalTags, external.SpotifyConfigured));
         });
 
         // The tags a candidate or match would give the file; nothing is saved.
@@ -385,10 +386,11 @@ public static class AppReviewEndpoints
         Ai(f), f.Candidates.Count, f.ExternalMatches.Count,
         ReviewService.AiCheckOf(f) is { } check ? new AiCheckDto(check.Accepted, check.Reasoning) : null);
 
-    private static FileDetailDto Detail(TrackFile f, TagSet? final) => new(
+    private static FileDetailDto Detail(TrackFile f, TagSet? final, bool spotifyConfigured) => new(
         f.Id, Folder(f), f.FileName, f.RelativePath, Camel(f.Status.ToString()), StatusChip.LabelFor(f.Status), f.StatusReason,
         ReviewService.OpenStatuses.Contains(f.Status), f.Status == FileStatus.Done, CanApprove(f), TagsDto.From(f.OriginalTags), TagsDto.From(f.CleanedTags),
         TagsDto.From(final), f.TargetPath, f.Candidates.Select(c => Candidate(c, f.ManuallyTagged || f.ExternalSource != null ? null : f.SelectedCandidateKey)).ToList(),
         f.ExternalMatches.OrderByDescending(m => m.FromTagLink).ThenByDescending(m => m.Score).Select(External).ToList(), Ai(f), f.Codec, f.DurationSeconds, f.BitrateKbps, f.FileSize,
-        f.Events.OrderByDescending(e => e.Timestamp).Take(100).Select(e => new FileEventDto(e.Timestamp, Camel(e.Level.ToString()), e.Message)).ToList());
+        f.Events.OrderByDescending(e => e.Timestamp).Take(100).Select(e => new FileEventDto(e.Timestamp, Camel(e.Level.ToString()), e.Message)).ToList(),
+        spotifyConfigured);
 }
