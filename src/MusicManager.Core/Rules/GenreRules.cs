@@ -88,9 +88,12 @@ public static partial class GenreRules
     /// along with its styles. Only names MusicBrainz knows as genres (<paramref name="known"/>, lower case) and styles
     /// from <paramref name="minScore"/> on count.
     /// <para>
-    /// Fallback when no style is that sure (the model spreads over many similar styles): the genre whose styles add up to
-    /// at least <paramref name="minGenreScore"/>, alone (e.g. "Hip Hop" from Conscious 10 %, Jazzy Hip-Hop 10 %, Boom Bap 7 %,
-    /// …). Only the strongest genre; none if MusicBrainz does not know it.
+    /// Fallback for the genre the model hears most (its styles added up) when none of its styles is that sure (the model
+    /// spreads over many similar styles): the genre itself, without its styles, if they add up to at least
+    /// <paramref name="minGenreScore"/> (e.g. "Hip Hop" from Conscious 10 %, Jazzy Hip-Hop 10 %, Boom Bap 7 %, …). Next to
+    /// sure styles of other genres it is at most as strong as the strongest of them. None if MusicBrainz does not know it.
+    /// The analyzer returns only the ten best styles, so the sums are over those; the 30 % were checked on such lists of
+    /// the library (every song without genres reached 39 % or more).
     /// </para>
     /// </summary>
     public static Dictionary<string, double> AudioVotes(IEnumerable<Model.AudioGenre> genres, IReadOnlySet<string> known, double minScore = 0.1,
