@@ -145,6 +145,9 @@ public sealed class ReviewService(
     /// <summary>Statuses in which a found Spotify/Deezer track may be added: waiting for a decision (to choose) or filed (to rebook).</summary>
     public static readonly FileStatus[] ExternalSearchStatuses = [.. OpenStatuses, FileStatus.Done];
 
+    /// <summary>One add at a time: each saves the file's whole list of matches, two at once would lose one.</summary>
+    private readonly SemaphoreSlim _addMatchLock = new(1, 1);
+
     /// <summary>Free search in Spotify or Deezer ("spotify", "deezer"), the hits rated against the file; nothing is saved.</summary>
     public async Task<List<ExternalMatch>> SearchExternalAsync(int fileId, string source, string query, CancellationToken ct = default)
     {
@@ -163,6 +166,19 @@ public sealed class ReviewService(
     {
         var match = await external.GetTrackAsync(source, trackId, ct)
                     ?? throw new InvalidOperationException($"{MatchingPipeline.SourceName(source)} kennt den Titel nicht ({trackId})");
+        await _addMatchLock.WaitAsync(ct);
+        try
+        {
+            return await SaveExternalMatchAsync(fileId, source, match, ct);
+        }
+        finally
+        {
+            _addMatchLock.Release();
+        }
+    }
+
+    private async Task<ExternalMatch> SaveExternalMatchAsync(int fileId, string source, ExternalMatch match, CancellationToken ct)
+    {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var file = await db.Files.FirstAsync(f => f.Id == fileId, ct);
         // While the pipeline works on the file it would overwrite the list (and the match would be lost).

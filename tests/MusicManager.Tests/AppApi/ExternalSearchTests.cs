@@ -58,6 +58,9 @@ public sealed class ExternalSearchTests : IDisposable
                      "contributors":[{"name":"Band X","role":"Main"},{"name":"Guest","role":"Featured"}],
                      "track_position":3,"disk_number":1,"duration":200,"isrc":"DE0000000001"}
                     """,
+                "/track/2" => """
+                    {"id":2,"title":"Something Else","artist":{"name":"Nobody"},"album":{"id":10,"title":"Album"},"duration":90}
+                    """,
                 "/album/10" => """
                     {"artist":{"name":"Band X"},"record_type":"single","release_date":"2021-05-07","nb_tracks":5,"label":"Label",
                      "genres":{"data":[{"name":"Pop"}]}}
@@ -135,6 +138,23 @@ public sealed class ExternalSearchTests : IDisposable
         // Unknown at Deezer, or a source that does not exist.
         Assert.Equal(HttpStatusCode.Conflict, (await _client.PostAsJsonAsync($"/api/v1/files/{id}/external", new { source = "deezer", id = "404" })).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await _client.PostAsJsonAsync($"/api/v1/files/{id}/external", new { source = "tidal", id = "1" })).StatusCode);
+        // Spotify without client ID and secret: said as it is, not "unknown track".
+        var spotify = await _client.PostAsJsonAsync($"/api/v1/files/{id}/external", new { source = "spotify", id = "4uLU6hMCjMI75M1A2tKUQC" });
+        Assert.Equal(HttpStatusCode.Conflict, spotify.StatusCode);
+        Assert.Contains("nicht eingerichtet", await spotify.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task TwoAddsAtOnceBothStay()
+    {
+        var id = await SeedAsync(FileStatus.NotInMusicBrainz);
+        var responses = await Task.WhenAll(
+            _client.PostAsJsonAsync($"/api/v1/files/{id}/external", new { source = "deezer", id = "1" }),
+            _client.PostAsJsonAsync($"/api/v1/files/{id}/external", new { source = "deezer", id = "2" }));
+        Assert.All(responses, r => Assert.Equal(HttpStatusCode.OK, r.StatusCode));
+        await using var db = await _host.Services.GetRequiredService<IDbContextFactory<AppDbContext>>().CreateDbContextAsync();
+        var keys = (await db.Files.AsNoTracking().FirstAsync(f => f.Id == id)).ExternalMatches.Select(m => m.Key).ToHashSet();
+        Assert.Equal(new HashSet<string> { "spotify:s1", "deezer:1", "deezer:2" }, keys);
     }
 
     [Fact]
