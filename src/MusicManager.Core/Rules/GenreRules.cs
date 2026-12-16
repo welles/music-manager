@@ -105,7 +105,8 @@ public static partial class GenreRules
                 Vote(Key(parent), g.Score);
         }
 
-        if (votes.Count > 0) return votes;
+        // Fallback only when no style was sure: a sure style MusicBrainz does not know gives no genre, not a weaker one.
+        if (votes.Count > 0 || all.Any(g => g.Score >= minScore)) return votes;
 
         // Fallback: the genre of the styles taken together.
         var byGenre = all.GroupBy(g => g.Parent).Select(x => (Genre: x.Key, Sample: x.First(), Score: x.Sum(g => g.Score)))

@@ -143,5 +143,13 @@ public class GenreOriginTests
             new("Rock---Alternative Rock", 0.07), new("Hip Hop---Trap", 0.06), new("Electronic---House", 0.05), new("Pop---K-pop", 0.05),
         };
         Assert.Empty(GenreRules.AudioVotes(spread, Known));
+
+        // A sure style MusicBrainz does not know (here "Non-Music"): no genres, not a weaker genre from the fallback.
+        var unknownButSure = new List<MusicManager.Core.Model.AudioGenre>
+        {
+            new("Non-Music---Field Recording", 0.7), new("Electronic---Ambient", 0.08), new("Electronic---Drone", 0.08),
+            new("Electronic---Experimental", 0.08), new("Electronic---Downtempo", 0.08),
+        };
+        Assert.Empty(GenreRules.AudioVotes(unknownButSure, Known));
     }
 }
