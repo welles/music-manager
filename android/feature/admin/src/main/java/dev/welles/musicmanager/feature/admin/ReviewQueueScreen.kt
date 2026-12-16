@@ -70,6 +70,7 @@ import dev.welles.musicmanager.feature.library.rememberLoad
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 private val statusFilters = listOf("needsReview" to "Prüfen", "notInMusicBrainz" to "Nicht in MusicBrainz", "error" to "Fehler")
 
@@ -347,7 +348,8 @@ private fun ReviewRow(
 @Composable
 private fun ScoredDialog(scores: List<Double>, initial: Double, onDismiss: () -> Unit, onApply: (Double) -> Unit) {
     var threshold by remember { mutableStateOf(initial.toFloat()) }
-    val value = threshold.toDouble()
+    // The slider's ticks are floats (99.99999…): round once, and use that for the label, the count and the request.
+    val value = (threshold / 5).roundToInt() * 5.0
     val count = scores.count { it >= value }
     AlertDialog(
         onDismissRequest = onDismiss,

@@ -30,19 +30,22 @@ public sealed class PipelineNotifier
 {
     public event Action? Changed;
 
-    // Two slots: the pipeline worker's current step, and a bulk action started from the UI (e.g. a Spotify takeover)
-    // that runs at the same time and queues work for that worker. Neither may clear the other's text.
+    // Three slots: the pipeline worker's current step, a bulk action started from the UI (e.g. a Spotify takeover) that
+    // runs at the same time and queues work for that worker, and the AI check of the review queue after a start. None may
+    // clear another's text.
     private volatile string? _pipelineActivity;
     private volatile string? _backgroundActivity;
+    private volatile string? _checkActivity;
 
-    /// <summary>What is going on right now, for the app bar: the bulk action first, then the worker's step.</summary>
-    public string? CurrentActivity =>
-        (_backgroundActivity, _pipelineActivity) switch
+    /// <summary>What is going on right now, for the app bar: the bulk action first, then the queue check, then the worker's step.</summary>
+    public string? CurrentActivity
+    {
+        get
         {
-            ({ } b, { } p) => $"{b} · {p}",
-            ({ } b, null) => b,
-            (null, var p) => p,
-        };
+            var parts = new[] { _backgroundActivity, _checkActivity, _pipelineActivity }.OfType<string>().ToList();
+            return parts.Count == 0 ? null : string.Join(" · ", parts);
+        }
+    }
 
     private long _version;
 
@@ -60,6 +63,13 @@ public sealed class PipelineNotifier
     public void SetBackgroundActivity(string? activity)
     {
         _backgroundActivity = activity;
+        Notify();
+    }
+
+    /// <summary>Progress of the AI check of the review queue after a start; null when it is done.</summary>
+    public void SetCheckActivity(string? activity)
+    {
+        _checkActivity = activity;
         Notify();
     }
 

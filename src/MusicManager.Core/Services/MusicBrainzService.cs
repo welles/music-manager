@@ -130,6 +130,9 @@ public sealed class MusicBrainzService : IDisposable
     internal void SeedGenreNames(IEnumerable<string> names) =>
         _cache["genres:all"] = names.Select(n => n.Trim().ToLowerInvariant()).ToHashSet(StringComparer.Ordinal);
 
+    /// <summary>Tests: a release as if MusicBrainz had delivered it, without asking it.</summary>
+    internal void SeedRelease(ReleaseDetail release) => _cache[$"rel:{release.ReleaseId}"] = release;
+
     private static RecordingMatch WithScore(RecordingMatch r, double score, string source) => new()
     {
         RecordingId = r.RecordingId, Title = r.Title, Credits = r.Credits, LengthSeconds = r.LengthSeconds,
