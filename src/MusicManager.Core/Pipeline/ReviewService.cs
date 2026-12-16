@@ -251,8 +251,11 @@ public sealed class ReviewService(
         return (ids.Count - problems.Count, problems);
     }
 
-    /// <summary>Preset of the minimum score for <see cref="ApplyScoredCandidatesAsync"/> (points, of at most about 164).</summary>
-    public const double DefaultMinCandidateScore = 120;
+    /// <summary>
+    /// Preset of the minimum score for <see cref="ApplyScoredCandidatesAsync"/>. The maximum depends on the tags and the folder
+    /// (mostly 130–185). Of the songs filed automatically, only about 2 % had less than 100 points; the AI's yes guards the rest.
+    /// </summary>
+    public const double DefaultMinCandidateScore = 100;
 
     /// <summary>
     /// The best MusicBrainz candidate of a file in the queue that the button "MusicBrainz ab … Punkten" may take: the file

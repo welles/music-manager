@@ -86,7 +86,7 @@
                 </MudTooltip>
             }
             <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1">
-                <MudTooltip Text="Alle Dateien einsortieren, deren bester MusicBrainz-Kandidat mindestens so viele Punkte hat (höchstens etwa 164, je nach vorhandenen Tags weniger) und laut KI-Vorprüfung passt">
+                <MudTooltip Text="Alle Dateien einsortieren, deren bester MusicBrainz-Kandidat mindestens so viele Punkte hat (das Maximum hängt von den Tags und dem Ordner ab, meist 130–185; sicher einsortierte Songs haben meist 110–185) und laut KI-Vorprüfung passt">
                     <ActionButton Variant="Variant.Outlined" Size="Size.Small" Color="Color.Primary" StartIcon="@Icons.Material.Filled.DoneAll"
                                   Disabled="_busy || ScoredCount == 0" OnClick="ApplyScored" Style="white-space:nowrap">
                         MusicBrainz ab @_minScore.ToString("0") P. + KI (@ScoredCount)

@@ -354,7 +354,7 @@ private fun ScoredDialog(scores: List<Double>, initial: Double, onDismiss: () ->
         title = { Text("MusicBrainz-Kandidaten übernehmen") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Mindestens ${value.toInt()} Punkte (höchstens etwa 164) und die KI-Vorprüfung sagt „passt“.")
+                Text("Mindestens ${value.toInt()} Punkte (Maximum je nach Tags meist 130–185) und die KI-Vorprüfung sagt „passt“.")
                 Slider(threshold, { threshold = it }, valueRange = 60f..170f, steps = 21)
                 Text("$count Datei(en) werden mit ihrem besten Kandidaten einsortiert.", fontWeight = FontWeight.Medium)
             }
