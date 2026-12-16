@@ -340,6 +340,8 @@ data class FileDetail(
     val bitrateKbps: Int? = null,
     val fileSize: Long = 0,
     val events: List<FileEvent> = emptyList(),
+    /** The server can search Spotify (client ID and secret set); Deezer needs no key. */
+    val spotifyConfigured: Boolean = false,
 )
 
 @Serializable

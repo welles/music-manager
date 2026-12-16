@@ -53,20 +53,24 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ExternalSearchSheet(
-    api: MusicManagerApi, fileId: Int, initialQuery: String, alreadyAdded: Set<String>, onDismiss: () -> Unit, onAdded: () -> Unit,
+    api: MusicManagerApi, fileId: Int, initialQuery: String, alreadyAdded: Set<String>, spotifyConfigured: Boolean, onDismiss: () -> Unit,
+    onAdded: () -> Unit,
 ) {
     var query by rememberSaveable { mutableStateOf(initialQuery) }
-    var source by rememberSaveable { mutableStateOf("spotify") }
+    var source by rememberSaveable { mutableStateOf(if (spotifyConfigured) "spotify" else "deezer") }
     var run by remember { mutableIntStateOf(if (initialQuery.isBlank()) 0 else 1) }
     var hits by remember { mutableStateOf<List<ExternalMatch>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var searching by remember { mutableStateOf(false) }
+    // Number of the latest search: a replaced one (its HTTP call is not interrupted) must not end the spinner of the next.
+    var searchNo by remember { mutableIntStateOf(0) }
     val added = remember { mutableStateListOf<String>().apply { addAll(alreadyAdded) } }
     val adding = remember { mutableStateListOf<String>() }
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(run, source) {
         if (run == 0 || query.isBlank()) return@LaunchedEffect
+        val no = ++searchNo
         searching = true
         try {
             hits = api.searchExternal(fileId, source, query.trim())
@@ -75,7 +79,7 @@ fun ExternalSearchSheet(
             hits = null
             error = e.message
         } finally {
-            searching = false
+            if (no == searchNo) searching = false
         }
     }
 
@@ -104,7 +108,10 @@ fun ExternalSearchSheet(
             )
             Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("spotify" to "Spotify", "deezer" to "Deezer").forEach { (key, label) ->
-                    FilterChip(selected = source == key, onClick = { source = key; hits = null }, label = { Text(label) })
+                    FilterChip(
+                        selected = source == key, onClick = { source = key; hits = null }, label = { Text(label) },
+                        enabled = key != "spotify" || spotifyConfigured,
+                    )
                 }
             }
             OutlinedTextField(
@@ -117,6 +124,12 @@ fun ExternalSearchSheet(
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { run++ }),
             )
+            if (!spotifyConfigured) {
+                Text(
+                    "Spotify ist auf dem Server nicht eingerichtet.", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         }
         LazyColumn(Modifier.fillMaxWidth()) {

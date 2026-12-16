@@ -442,16 +442,17 @@ public sealed class ExternalSourceService(
     }
 
     /// <summary>
-    /// Free search typed by the user in "spotify" or "deezer", rated against the file. A track link of that source
-    /// (open.spotify.com/track/…, deezer.com/track/…) loads just that track.
+    /// Free search typed by the user in "spotify" or "deezer", rated against the file. A Spotify or Deezer track link
+    /// (open.spotify.com/track/…, deezer.com/track/…) loads just that track from its own source, whichever was chosen.
     /// </summary>
     public async Task<List<ExternalMatch>> SearchFreeAsync(string source, string query, TagSet? fileTags, string fallbackTitle, double? duration,
         CancellationToken ct)
     {
-        if (source == "spotify" && !spotify.IsConfigured) throw new InvalidOperationException("Spotify ist nicht eingerichtet (Client-ID und -Secret fehlen)");
-        var link = ExternalLinks.Find([new TagField("Suche", [query])]).FirstOrDefault(l => l.Source == source);
+        var link = ExternalLinks.Find([new TagField("Suche", [query])]).FirstOrDefault(l => l.Source is "spotify" or "deezer");
+        if ((link?.Source ?? source) == "spotify" && !spotify.IsConfigured)
+            throw new InvalidOperationException("Spotify ist nicht eingerichtet (Client-ID und -Secret fehlen)");
         var found = link != null
-            ? (await GetTrackAsync(source, link.Id, ct) is { } track ? [track] : [])
+            ? (await GetTrackAsync(link.Source, link.Id, ct) is { } track ? [track] : [])
             : source switch
             {
                 "spotify" => await spotify.SearchTextAsync(query, ct),

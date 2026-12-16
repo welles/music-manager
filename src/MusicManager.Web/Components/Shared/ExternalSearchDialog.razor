@@ -75,6 +75,8 @@
     private string _source = "deezer";
     private List<ExternalMatch>? _results;
     private bool _busy;
+    /// <summary>Number of the latest search: an older one that answers later (another source) is dropped.</summary>
+    private int _searchNo;
 
     protected override void OnInitialized()
     {
@@ -102,18 +104,20 @@
     private async Task Search()
     {
         if (string.IsNullOrWhiteSpace(Query)) return;
+        var no = ++_searchNo;
         _busy = true;
         try
         {
-            _results = await Review.SearchExternalAsync(FileId, _source, Query.Trim());
+            var results = await Review.SearchExternalAsync(FileId, _source, Query.Trim());
+            if (no == _searchNo) _results = results;
         }
         catch (Exception ex)
         {
-            Snackbar.Add($"Suche fehlgeschlagen: {ex.Message}", Severity.Error);
+            if (no == _searchNo) Snackbar.Add($"Suche fehlgeschlagen: {ex.Message}", Severity.Error);
         }
         finally
         {
-            _busy = false;
+            if (no == _searchNo) _busy = false;
         }
     }
 

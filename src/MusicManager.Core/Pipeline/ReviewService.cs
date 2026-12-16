@@ -168,10 +168,12 @@ public sealed class ReviewService(
         // While the pipeline works on the file it would overwrite the list (and the match would be lost).
         if (!ExternalSearchStatuses.Contains(file.Status))
             throw new InvalidOperationException("Die Datei wird gerade verarbeitet – bitte gleich noch einmal versuchen");
+        // Known already (e.g. from a link in the file's tags, rated 100 %): it stays as it is.
+        if (file.ExternalMatches.FirstOrDefault(m => m.Key == match.Key) is { } known) return known;
         match.Score = ExternalSourceService.RateFor(match, file.CleanedTags ?? file.OriginalTags, Path.GetFileNameWithoutExtension(file.FileName),
             file.DurationSeconds);
         // A new list: the JSON column is only saved when EF sees a changed value.
-        file.ExternalMatches = [.. file.ExternalMatches.Where(m => m.Key != match.Key), match];
+        file.ExternalMatches = [.. file.ExternalMatches, match];
         MatchingPipeline.AddEvent(file, $"Aus der Suche in {MatchingPipeline.SourceName(source)} hinzugefügt: {match.Title} ({match.Album})");
         await db.SaveChangesAsync(ct);
         notifier.Notify();

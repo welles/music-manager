@@ -96,6 +96,12 @@ public sealed class ExternalSearchTests : IDisposable
         var linked = await _client.GetFromJsonAsync<JsonElement>(
             $"/api/v1/files/{id}/external/search?source=deezer&q={Uri.EscapeDataString("https://www.deezer.com/de/track/1")}");
         Assert.Equal("deezer:1", Assert.Single(linked.EnumerateArray()).GetProperty("key").GetString());
+        // Also when Spotify is chosen (and not even set up): the link says where the track is.
+        var other = await _client.GetFromJsonAsync<JsonElement>(
+            $"/api/v1/files/{id}/external/search?source=spotify&q={Uri.EscapeDataString("https://www.deezer.com/track/1")}");
+        Assert.Equal("deezer:1", Assert.Single(other.EnumerateArray()).GetProperty("key").GetString());
+        var detail = await _client.GetFromJsonAsync<JsonElement>($"/api/v1/files/{id}");
+        Assert.False(detail.GetProperty("spotifyConfigured").GetBoolean());
 
         Assert.Equal(HttpStatusCode.BadRequest, (await _client.GetAsync($"/api/v1/files/{id}/external/search?source=tidal&q=x")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await _client.GetAsync("/api/v1/files/999/external/search?source=deezer&q=x")).StatusCode);
@@ -129,6 +135,25 @@ public sealed class ExternalSearchTests : IDisposable
         // Unknown at Deezer, or a source that does not exist.
         Assert.Equal(HttpStatusCode.Conflict, (await _client.PostAsJsonAsync($"/api/v1/files/{id}/external", new { source = "deezer", id = "404" })).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await _client.PostAsJsonAsync($"/api/v1/files/{id}/external", new { source = "tidal", id = "1" })).StatusCode);
+    }
+
+    [Fact]
+    public async Task AKnownMatchStaysAsItIs()
+    {
+        var id = await SeedAsync(FileStatus.NotInMusicBrainz);
+        await using (var db = await _host.Services.GetRequiredService<IDbContextFactory<AppDbContext>>().CreateDbContextAsync())
+        {
+            var file = await db.Files.FirstAsync(f => f.Id == id);
+            file.ExternalMatches = [new ExternalMatch { Source = "deezer", Id = "1", Title = "Song A", Score = 1, FromTagLink = true }];
+            await db.SaveChangesAsync();
+        }
+
+        var added = await _client.PostAsJsonAsync($"/api/v1/files/{id}/external", new { source = "deezer", id = "1" });
+        Assert.Equal(HttpStatusCode.OK, added.StatusCode);
+        Assert.True((await added.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("fromTagLink").GetBoolean());
+        await using var check = await _host.Services.GetRequiredService<IDbContextFactory<AppDbContext>>().CreateDbContextAsync();
+        var match = Assert.Single((await check.Files.AsNoTracking().FirstAsync(f => f.Id == id)).ExternalMatches);
+        Assert.True(match.FromTagLink);
     }
 
     [Fact]
