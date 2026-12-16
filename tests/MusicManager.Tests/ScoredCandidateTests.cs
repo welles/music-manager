@@ -51,15 +51,12 @@ public class ScoredCandidateTests
     }
 
     [Theory]
+    [InlineData(FileStatus.NotInMusicBrainz)] // candidates there are left over from an earlier run
     [InlineData(FileStatus.Error)]
     [InlineData(FileStatus.Duplicate)]
     [InlineData(FileStatus.Approved)]
     [InlineData(FileStatus.Done)]
     public void OnlyFilesWaitingForADecision(FileStatus status) => Assert.Null(ReviewService.ScoredCandidate(File(Check(true), status)));
-
-    [Fact]
-    public void AWeakCandidateOfAFileNotFoundCounts() =>
-        Assert.NotNull(ReviewService.ScoredCandidate(File(Check(true), FileStatus.NotInMusicBrainz)));
 
     [Fact]
     public void AFileWithAChosenCandidateIsLeftToItsPreview() =>

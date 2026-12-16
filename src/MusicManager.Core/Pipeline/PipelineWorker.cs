@@ -28,9 +28,6 @@ public sealed class PipelineWorker(
                     case WorkKind.WriteFile:
                         await pipeline.WriteFileAsync(item.Id, stoppingToken);
                         break;
-                    case WorkKind.CheckCandidate:
-                        await pipeline.CheckCandidateAsync(item.Id, stoppingToken);
-                        break;
                 }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -54,10 +51,35 @@ public sealed class PipelineWorker(
         var approved = await db.Files.Where(f => f.Status == FileStatus.Approved).Select(f => f.Id).ToListAsync(ct);
         foreach (var id in approved)
             queue.Enqueue(new WorkItem(WorkKind.WriteFile, id));
+    }
+}
 
-        // Files that waited for review before the AI checked candidates, or whose check failed: one item per file.
-        foreach (var id in await pipeline.PendingCandidateChecksAsync(ct))
-            queue.Enqueue(new WorkItem(WorkKind.CheckCandidate, id));
+/// <summary>
+/// Once after the start: the AI's yes/no for the best candidate of every file in the review queue that has none yet (files
+/// from before the check existed, or whose check failed). Runs beside <see cref="PipelineWorker"/>, not in its queue, so
+/// new inbox files and approved files are not held up behind hundreds of AI requests.
+/// </summary>
+public sealed class CandidateCheckService(MatchingPipeline pipeline, PipelineNotifier notifier, ILogger<CandidateCheckService> logger)
+    : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        try
+        {
+            foreach (var id in await pipeline.PendingCandidateChecksAsync(stoppingToken))
+                await pipeline.CheckCandidateAsync(id, stoppingToken);
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "AI check of the review queue failed");
+        }
+        finally
+        {
+            notifier.SetBackgroundActivity(null);
+        }
     }
 }
 

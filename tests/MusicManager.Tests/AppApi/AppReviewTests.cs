@@ -98,4 +98,60 @@ public class AppReviewTests
         Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/v1/review/scored", new { minScore = -1 })).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/v1/review/release", new { fileIds = Array.Empty<int>(), releaseId = "" })).StatusCode);
     }
+
+    [Fact]
+    public async Task TheScoreButtonTakesOnlyFilesWithEnoughPointsAndTheAisYes()
+    {
+        using var app = new SubsonicTestHost();
+        var ids = new Dictionary<string, int>();
+        await using (var db = await app.Get<IDbContextFactory<AppDbContext>>().CreateDbContextAsync())
+        {
+            var group = new InboxGroup { RelativeFolder = "dl", Open = false };
+            TrackFile File(string name, double score, bool? fits, string checkedRelease = "rel") => new()
+            {
+                RelativePath = $"dl/{name}.m4a", Group = group, Status = FileStatus.NeedsReview,
+                Candidates =
+                [
+                    new ReleaseCandidate
+                    {
+                        RecordingId = "rec", RecordingTitle = name, RecordingArtist = "X", Score = score, MaxScore = 164,
+                        Release = new ReleaseAppearance { ReleaseId = "rel", Title = "Album" },
+                    },
+                ],
+                AiCandidateCheck = fits is { } yes
+                    ? new AiDecisionRecord { Decision = yes ? "confirm" : "reject", ReleaseId = checkedRelease, RecordingId = "rec", Accepted = yes }
+                    : null,
+            };
+            var files = new Dictionary<string, TrackFile>
+            {
+                ["taken"] = File("taken", 140, true),
+                ["aiNo"] = File("aiNo", 160, false),
+                ["tooLow"] = File("tooLow", 110, true),
+                ["unchecked"] = File("unchecked", 150, null),
+                ["otherCandidate"] = File("otherCandidate", 150, true, checkedRelease: "rel-old"),
+            };
+            db.Files.AddRange(files.Values);
+            await db.SaveChangesAsync();
+            foreach (var (name, f) in files) ids[name] = f.Id;
+        }
+
+        var (applied, problems) = await app.Get<ReviewService>().ApplyScoredCandidatesAsync(120);
+
+        await using (var db = await app.Get<IDbContextFactory<AppDbContext>>().CreateDbContextAsync())
+        {
+            var byId = await db.Files.AsNoTracking().ToDictionaryAsync(f => f.Id);
+            foreach (var name in new[] { "aiNo", "tooLow", "unchecked", "otherCandidate" })
+            {
+                Assert.Equal(FileStatus.NeedsReview, byId[ids[name]].Status);
+                Assert.Null(byId[ids[name]].SelectedCandidateKey);
+                Assert.DoesNotContain(problems, p => p.StartsWith(name + ".m4a"));
+            }
+
+            // Building the tags asks MusicBrainz for the (made-up) release: taken, or a problem of this file only.
+            var taken = byId[ids["taken"]];
+            Assert.Equal(1, applied + problems.Count);
+            if (applied == 1) Assert.Equal(FileStatus.Approved, taken.Status);
+            else Assert.StartsWith("taken.m4a", Assert.Single(problems));
+        }
+    }
 }

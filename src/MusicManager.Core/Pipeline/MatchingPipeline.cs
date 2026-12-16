@@ -522,8 +522,6 @@ public sealed partial class MatchingPipeline(
         SetStatus(file, FileStatus.NotInMusicBrainz, file.ExternalMatches.Count > 0
             ? $"Nicht in MusicBrainz – {file.ExternalMatches.Count} Vorschläge aus {string.Join(" und ", file.ExternalMatches.Select(m => SourceName(m.Source)).Distinct())}"
             : "Weder Fingerabdruck noch Textsuche haben einen MusicBrainz-Eintrag gefunden");
-        // A weak MusicBrainz candidate may still be the song: the AI's answer lets the score button take it.
-        await CheckCandidateWithAiAsync(file, settings, ct);
     }
 
     private async Task DecideWithAiAsync(TrackFile file, List<string> groupFileNames, ScoreResult result, AppSettings settings, CancellationToken ct)
@@ -561,7 +559,7 @@ public sealed partial class MatchingPipeline(
     /// </summary>
     public bool NeedsCandidateCheck(TrackFile file, AppSettings settings) =>
         settings.AiDecisionEnabled && ai.IsConfigured
-        && file.Status is FileStatus.NeedsReview or FileStatus.NotInMusicBrainz
+        && file.Status == FileStatus.NeedsReview
         && file.SelectedCandidateKey == null
         && file.Candidates.FirstOrDefault() is { } best
         && !(file.AiCandidateCheck is { } c && c.ReleaseId == best.Release.ReleaseId && c.RecordingId == best.RecordingId);
@@ -570,13 +568,16 @@ public sealed partial class MatchingPipeline(
     /// The AI's yes/no on the best candidate of a file that stays in the review queue, stored for the button
     /// "MusicBrainz ab … Punkten" (it takes only candidates with a yes). A failure leaves no answer: the next start asks again.
     /// </summary>
-    public async Task CheckCandidateWithAiAsync(TrackFile file, AppSettings settings, CancellationToken ct)
+    public async Task CheckCandidateWithAiAsync(TrackFile file, AppSettings settings, CancellationToken ct, bool background = false)
     {
         if (!NeedsCandidateCheck(file, settings)) return;
 
         var best = file.Candidates[0];
-        // Only in the activity: the status reason stays why the file waits (the AI is shown it, too).
-        notifier.SetActivity($"KI prüft den besten Kandidaten: {file.FileName}");
+        // Only in the activity: the status reason stays why the file waits (the AI is shown it, too). The check of the
+        // existing queue runs beside the worker and must not overwrite (or clear) the worker's step.
+        var activity = $"KI prüft den besten Kandidaten: {file.FileName}";
+        if (background) notifier.SetBackgroundActivity(activity);
+        else notifier.SetActivity(activity);
         try
         {
             var check = await ai.ConfirmCandidateAsync(file, best, settings, ct);
@@ -591,17 +592,19 @@ public sealed partial class MatchingPipeline(
         }
     }
 
-    /// <summary>The AI check for a file already in the queue (files from before the check existed, or whose check failed).</summary>
+    /// <summary>
+    /// The AI check for a file already in the queue (files from before the check existed, or whose check failed). Runs beside
+    /// the pipeline worker (<see cref="CandidateCheckService"/>): it only stores the answer and touches no file on disk.
+    /// </summary>
     public async Task CheckCandidateAsync(int fileId, CancellationToken ct)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var file = await db.Files.FirstOrDefaultAsync(f => f.Id == fileId, ct);
         var settings = await settingsService.GetAsync(ct);
         if (file == null || !NeedsCandidateCheck(file, settings)) return;
-        await CheckCandidateWithAiAsync(file, settings, ct);
+        await CheckCandidateWithAiAsync(file, settings, ct, background: true);
         // Only the answer and the event are saved: a decision made meanwhile in the web or the app is not touched.
         await db.SaveChangesAsync(ct);
-        notifier.SetActivity(null);
         notifier.Notify();
     }
 
@@ -612,7 +615,7 @@ public sealed partial class MatchingPipeline(
         if (!settings.AiDecisionEnabled || !ai.IsConfigured) return [];
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var open = await db.Files.AsNoTracking()
-            .Where(f => f.Status == FileStatus.NeedsReview || f.Status == FileStatus.NotInMusicBrainz).ToListAsync(ct);
+            .Where(f => f.Status == FileStatus.NeedsReview).ToListAsync(ct);
         return open.Where(f => NeedsCandidateCheck(f, settings)).Select(f => f.Id).ToList();
     }
 
