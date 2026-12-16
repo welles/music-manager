@@ -256,11 +256,12 @@ public sealed class ReviewService(
 
     /// <summary>
     /// The best MusicBrainz candidate of a file in the queue that the button "MusicBrainz ab … Punkten" may take: the file
-    /// waits for review (or was not found but has a weak candidate), has no chosen candidate, and the AI's check said yes to
-    /// exactly this candidate. The caller compares its <see cref="ReleaseCandidate.Score"/> with the threshold.
+    /// waits for review, has no chosen candidate, and the AI's check said yes to exactly this candidate. Files "Nicht in
+    /// MusicBrainz" never count: candidates they still carry are left over from an earlier run with other tags.
+    /// The caller compares its <see cref="ReleaseCandidate.Score"/> with the threshold.
     /// </summary>
     public static ReleaseCandidate? ScoredCandidate(TrackFile file) =>
-        file.Status is FileStatus.NeedsReview or FileStatus.NotInMusicBrainz
+        file.Status == FileStatus.NeedsReview
         && file.SelectedCandidateKey == null
         && file.Candidates.FirstOrDefault() is { } best
         && AiCheckOf(file) is { Accepted: true }
@@ -283,8 +284,7 @@ public sealed class ReviewService(
         List<int> ids;
         await using (var db = await dbFactory.CreateDbContextAsync(ct))
         {
-            var open = await db.Files.AsNoTracking()
-                .Where(f => f.Status == FileStatus.NeedsReview || f.Status == FileStatus.NotInMusicBrainz).ToListAsync(ct);
+            var open = await db.Files.AsNoTracking().Where(f => f.Status == FileStatus.NeedsReview).ToListAsync(ct);
             ids = open.Where(f => ScoredCandidate(f)?.Score >= minScore).Select(f => f.Id).ToList();
         }
 

@@ -9,9 +9,6 @@ public enum WorkKind
 
     /// <summary>Write and file an approved file.</summary>
     WriteFile,
-
-    /// <summary>The AI's yes/no on the best candidate of a file already in the review queue.</summary>
-    CheckCandidate,
 }
 
 public sealed record WorkItem(WorkKind Kind, int Id);

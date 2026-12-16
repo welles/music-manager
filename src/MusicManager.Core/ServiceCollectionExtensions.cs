@@ -94,6 +94,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<LibraryIndexer>();
         services.AddHostedService(sp => sp.GetRequiredService<LibraryIndexer>());
         services.AddHostedService<PipelineWorker>();
+        services.AddHostedService<CandidateCheckService>();
         services.AddHostedService<TrashCleanupService>();
         services.AddSingleton<FileMarkerSync>();
         services.AddHostedService(sp => sp.GetRequiredService<FileMarkerSync>());
