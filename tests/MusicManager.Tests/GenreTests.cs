@@ -144,13 +144,13 @@ public class GenreOriginTests
         };
         Assert.Empty(GenreRules.AudioVotes(spread, Known));
 
-        // One style of another genre just at the threshold does not push out the genre heard most.
+        // One style of another genre just at the threshold does not push out the genre heard most: both come.
         var mixed = new List<MusicManager.Core.Model.AudioGenre>
         {
             new("Hip Hop---Conscious", 0.098), new("Hip Hop---Jazzy Hip-Hop", 0.097), new("Electronic---Experimental", 0.10),
             new("Hip Hop---Boom Bap", 0.07), new("Hip Hop---Instrumental", 0.06), new("Hip Hop---Trip Hop", 0.05),
         };
-        Assert.Equal(["Hip Hop"], GenreRules.Finish(GenreRules.Select(GenreRules.AudioVotes(mixed, Known), new AppSettings()), new AppSettings()));
+        Assert.Equal(["Electronic", "Hip Hop"], GenreRules.Finish(GenreRules.Select(GenreRules.AudioVotes(mixed, Known), new AppSettings()), new AppSettings()));
         var mixedUnknown = new List<MusicManager.Core.Model.AudioGenre>
         {
             new("Non-Music---Field Recording", 0.10), new("Hip Hop---Conscious", 0.098), new("Hip Hop---Boom Bap", 0.09),
@@ -165,5 +165,21 @@ public class GenreOriginTests
             new("Electronic---Experimental", 0.08), new("Electronic---Downtempo", 0.08),
         };
         Assert.Empty(GenreRules.AudioVotes(unknownButSure, Known));
+    }
+    [Fact]
+    public void AFallbackGenreJoinsSureStylesOfAnotherGenreInsteadOfPushingThemOut()
+    {
+        // House is sure (14 %), the Hip Hop styles are not but add up to 31 %: the sum must not outweigh the sure style.
+        var known = new HashSet<string> { "house", "electronic", "hip hop" };
+        var recognized = new List<MusicManager.Core.Model.AudioGenre>
+        {
+            new("Electronic---House", 0.14), new("Electronic---Techno", 0.09), new("Electronic---Deep House", 0.07),
+            new("Hip Hop---Trap", 0.08), new("Hip Hop---Cloud Rap", 0.07), new("Hip Hop---Grime", 0.06), new("Hip Hop---Conscious", 0.05),
+            new("Hip Hop---Pop Rap", 0.05),
+        };
+
+        var genres = GenreRules.Finish(GenreRules.Select(GenreRules.AudioVotes(recognized, known), new AppSettings()), new AppSettings());
+
+        Assert.Equal(["Electronic", "Hip Hop", "House"], genres);
     }
 }

@@ -55,7 +55,8 @@ first source with a result wins:
 6. Genres the **audio analysis** recognizes in the sound itself (Discogs genres and styles, only names
    MusicBrainz lists as genres; styles from 10 % on, a style brings its genre along, "Funk / Soul" counts
    as both). When none of the styles of the genre heard most (its styles added up) is that sure, that
-   genre is taken as well if its styles add up to 30 % or more and MusicBrainz knows it
+   genre is added if its styles add up to 30 % or more and MusicBrainz knows it (next to sure styles at
+   most as strong as the strongest of them)
    ("Hip Hop" from Conscious 10 %, Jazzy Hip-Hop 10 %, Boom Bap 7 %, …). Needs the
    analyzer service (`MusicManager__AnalyzerUrl`); origin `audio|low`. "Neu taggen" fills in songs
    without genres from their stored analysis (not those tagged by hand).
