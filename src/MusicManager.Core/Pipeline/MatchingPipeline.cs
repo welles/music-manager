@@ -576,7 +576,7 @@ public sealed partial class MatchingPipeline(
         // Only in the activity: the status reason stays why the file waits (the AI is shown it, too). The check of the
         // existing queue runs beside the worker and must not overwrite (or clear) the worker's step.
         var activity = $"KI prüft den besten Kandidaten: {file.FileName}";
-        if (background) notifier.SetBackgroundActivity(activity);
+        if (background) notifier.SetCheckActivity(activity);
         else notifier.SetActivity(activity);
         try
         {

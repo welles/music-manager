@@ -67,7 +67,17 @@ public sealed class CandidateCheckService(MatchingPipeline pipeline, PipelineNot
         try
         {
             foreach (var id in await pipeline.PendingCandidateChecksAsync(stoppingToken))
-                await pipeline.CheckCandidateAsync(id, stoppingToken);
+            {
+                try
+                {
+                    await pipeline.CheckCandidateAsync(id, stoppingToken);
+                }
+                catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
+                {
+                    // One file (the database busy, the row gone meanwhile) must not leave all the others without an answer.
+                    logger.LogWarning(ex, "AI check of file {Id} failed", id);
+                }
+            }
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
@@ -78,7 +88,7 @@ public sealed class CandidateCheckService(MatchingPipeline pipeline, PipelineNot
         }
         finally
         {
-            notifier.SetBackgroundActivity(null);
+            notifier.SetCheckActivity(null);
         }
     }
 }

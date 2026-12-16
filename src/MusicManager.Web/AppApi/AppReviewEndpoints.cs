@@ -68,7 +68,7 @@ public sealed record AssignReleaseRequest(List<int> FileIds, string ReleaseId);
 public sealed record SourceRequest(string Source);
 
 /// <summary>Take the best MusicBrainz candidate of every file with at least MinScore points and the AI's yes.</summary>
-public sealed record ScoredRequest(double MinScore);
+public sealed record ScoredRequest(double? MinScore);
 
 /// <summary>What a batch action did: how many files, and what went wrong with others.</summary>
 public sealed record BatchResultDto(int Done, IReadOnlyList<string> Problems);
@@ -183,10 +183,11 @@ public static class AppReviewEndpoints
 
         api.MapPost("/review/scored", (ScoredRequest body, ReviewService review, ILoggerFactory logs) =>
         {
-            if (double.IsNaN(body.MinScore) || body.MinScore is < 0 or > 1000)
-                return AppApiEndpoints.Error(StatusCodes.Status400BadRequest, "minScore must be between 0 and 1000");
-            return Background(logs, $"MusicBrainz-Kandidaten ab {body.MinScore:0} Punkten übernehmen", 0,
-                async () => (await review.ApplyScoredCandidatesAsync(body.MinScore, CancellationToken.None)).Problems);
+            // A missing (or misspelled) minScore must not become 0 and file every candidate the AI said yes to.
+            if (body.MinScore is not { } minScore || double.IsNaN(minScore) || minScore is < 0 or > 1000)
+                return AppApiEndpoints.Error(StatusCodes.Status400BadRequest, "minScore between 0 and 1000 needed");
+            return Background(logs, $"MusicBrainz-Kandidaten ab {minScore:0} Punkten übernehmen", 0,
+                async () => (await review.ApplyScoredCandidatesAsync(minScore, CancellationToken.None)).Problems);
         });
 
         api.MapGet("/releases/search", async (string? q, ReviewService review, CancellationToken ct) =>
