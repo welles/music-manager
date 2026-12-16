@@ -192,8 +192,19 @@ public sealed class DeezerClient(HttpClient http, ILogger<DeezerClient> logger)
     }
 
     /// <summary>Completes a search hit with track position, contributors and album data.</summary>
-    public async Task<ExternalMatch> DetailsAsync(ExternalMatch m, CancellationToken ct) =>
-        await GetTrackAsync(m.Id, ct) is { } full ? WithScore(full, m.Score) : m;
+    public async Task<ExternalMatch> DetailsAsync(ExternalMatch m, CancellationToken ct)
+    {
+        try
+        {
+            return await GetTrackAsync(m.Id, ct) is { } full ? WithScore(full, m.Score) : m;
+        }
+        catch (HttpRequestException e)
+        {
+            // E.g. the quota: the hit stays, only without the details.
+            logger.LogWarning("Deezer details of {Id} failed: {Message}", m.Id, e.Message);
+            return m;
+        }
+    }
 
     private static ExternalMatch WithScore(ExternalMatch m, double score)
     {
@@ -201,12 +212,20 @@ public sealed class DeezerClient(HttpClient http, ILogger<DeezerClient> logger)
         return m;
     }
 
-    /// <summary>Loads one track by its Deezer ID, including contributors and album data.</summary>
+    /// <summary>
+    /// Loads one track by its Deezer ID, including contributors and album data; null when Deezer does not know it.
+    /// Other errors (e.g. the quota of 50 requests in 5 s, answered with 200 and an "error" object) throw.
+    /// </summary>
     public async Task<ExternalMatch?> GetTrackAsync(string id, CancellationToken ct)
     {
         using var track = JsonDocument.Parse(await http.GetStringAsync($"https://api.deezer.com/track/{Uri.EscapeDataString(id)}", ct));
         var t = track.RootElement;
-        if (t.TryGetProperty("error", out _)) return null;
+        if (t.TryGetProperty("error", out var error))
+        {
+            // 800: "no data" – the track does not exist.
+            if (error.TryGetProperty("code", out var code) && code.ValueKind == JsonValueKind.Number && code.GetInt32() == 800) return null;
+            throw new HttpRequestException($"Deezer: {error}");
+        }
         var contributors = t.TryGetProperty("contributors", out var cs)
             ? cs.EnumerateArray().Select(c => (Name: c.GetProperty("name").GetString() ?? "", Role: c.TryGetProperty("role", out var r) ? r.GetString() : null)).ToList()
             : [];
