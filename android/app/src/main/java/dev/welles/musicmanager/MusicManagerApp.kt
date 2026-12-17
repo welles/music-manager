@@ -105,6 +105,8 @@ class MusicManagerApp : Application(), PlayerHost, SingletonImageLoader.Factory 
         container // made now, so the saved server is loaded early
         // Cast (speakers with Chromecast built in) with Google's default receiver; the Cast button and the playback
         // service need it started. Without Google Play services it fails quietly and the button stays hidden.
+        // Cast.initialize uses Media3's own options (no OPTIONS_PROVIDER_CLASS_NAME in the manifest needed).
         runCatching { Cast.getSingletonInstance(this).initialize(CastParams.DEFAULT) }
+            .onFailure { android.util.Log.w("MusicManagerApp", "Cast not available", it) }
     }
 }
