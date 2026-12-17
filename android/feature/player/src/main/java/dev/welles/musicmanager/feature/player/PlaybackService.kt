@@ -239,19 +239,45 @@ class PlaybackService : MediaLibraryService() {
     @androidx.annotation.OptIn(UnstableApi::class)
     private fun withCast(local: ExoPlayer): Player = try {
         val remote = RemoteCastPlayer.Builder(this).setMediaItemConverter(CastItemConverter(deps.api) { castBase }).build()
-        CastPlayer.Builder(this).setLocalPlayer(local).setRemotePlayer(remote).setTransferCallback(QueueTransfer()).build()
+        CastPlayer.Builder(this).setLocalPlayer(local).setRemotePlayer(remote)
+            .setTransferCallback(QueueTransfer { transferring = true })
+            .build()
     } catch (e: Exception) {
         Log.w("PlaybackService", "Cast not available: ${e.message}")
         local
     }
 
-    /** The server's address for Cast devices; the one known before stays when the server cannot be asked. */
+    private var castBaseJob: Job? = null
+
+    /**
+     * The server's address for Cast devices. The last one known is kept on the phone, so a speaker chosen while the
+     * server cannot be asked still gets it; asked again until the server answers.
+     */
     private fun loadCastBase() {
-        scope.launch {
+        val prefs = getSharedPreferences(CAST_PREFS, MODE_PRIVATE)
+        if (castBase == null) castBase = prefs.getString(CAST_URL, null)?.toHttpUrlOrNull()
+        castBaseJob?.cancel()
+        castBaseJob = scope.launch {
             deps.awaitServer()
-            runCatching { deps.api.info() }.onSuccess { castBase = it.castUrl?.toHttpUrlOrNull() }
+            var wait = 5_000L
+            while (true) {
+                val info = runCatching { deps.api.info() }.getOrNull()
+                if (info != null) {
+                    castBase = info.castUrl?.toHttpUrlOrNull()
+                    prefs.edit().putString(CAST_URL, castBase?.toString()).apply()
+                    break
+                }
+                kotlinx.coroutines.delay(wait)
+                wait = (wait * 2).coerceAtMost(5 * 60_000L)
+            }
         }
     }
+
+    /**
+     * Set while the queue moves between the phone and a speaker: the player then reports the current song anew (or
+     * none for a moment), which is no new listening; the tracker keeps what was listened to.
+     */
+    private var transferring = false
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         saveQueueNow()
@@ -265,6 +291,7 @@ class PlaybackService : MediaLibraryService() {
         tracker.onPlaying(false)
         saveQueueNow()
         settingsJob?.cancel()
+        castBaseJob?.cancel()
         preloadJob?.cancel()
         coverJob?.cancel()
         favoritesJob?.cancel()
@@ -640,6 +667,16 @@ class PlaybackService : MediaLibraryService() {
             if (markingOffline) return
             applyReplayGain()
             updateButtons()
+            if (transferring) {
+                val tracked = tracker.state?.songId
+                // Nothing yet (the speaker loads the queue) or the same song again: the listening goes on.
+                if (mediaItem == null || mediaItem.mediaId == tracked) {
+                    if (mediaItem != null) transferring = false
+                    saveQueue()
+                    return
+                }
+                transferring = false
+            }
             val song = SongItems.song(mediaItem)
             changingItem = true
             try {
@@ -788,7 +825,7 @@ class PlaybackService : MediaLibraryService() {
             startPositionMs: Long,
         ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> = scope.future {
             try {
-                forSpeaker(itemsToPlay(mediaItems, startIndex, startPositionMs)).let {
+                itemsToPlay(mediaItems, startIndex, startPositionMs).let {
                     MediaSession.MediaItemsWithStartPosition(it.mediaItems.map(::marked), it.startIndex, it.startPositionMs)
                 }
             } catch (e: Exception) {
@@ -926,7 +963,7 @@ class PlaybackService : MediaLibraryService() {
                 val songs = tree.songsOf(folder).map(SongItems::mediaItem)
                 if (songs.isEmpty()) throw IllegalStateException("Nichts zum Abspielen")
                 player.shuffleModeEnabled = shuffle
-                MediaSession.MediaItemsWithStartPosition(songs, startOf(shuffle), if (shuffle) C.TIME_UNSET else 0)
+                forSpeaker(shuffle, MediaSession.MediaItemsWithStartPosition(songs, startOf(shuffle), if (shuffle) C.TIME_UNSET else 0))
             }
             inFolder != null -> {
                 val (folder, songId) = inFolder
@@ -984,7 +1021,7 @@ class PlaybackService : MediaLibraryService() {
                 LibraryTree.ACTION_PLAY, LibraryTree.ACTION_SHUFFLE -> {
                     val shuffle = action == LibraryTree.ACTION_SHUFFLE
                     // A song plays like a tap: its folder from that song on.
-                    val toPlay = forSpeaker(if (!shuffle && LibraryTree.songInFolder(mediaId) != null) {
+                    val toPlay = forSpeaker(shuffle, if (!shuffle && LibraryTree.songInFolder(mediaId) != null) {
                         itemsToPlay(listOf(MediaItem.Builder().setMediaId(mediaId).build()), 0, 0).let {
                             MediaSession.MediaItemsWithStartPosition(it.mediaItems.map(::marked), it.startIndex, it.startPositionMs)
                         }
@@ -1048,12 +1085,11 @@ class PlaybackService : MediaLibraryService() {
     private fun startOf(shuffle: Boolean): Int = if (shuffle) C.INDEX_UNSET else 0
 
     /**
-     * A shuffled start (no start index, see [startOf]) on a speaker: the Cast player cannot shuffle, so the songs come
-     * in random order instead, from the first.
+     * A shuffled start on a speaker: the Cast player cannot shuffle, so the songs come in random order instead, from
+     * the first. (The app shuffles its own starts there itself, see [PlayerConnection.play].)
      */
-    private fun forSpeaker(items: MediaSession.MediaItemsWithStartPosition): MediaSession.MediaItemsWithStartPosition =
-        if (isRemote(player) && items.startIndex == C.INDEX_UNSET) MediaSession.MediaItemsWithStartPosition(items.mediaItems.shuffled(), 0, 0)
-        else items
+    private fun forSpeaker(shuffle: Boolean, items: MediaSession.MediaItemsWithStartPosition): MediaSession.MediaItemsWithStartPosition =
+        if (shuffle && isRemote(player)) MediaSession.MediaItemsWithStartPosition(items.mediaItems.shuffled(), 0, 0) else items
 
     private companion object {
         val FAVORITE = SessionCommand("dev.welles.musicmanager.FAVORITE", Bundle.EMPTY)
@@ -1072,6 +1108,9 @@ class PlaybackService : MediaLibraryService() {
 
         /** The system's media controls (they may connect before Media3's own notification controller). */
         const val SYSTEM_UI = "com.android.systemui"
+
+        const val CAST_PREFS = "cast"
+        const val CAST_URL = "cast_url"
 
         const val TICK_MS = 5_000L
         const val SAVE_EVERY_MS = 30_000L
