@@ -674,7 +674,9 @@ class PlaybackService : MediaLibraryService() {
     private fun saveQueueNow() {
         handler.removeCallbacks(saver)
         if (player.mediaItemCount == 0) {
-            if (restored) scope.launch { queueStore.save(null) }
+            // On a speaker an empty queue may only mean it is still loading it (or cannot): the saved one stays, and
+            // comes back to the phone when casting ends.
+            if (restored && !isRemote(player) && !transferring) scope.launch { queueStore.save(null) }
             return
         }
         val songs = (0 until player.mediaItemCount).mapNotNull { SongItems.song(player.getMediaItemAt(it)) }
@@ -744,6 +746,12 @@ class PlaybackService : MediaLibraryService() {
                 applyReplayGain()
                 markOffline()
                 preload()
+                // Back from a speaker that had nothing (it could not load the songs): the queue saved before comes back
+                // (and is saved again once it is set); nothing to save before that.
+                if (player.mediaItemCount == 0) {
+                    scope.launch { restoreSavedQueue() }
+                    return
+                }
             }
             saveQueue()
         }
