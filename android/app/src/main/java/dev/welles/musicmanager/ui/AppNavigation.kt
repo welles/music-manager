@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import dev.welles.musicmanager.feature.player.ui.CastButton
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
@@ -184,6 +185,7 @@ private fun MainScreen(container: AppContainer, onOpenSetup: () -> Unit) {
         )
     }
     val settingsAction: @Composable RowScope.() -> Unit = {
+        CastButton()
         IconButton(onClick = { nav.navigate(Routes.SETTINGS) }) { Icon(Icons.Default.Settings, "Einstellungen") }
     }
 

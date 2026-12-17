@@ -82,6 +82,7 @@ docker compose up -d
 | `MusicManager__MusicBrainzServer` | Optional own MusicBrainz mirror                           |
 | `MusicManager__SubsonicApiKey`    | API key for the Subsonic API (optional; without it the API is off) |
 | `MusicManager__AppApiKey`         | API key for the Android app's API `/api/v1` (optional; without it the API is off) |
+| `MusicManager__CastUrl`           | Address a Cast speaker reaches the server at (optional, default: the app's own address), see [Casting](#casting-chromecast-speakers) |
 | `MusicManager__Devices__<name>__ClientId`, `…__ClientSecret` | Cloudflare Access service token of a device running the app, shown with the app key as setup QR code (optional) |
 | `MusicManager__LastFmApiKey`      | Last.fm API key (optional, https://www.last.fm/api/account/create) – genre fallback |
 | `MusicManager__AnalyzerUrl`       | Address of the audio analysis service (optional, e.g. `http://analyzer:8090`, see [Moods from the audio](#moods-from-the-audio)) – mood playlists, genres from the audio |
@@ -183,6 +184,29 @@ across restarts. On Wi-Fi the original file is streamed, on mobile data Opus at 
 ReplayGain (track gain, with the peak against clipping) sets the player's volume; the player cannot amplify, so
 positive gains are capped at full volume, and untagged songs get a fixed gain (default −6 dB).
 
+#### Casting (Chromecast speakers)
+
+The Cast button (top bar of the library and in the player) lists the Cast devices in the network, e.g. a JBL Link
+speaker (Chromecast built in). Choosing one moves the queue there with the current position; the notification, the
+lock screen and the volume keys then control the speaker, and the statistics count as usual. Tapping it again offers
+to stop casting, which brings the music back to the phone. Google's default receiver is used (no own receiver app);
+it needs Google Play services on the phone.
+
+The speaker loads the songs itself and cannot send the app key or a Cloudflare Access token. It gets signed URLs
+under `/cast/` instead (`/cast/songs/{id}/stream`, `/cast/covers/{id}`), valid for a week; the app signs them with a
+key derived from `MusicManager__AppApiKey`, so the app key never leaves the phone. The speaker must reach those URLs:
+
+- **Through the public address** (default): in Cloudflare Access, add an application for the path `/cast/` of
+  Music Manager's hostname with a **Bypass** policy (Everyone). The signature protects the path.
+- **Directly in the home network**: set `MusicManager__CastUrl` to the server's local address, e.g.
+  `http://192.168.1.10:8080`. The app reads it from `GET /api/v1/info`. Some Cast devices refuse plain-HTTP media
+  from the receiver's HTTPS page; if a speaker stays silent, use the public address.
+
+On the speaker the songs are always the original files (AAC/M4A), without ReplayGain (the speaker's own volume
+counts), and nothing is preloaded onto the phone. The Cast player cannot shuffle: a shuffled queue goes over in the
+order it would have played, "Zufällig abspielen" there puts the songs in random order, and the shuffle button mixes
+the rest of the queue once.
+
 Reporting ("Melden", instead of Symfonium's unstar workaround): the flag in the player reports the current song to
 the "Meldungen" page, a long press asks for a note first, and the snackbar offers "Rückgängig". Songs in lists have
 "Melden …" in their menu. The notification has a heart and a report button. Favorites and reports are separate: an
@@ -221,7 +245,7 @@ HTTP status. IDs are those of the Subsonic API, so favorites, plays and playlist
 
 | Call | Purpose |
 |------|---------|
-| `GET info` | API version, server version, the app version the image brings along |
+| `GET info` | API version, server version, the app version the image brings along, the address for Cast devices (`castUrl`, if set) |
 | `GET artists`, `GET artists/{id}` | Album artists; one with its albums |
 | `GET albums?sort=&offset=&limit=`, `GET albums/{id}` | Albums (`alphabetical`, `name`, `newest`, `recent`, `frequent`, `starred`, `random`); one with its songs |
 | `GET songs/{id}`, `GET search?q=&limit=` | A song; artists, albums and songs matching all words |

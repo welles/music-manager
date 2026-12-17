@@ -32,6 +32,8 @@ data class PlayerState(
     val error: String? = null,
     /** The song whose play has counted for the statistics (see [PlayRule]); compare with [song]. */
     val countedSongId: String? = null,
+    /** Plays on a Cast device (a speaker) instead of the phone. */
+    val remote: Boolean = false,
 )
 
 /**
@@ -172,7 +174,19 @@ class PlayerConnection(
 
     fun moveItem(from: Int, to: Int) = withController { it.moveMediaItem(from, to) }
 
-    fun toggleShuffle() = withController { it.shuffleModeEnabled = !it.shuffleModeEnabled }
+    /**
+     * On the phone a switch. On a speaker the Cast player cannot shuffle: the songs after the current one are put in
+     * random order once instead (the switch stays off there).
+     */
+    fun toggleShuffle() = withController { c ->
+        if (!isRemote(c)) {
+            c.shuffleModeEnabled = !c.shuffleModeEnabled
+            return@withController
+        }
+        val from = c.currentMediaItemIndex + 1
+        if (from <= 0 || c.mediaItemCount - from < 2) return@withController
+        c.replaceMediaItems(from, c.mediaItemCount, (from until c.mediaItemCount).map(c::getMediaItemAt).shuffled())
+    }
 
     /** Off → whole queue → this song → off. */
     fun cycleRepeat() = withController {
@@ -212,6 +226,7 @@ class PlayerConnection(
             hasNext = c.hasNextMediaItem(),
             error = c.playerError?.let { "Wiedergabe fehlgeschlagen: ${it.cause?.message ?: it.errorCodeName}" },
             countedSongId = c.sessionExtras.getString(EXTRA_COUNTED_SONG),
+            remote = isRemote(c),
         )
     }
 }

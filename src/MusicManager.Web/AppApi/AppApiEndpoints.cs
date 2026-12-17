@@ -32,7 +32,8 @@ public static class AppApiEndpoints
     {
         var api = app.MapGroup("/api/v1").AddEndpointFilter(Authenticate).DisableAntiforgery().ExcludeFromDescription();
 
-        api.MapGet("/info", (AppRelease release) => Json(new InfoDto(ApiVersion, AppVersion.Display, release.Get())));
+        api.MapGet("/info", (AppRelease release, IOptions<MusicManagerOptions> options) =>
+            Json(new InfoDto(ApiVersion, AppVersion.Display, release.Get(), options.Value.CastUrl.NullIfEmptyText()?.TrimEnd('/'))));
 
         api.MapGet("/artists", async (MediaCatalog catalog, UserDataStore users, SongReportService reports, CancellationToken ct) =>
         {
@@ -242,7 +243,7 @@ public static class AppApiEndpoints
         CryptographicOperations.FixedTimeEquals(SHA256.HashData(Encoding.UTF8.GetBytes(given)), SHA256.HashData(Encoding.UTF8.GetBytes(expected)));
 
     /// <summary>Errors and empty responses (e.g. 416 on a range request) must not be replaced by the HTML error page.</summary>
-    private static void DisableStatusPages(HttpContext http)
+    internal static void DisableStatusPages(HttpContext http)
     {
         if (http.Features.Get<IStatusCodePagesFeature>() is { } statusPages) statusPages.Enabled = false;
     }

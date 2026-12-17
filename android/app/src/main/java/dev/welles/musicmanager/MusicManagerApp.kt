@@ -1,6 +1,9 @@
 package dev.welles.musicmanager
 
 import android.app.Application
+import androidx.media3.cast.Cast
+import androidx.media3.cast.CastParams
+import androidx.media3.common.util.UnstableApi
 import dev.welles.musicmanager.core.api.AuthInterceptor
 import dev.welles.musicmanager.core.api.MusicManagerApi
 import dev.welles.musicmanager.core.api.ServerConfig
@@ -96,8 +99,12 @@ class MusicManagerApp : Application(), PlayerHost, SingletonImageLoader.Factory 
         .crossfade(true)
         .build()
 
+    @androidx.annotation.OptIn(UnstableApi::class)
     override fun onCreate() {
         super.onCreate()
         container // made now, so the saved server is loaded early
+        // Cast (speakers with Chromecast built in) with Google's default receiver; the Cast button and the playback
+        // service need it started. Without Google Play services it fails quietly and the button stays hidden.
+        runCatching { Cast.getSingletonInstance(this).initialize(CastParams.DEFAULT) }
     }
 }
