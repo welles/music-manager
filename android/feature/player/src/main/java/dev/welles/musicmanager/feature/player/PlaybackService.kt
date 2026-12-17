@@ -647,8 +647,14 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private suspend fun restoreSavedQueue() {
-        // A speaker keeps its own queue (a Cast session taken up again): the saved one is not put over it.
-        if (player.mediaItemCount > 0 || isRemote(player)) return
+        // A speaker keeps its own queue (a Cast session taken up again): the saved one is not put over it, but what
+        // was listened to of its song still counts (the tracker takes it only for the same song).
+        if (isRemote(player)) {
+            val tracked = queueStore.load()?.tracker ?: return
+            if (tracker.state == null) restoredTracker = tracked else tracker.restore(tracked)
+            return
+        }
+        if (player.mediaItemCount > 0) return
         val saved = queueStore.load() ?: return
         deps.awaitServer()
         if (player.mediaItemCount > 0 || isRemote(player)) return
