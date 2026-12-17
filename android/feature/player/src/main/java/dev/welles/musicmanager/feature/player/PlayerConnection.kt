@@ -123,6 +123,13 @@ class PlayerConnection(
         if (songs.isEmpty()) return
         val items = songs.map { SongItems.mediaItem(it) }
         withController { c ->
+            if (shuffle && isRemote(c)) {
+                // A speaker cannot shuffle (see QueueTransfer): the songs go there in random order instead.
+                c.setMediaItems(items.shuffled(), 0, 0)
+                c.prepare()
+                c.play()
+                return@withController
+            }
             c.shuffleModeEnabled = shuffle
             // Shuffled: from the first song of the player's random order. A random index would start in the middle
             // of that order, and only the rest of it would play.

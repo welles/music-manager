@@ -50,7 +50,7 @@ internal class CastItemConverter(private val api: MusicManagerApi, private val c
         } catch (e: Exception) {
             // No server set up: the speaker reports the song as unplayable instead of the app crashing.
             Log.w(TAG, "No cast URL for ${song.id}: ${e.message}")
-            mediaItem
+            mediaItem.buildUpon().setMimeType(mimeType(song.suffix)).build()
         }
         return default.toMediaQueueItem(item)
     }
@@ -83,27 +83,24 @@ internal class CastItemConverter(private val api: MusicManagerApi, private val c
  * order, without the switch. Items without an app URI (handed back by the receiver) get it again.
  */
 @OptIn(UnstableApi::class)
-internal class QueueTransfer : CastPlayer.TransferCallback {
+internal class QueueTransfer(
+    /** Called first: the service keeps the play tracker's state across the switch. */
+    private val onTransfer: () -> Unit = {},
+) : CastPlayer.TransferCallback {
     override fun transferState(sourcePlayer: Player, targetPlayer: Player) {
+        onTransfer()
         val state = PlayerTransferState.fromPlayer(sourcePlayer)
         val (ordered, index) = if (state.shuffleModeEnabled && !isRemote(sourcePlayer)) {
             playOrder(sourcePlayer, state.mediaItems, state.currentMediaItemIndex)
         } else {
             state.mediaItems to state.currentMediaItemIndex
         }
-        // Only what can be played (as Media3's default does); the current song keeps its place among them.
         val items = ordered.map(::withAppUri)
-        val playable = items.filter { it.localConfiguration != null }
-        val currentItem = items.getOrNull(index)
-        val newIndex = when {
-            playable.isEmpty() -> C.INDEX_UNSET
-            currentItem != null && currentItem in playable -> playable.indexOf(currentItem)
-            else -> items.take(index.coerceAtLeast(0)).count { it in playable }.coerceAtMost(playable.lastIndex)
-        }
+        val (playable, newIndex, currentKept) = playable(items, index) { it.localConfiguration != null }
         state.buildUpon()
             .setMediaItems(playable)
             .setCurrentMediaItemIndex(newIndex)
-            .apply { if (currentItem == null || currentItem !in playable) setCurrentPosition(0) }
+            .apply { if (!currentKept) setCurrentPosition(0) }
             // On the speaker the order is already shuffled; back on the phone it stays as it played there.
             .setShuffleModeEnabled(false)
             .build()
@@ -117,6 +114,18 @@ internal class QueueTransfer : CastPlayer.TransferCallback {
     }
 
     companion object {
+        /**
+         * Only what can be played (as Media3's default does), the index of the current song among them (by position: a
+         * song may be in the queue twice), and whether that is still the current song.
+         */
+        fun <T> playable(items: List<T>, index: Int, ok: (T) -> Boolean): Triple<List<T>, Int, Boolean> {
+            val playable = items.filter(ok)
+            if (playable.isEmpty()) return Triple(playable, C.INDEX_UNSET, false)
+            val before = items.take(index.coerceAtLeast(0)).count(ok)
+            val kept = items.getOrNull(index)?.let(ok) == true
+            return Triple(playable, before.coerceAtMost(playable.lastIndex), kept)
+        }
+
         /** [items] in the order the source plays them (its shuffle order), and where the current one is in it. */
         fun playOrder(source: Player, items: List<MediaItem>, current: Int): Pair<List<MediaItem>, Int> {
             val timeline = source.currentTimeline
