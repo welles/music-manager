@@ -106,6 +106,7 @@ app.MapAudioEndpoints();
 app.MapSubsonicEndpoints();
 app.MapAppApi();
 app.MapAppDownload();
+app.MapCastEndpoints();
 app.MapAppDevices();
 app.MapSpotifyEndpoints();
 app.MapSpotifyCovers();

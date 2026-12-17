@@ -59,15 +59,33 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.DelicateCoroutinesApi
+import androidx.media3.cast.CastPlayer
+import androidx.media3.cast.RemoteCastPlayer
+import androidx.media3.common.DeviceInfo
+import androidx.media3.common.util.UnstableApi
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /**
  * Plays in the background: ExoPlayer with the app's HTTP client (keys and Cloudflare token), ReplayGain as the player's
  * volume, the statistics ([PlayTracker]) and the saved queue. The app's screens, the notification and later Android
  * Auto all control it through its media session.
+ *
+ * With a Cast device chosen (a speaker with Chromecast built in), the queue moves there ([CastPlayer]): the speaker
+ * streams the songs itself from signed URLs ([CastItemConverter]); the session, the statistics and the saved queue
+ * follow it as they follow the phone's player. Nothing is preloaded onto the phone meanwhile.
  */
 class PlaybackService : MediaLibraryService() {
     private lateinit var deps: PlayerDependencies
-    private lateinit var player: ExoPlayer
+    /** The phone's own player. */
+    private lateinit var exo: ExoPlayer
+
+    /** What plays: [exo], or the speaker while a Cast session runs (the [CastPlayer] switches between them). */
+    private lateinit var player: Player
+
+    /** Where a Cast device reaches the server (the server's `castUrl`); null = the app's own address. */
+    @Volatile
+    private var castBase: HttpUrl? = null
     private lateinit var session: MediaLibrarySession
     private lateinit var tracker: PlayTracker
     private lateinit var queueStore: QueueStore
@@ -154,7 +172,7 @@ class PlaybackService : MediaLibraryService() {
             // A broken cache file is read from the server instead.
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
         val resolving = ResolvingDataSource.Factory(cached, ::resolve)
-        player = ExoPlayer.Builder(this)
+        exo = ExoPlayer.Builder(this)
             .setMediaSourceFactory(DefaultMediaSourceFactory(resolving))
             .setAudioAttributes(
                 AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
@@ -163,7 +181,9 @@ class PlaybackService : MediaLibraryService() {
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
+        player = withCast(exo)
         player.addListener(PlayerListener())
+        loadCastBase()
 
         val openApp = packageManager.getLaunchIntentForPackage(packageName)?.let {
             PendingIntent.getActivity(this, 0, it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
@@ -211,6 +231,27 @@ class PlaybackService : MediaLibraryService() {
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession = session
+
+    /**
+     * [local] inside a [CastPlayer], which moves the queue to a Cast device when one is chosen and back when it is left.
+     * Without Google Play services (or should Cast fail to start) the phone's player alone.
+     */
+    @androidx.annotation.OptIn(UnstableApi::class)
+    private fun withCast(local: ExoPlayer): Player = try {
+        val remote = RemoteCastPlayer.Builder(this).setMediaItemConverter(CastItemConverter(deps.api) { castBase }).build()
+        CastPlayer.Builder(this).setLocalPlayer(local).setRemotePlayer(remote).setTransferCallback(QueueTransfer()).build()
+    } catch (e: Exception) {
+        Log.w("PlaybackService", "Cast not available: ${e.message}")
+        local
+    }
+
+    /** The server's address for Cast devices; the one known before stays when the server cannot be asked. */
+    private fun loadCastBase() {
+        scope.launch {
+            deps.awaitServer()
+            runCatching { deps.api.info() }.onSuccess { castBase = it.castUrl?.toHttpUrlOrNull() }
+        }
+    }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         saveQueueNow()
@@ -298,6 +339,8 @@ class PlaybackService : MediaLibraryService() {
      */
     @OptIn(DelicateCoroutinesApi::class)
     private fun preload() {
+        // On a speaker the songs do not pass the phone; it goes on when they come back.
+        if (isRemote(player)) return
         prefetchCovers()
         val before = preloadJob
         before?.cancel()
@@ -444,7 +487,8 @@ class PlaybackService : MediaLibraryService() {
      * last changed item: one update for the car, however many songs changed.
      */
     private fun markOffline() {
-        if (!::player.isInitialized) return
+        // On a speaker, replacing items would load them there anew (the car is not connected meanwhile anyway).
+        if (!::player.isInitialized || isRemote(player)) return
         val items = (0 until player.mediaItemCount).map(player::getMediaItemAt)
         val updated = items.map(::marked)
         val first = items.indices.firstOrNull { updated[it] !== items[it] } ?: return
@@ -531,9 +575,13 @@ class PlaybackService : MediaLibraryService() {
 
     private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
 
+    /**
+     * On the phone's player only: on a speaker the player's volume is the speaker's own, which the volume keys set.
+     * (The speaker plays without ReplayGain.)
+     */
     private fun applyReplayGain() {
         val gain = SongItems.song(player.currentMediaItem)?.replayGain
-        player.volume = ReplayGain.volume(gain?.trackGain, gain?.trackPeak, settings)
+        exo.volume = ReplayGain.volume(gain?.trackGain, gain?.trackPeak, settings)
     }
 
     private suspend fun restoreQueue() {
@@ -624,6 +672,19 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) = watchConnection()
+
+        /** To a speaker or back to the phone: the queue came along ([QueueTransfer]). */
+        override fun onDeviceInfoChanged(deviceInfo: DeviceInfo) {
+            if (deviceInfo.playbackType == DeviceInfo.PLAYBACK_TYPE_REMOTE) {
+                // The address may have changed on the server since the start; the next songs use the new one.
+                loadCastBase()
+            } else {
+                applyReplayGain()
+                markOffline()
+                preload()
+            }
+            saveQueue()
+        }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
             watchConnection()
@@ -727,7 +788,7 @@ class PlaybackService : MediaLibraryService() {
             startPositionMs: Long,
         ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> = scope.future {
             try {
-                itemsToPlay(mediaItems, startIndex, startPositionMs).let {
+                forSpeaker(itemsToPlay(mediaItems, startIndex, startPositionMs)).let {
                     MediaSession.MediaItemsWithStartPosition(it.mediaItems.map(::marked), it.startIndex, it.startPositionMs)
                 }
             } catch (e: Exception) {
@@ -923,7 +984,7 @@ class PlaybackService : MediaLibraryService() {
                 LibraryTree.ACTION_PLAY, LibraryTree.ACTION_SHUFFLE -> {
                     val shuffle = action == LibraryTree.ACTION_SHUFFLE
                     // A song plays like a tap: its folder from that song on.
-                    val toPlay = if (!shuffle && LibraryTree.songInFolder(mediaId) != null) {
+                    val toPlay = forSpeaker(if (!shuffle && LibraryTree.songInFolder(mediaId) != null) {
                         itemsToPlay(listOf(MediaItem.Builder().setMediaId(mediaId).build()), 0, 0).let {
                             MediaSession.MediaItemsWithStartPosition(it.mediaItems.map(::marked), it.startIndex, it.startPositionMs)
                         }
@@ -931,7 +992,7 @@ class PlaybackService : MediaLibraryService() {
                         val songs = tree.songsOf(mediaId).map { marked(SongItems.mediaItem(it)) }
                         if (songs.isEmpty()) return failed(SessionError.ERROR_BAD_VALUE, "Nichts zum Abspielen")
                         MediaSession.MediaItemsWithStartPosition(songs, startOf(shuffle), if (shuffle) C.TIME_UNSET else 0)
-                    }
+                    })
                     player.shuffleModeEnabled = shuffle
                     if (toPlay.startIndex == C.INDEX_UNSET) player.setMediaItems(toPlay.mediaItems, /* resetPosition = */ true)
                     else player.setMediaItems(toPlay.mediaItems, toPlay.startIndex, toPlay.startPositionMs)
@@ -985,6 +1046,14 @@ class PlaybackService : MediaLibraryService() {
      * random index would start in the middle of that order, and only the rest of it would play.
      */
     private fun startOf(shuffle: Boolean): Int = if (shuffle) C.INDEX_UNSET else 0
+
+    /**
+     * A shuffled start (no start index, see [startOf]) on a speaker: the Cast player cannot shuffle, so the songs come
+     * in random order instead, from the first.
+     */
+    private fun forSpeaker(items: MediaSession.MediaItemsWithStartPosition): MediaSession.MediaItemsWithStartPosition =
+        if (isRemote(player) && items.startIndex == C.INDEX_UNSET) MediaSession.MediaItemsWithStartPosition(items.mediaItems.shuffled(), 0, 0)
+        else items
 
     private companion object {
         val FAVORITE = SessionCommand("dev.welles.musicmanager.FAVORITE", Bundle.EMPTY)

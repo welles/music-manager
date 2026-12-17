@@ -87,8 +87,9 @@ data class SearchResult(
 @Serializable
 data class AppRelease(val versionCode: Int, val versionName: String, val size: Long)
 
+/** [castUrl]: where a Cast device reaches the server (`MusicManager__CastUrl`); null = the app's own address. */
 @Serializable
-data class ServerInfo(val apiVersion: Int, val serverVersion: String, val app: AppRelease? = null)
+data class ServerInfo(val apiVersion: Int, val serverVersion: String, val app: AppRelease? = null, val castUrl: String? = null)
 
 @Serializable
 data class Report(val id: Int, val songId: String, val count: Int, val note: String? = null)

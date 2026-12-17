@@ -93,7 +93,8 @@ public sealed record SearchResultDto(List<ArtistDto> Artists, List<AlbumDto> Alb
 public sealed record AppReleaseDto(int VersionCode, string VersionName, long Size);
 
 /// <param name="ServerVersion">The commit the server was built from, as in the web app's bar ("sha-4d54262 · 30.11.2026 18:05"), or "dev".</param>
-public sealed record InfoDto(int ApiVersion, string ServerVersion, AppReleaseDto? App);
+/// <param name="CastUrl">Address a Cast device reaches the server at (<see cref="MusicManager.Core.Configuration.MusicManagerOptions.CastUrl"/>); absent = the app's own.</param>
+public sealed record InfoDto(int ApiVersion, string ServerVersion, AppReleaseDto? App, string? CastUrl = null);
 
 public sealed record ReportRequest(string? Note);
 

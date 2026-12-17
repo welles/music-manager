@@ -146,6 +146,7 @@ fun NowPlayingScreen(
             Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onClose) { Icon(Icons.Default.KeyboardArrowDown, "Schließen") }
                 Spacer(Modifier.weight(1f))
+                CastButton()
                 IconButton(onClick = { showQueue = true }) { Icon(Icons.AutoMirrored.Filled.QueueMusic, "Warteschlange") }
             }
             Spacer(Modifier.weight(0.5f))
@@ -205,7 +206,9 @@ fun NowPlayingScreen(
                 Text(formatDuration(state.durationMs / 1000), style = MaterialTheme.typography.labelMedium)
             }
             Box(Modifier.heightIn(min = 28.dp), contentAlignment = Alignment.Center) {
-                settings?.let { ReplayGainBadge(ReplayGain.status(song.replayGain?.trackGain, song.replayGain?.trackPeak, it)) }
+                // On a speaker ReplayGain does not apply: the speaker's own volume counts there.
+                if (state.remote) CastTarget(remote = true)
+                else settings?.let { ReplayGainBadge(ReplayGain.status(song.replayGain?.trackGain, song.replayGain?.trackPeak, it)) }
             }
             Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 16.dp), horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically) {

@@ -78,6 +78,18 @@ class MusicManagerApi(private val client: OkHttpClient, private val config: () -
 
     fun apkUrl(): HttpUrl = url("app/apk")
 
+    /**
+     * Signed URL a Cast device streams the song from by itself ([CastLinks]), under [castBase] (the server's
+     * `castUrl`) or the app's own address.
+     */
+    fun castStreamUrl(songId: String, castBase: HttpUrl?, expires: Long): HttpUrl =
+        CastLinks.streamUrl(castBase ?: base(), appKey(), songId, expires)
+
+    fun castCoverUrl(coverId: String, size: Int, castBase: HttpUrl?, expires: Long): HttpUrl =
+        CastLinks.coverUrl(castBase ?: base(), appKey(), coverId, size, expires)
+
+    private fun appKey(): String = config()?.apiKey?.takeIf { it.isNotBlank() } ?: throw ApiException("Kein Server eingerichtet")
+
     suspend fun info(): ServerInfo = get("info")
 
     /**

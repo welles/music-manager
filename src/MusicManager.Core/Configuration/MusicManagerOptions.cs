@@ -62,6 +62,14 @@ public sealed class MusicManagerOptions
     public string? AppApiKey { get; set; }
 
     /// <summary>
+    /// Address a Cast device (Chromecast, e.g. a JBL Link speaker) reaches the server at, e.g. the public address or
+    /// <c>http://192.168.1.10:8080</c> in the home network. The device loads songs and covers from <c>/cast/…</c> itself,
+    /// with signed URLs instead of the app key; behind Cloudflare Access <c>/cast/*</c> needs a bypass rule. Empty = the
+    /// address the app uses.
+    /// </summary>
+    public string? CastUrl { get; set; }
+
+    /// <summary>
     /// Folder with the Android app's APK (<c>music-manager.apk</c>) and its version (<c>version.json</c>), which the
     /// image brings along. Empty = <c>android</c> next to the app.
     /// </summary>
