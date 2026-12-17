@@ -83,9 +83,18 @@ class PlaybackService : MediaLibraryService() {
     /** What plays: [exo], or the speaker while a Cast session runs (the [CastPlayer] switches between them). */
     private lateinit var player: Player
 
-    /** Where a Cast device reaches the server (the server's `castUrl`); null = the app's own address. */
+    /**
+     * Where a Cast device reaches the server (the server's `castUrl`), with the app's server it came from; null = the
+     * app's own address.
+     */
     @Volatile
-    private var castBase: HttpUrl? = null
+    private var castBase: Pair<String, HttpUrl>? = null
+
+    /** The app's server, to tell whose `castUrl` [castBase] is; null while none is set up. */
+    private fun serverKey(): String? = runCatching { deps.api.url("info").toString() }.getOrNull()
+
+    /** [castBase] if it belongs to the server the app uses now. */
+    private fun currentCastBase(): HttpUrl? = castBase?.takeIf { it.first == serverKey() }?.second
     private lateinit var session: MediaLibrarySession
     private lateinit var tracker: PlayTracker
     private lateinit var queueStore: QueueStore
@@ -238,9 +247,9 @@ class PlaybackService : MediaLibraryService() {
      */
     @androidx.annotation.OptIn(UnstableApi::class)
     private fun withCast(local: ExoPlayer): Player = try {
-        val remote = RemoteCastPlayer.Builder(this).setMediaItemConverter(CastItemConverter(deps.api) { castBase }).build()
+        val remote = RemoteCastPlayer.Builder(this).setMediaItemConverter(CastItemConverter(deps.api, ::currentCastBase)).build()
         CastPlayer.Builder(this).setLocalPlayer(local).setRemotePlayer(remote)
-            .setTransferCallback(QueueTransfer { transferring = true })
+            .setTransferCallback(QueueTransfer(::onTransfer))
             .build()
     } catch (e: Exception) {
         Log.w("PlaybackService", "Cast not available: ${e.message}")
@@ -255,16 +264,21 @@ class PlaybackService : MediaLibraryService() {
      */
     private fun loadCastBase() {
         val prefs = getSharedPreferences(CAST_PREFS, MODE_PRIVATE)
-        if (castBase == null) castBase = prefs.getString(CAST_URL, null)?.toHttpUrlOrNull()
         castBaseJob?.cancel()
         castBaseJob = scope.launch {
             deps.awaitServer()
+            // Kept with the server it came from: after a switch to another server it is not used.
+            if (castBase == null) {
+                val server = prefs.getString(CAST_SERVER, null)
+                castBase = prefs.getString(CAST_URL, null)?.toHttpUrlOrNull()?.let { url -> server?.let { it to url } }
+            }
             var wait = 5_000L
             while (true) {
+                val server = serverKey()
                 val info = runCatching { deps.api.info() }.getOrNull()
-                if (info != null) {
-                    castBase = info.castUrl?.toHttpUrlOrNull()
-                    prefs.edit().putString(CAST_URL, castBase?.toString()).apply()
+                if (info != null && server != null) {
+                    castBase = info.castUrl?.toHttpUrlOrNull()?.let { server to it }
+                    prefs.edit().putString(CAST_SERVER, server).putString(CAST_URL, castBase?.second?.toString()).apply()
                     break
                 }
                 kotlinx.coroutines.delay(wait)
@@ -275,9 +289,18 @@ class PlaybackService : MediaLibraryService() {
 
     /**
      * Set while the queue moves between the phone and a speaker: the player then reports the current song anew (or
-     * none for a moment), which is no new listening; the tracker keeps what was listened to.
+     * none for a moment, while the speaker loads the queue), which is no new listening; the tracker keeps what was
+     * listened to. Ends with the first song reported after the move, at the latest after [TRANSFER_MS].
      */
     private var transferring = false
+
+    private val endTransfer = Runnable { transferring = false }
+
+    private fun onTransfer() {
+        transferring = true
+        handler.removeCallbacks(endTransfer)
+        handler.postDelayed(endTransfer, TRANSFER_MS)
+    }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         saveQueueNow()
@@ -288,6 +311,7 @@ class PlaybackService : MediaLibraryService() {
     override fun onDestroy() {
         handler.removeCallbacks(ticker)
         handler.removeCallbacks(saver)
+        handler.removeCallbacks(endTransfer)
         tracker.onPlaying(false)
         saveQueueNow()
         settingsJob?.cancel()
@@ -667,7 +691,8 @@ class PlaybackService : MediaLibraryService() {
             if (markingOffline) return
             applyReplayGain()
             updateButtons()
-            if (transferring) {
+            // Only the new queue of the move (not a repeat, the next song or a seek) can be the move itself.
+            if (transferring && reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) {
                 val tracked = tracker.state?.songId
                 // Nothing yet (the speaker loads the queue) or the same song again: the listening goes on.
                 if (mediaItem == null || mediaItem.mediaId == tracked) {
@@ -675,8 +700,8 @@ class PlaybackService : MediaLibraryService() {
                     saveQueue()
                     return
                 }
-                transferring = false
             }
+            transferring = false
             val song = SongItems.song(mediaItem)
             changingItem = true
             try {
@@ -1111,6 +1136,10 @@ class PlaybackService : MediaLibraryService() {
 
         const val CAST_PREFS = "cast"
         const val CAST_URL = "cast_url"
+        const val CAST_SERVER = "cast_server"
+
+        /** How long after a move to or from a speaker the song may come back as the same listening. */
+        const val TRANSFER_MS = 30_000L
 
         const val TICK_MS = 5_000L
         const val SAVE_EVERY_MS = 30_000L
