@@ -247,7 +247,10 @@ class PlaybackService : MediaLibraryService() {
      */
     @androidx.annotation.OptIn(UnstableApi::class)
     private fun withCast(local: ExoPlayer): Player = try {
-        val remote = RemoteCastPlayer.Builder(this).setMediaItemConverter(CastItemConverter(deps.api, ::currentCastBase)).build()
+        val converter = CastItemConverter(deps.api, ::currentCastBase)
+        // A Cast session taken up again after a restart hands back only song IDs: the saved queue knows the songs.
+        scope.launch { queueStore.load()?.let { converter.remember(it.songs) } }
+        val remote = RemoteCastPlayer.Builder(this).setMediaItemConverter(converter).build()
         CastPlayer.Builder(this).setLocalPlayer(local).setRemotePlayer(remote)
             .setTransferCallback(QueueTransfer(::onTransfer))
             .build()
@@ -644,10 +647,11 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private suspend fun restoreSavedQueue() {
-        if (player.mediaItemCount > 0) return
+        // A speaker keeps its own queue (a Cast session taken up again): the saved one is not put over it.
+        if (player.mediaItemCount > 0 || isRemote(player)) return
         val saved = queueStore.load() ?: return
         deps.awaitServer()
-        if (player.mediaItemCount > 0) return
+        if (player.mediaItemCount > 0 || isRemote(player)) return
         restoredTracker = saved.tracker
         val index = saved.index.coerceIn(0, saved.songs.lastIndex)
         player.setMediaItems(saved.songs.map { marked(SongItems.mediaItem(it)) }, index, resumePosition(saved, index))

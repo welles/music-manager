@@ -15,6 +15,7 @@ import androidx.media3.common.util.UnstableApi
 import com.google.android.gms.cast.MediaQueueItem
 import dev.welles.musicmanager.core.api.CastLinks
 import dev.welles.musicmanager.core.api.MusicManagerApi
+import dev.welles.musicmanager.core.api.Song
 import okhttp3.HttpUrl
 
 /** Whether [player] plays on a Cast device (a speaker) rather than on the phone. */
@@ -31,8 +32,17 @@ fun isRemote(player: Player): Boolean = player.deviceInfo.playbackType == Device
 internal class CastItemConverter(private val api: MusicManagerApi, private val castBase: () -> HttpUrl?) : MediaItemConverter {
     private val default = DefaultMediaItemConverter()
 
+    /**
+     * The songs sent to the speaker (and those of the saved queue, [remember]): the speaker hands back only IDs, which
+     * is all there is after a restart of the app during a Cast session.
+     */
+    private val known = java.util.concurrent.ConcurrentHashMap<String, Song>()
+
+    fun remember(songs: List<Song>) = songs.forEach { known[it.id] = it }
+
     override fun toMediaQueueItem(mediaItem: MediaItem): MediaQueueItem {
         val song = SongItems.song(mediaItem) ?: return default.toMediaQueueItem(mediaItem)
+        known[song.id] = song
         val expires = System.currentTimeMillis() / 1000 + CastLinks.VALIDITY_SECONDS
         val base = castBase()
         val item = try {
@@ -55,9 +65,13 @@ internal class CastItemConverter(private val api: MusicManagerApi, private val c
         return default.toMediaQueueItem(item)
     }
 
-    /** Only for items Media3 did not keep (another sender's queue): the song ID is all that is known then. */
+    /**
+     * Only for items Media3 did not keep (a Cast session taken up again after a restart): the song as it is known,
+     * otherwise just its ID.
+     */
     override fun toMediaItem(mediaQueueItem: MediaQueueItem): MediaItem {
         val item = default.toMediaItem(mediaQueueItem)
+        known[item.mediaId]?.let { return SongItems.mediaItem(it) }
         return if (item.mediaId.startsWith("tr-")) item.buildUpon().setUri(SongItems.uri(item.mediaId)).build() else item
     }
 
