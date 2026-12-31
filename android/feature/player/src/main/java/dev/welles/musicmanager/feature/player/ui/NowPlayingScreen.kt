@@ -149,13 +149,15 @@ fun NowPlayingScreen(
                 CastButton()
                 IconButton(onClick = { showQueue = true }) { Icon(Icons.AutoMirrored.Filled.QueueMusic, "Warteschlange") }
             }
-            Spacer(Modifier.weight(0.5f))
-            Cover(
-                api.coverUrlOrNull(song.coverId, 1000),
-                Modifier.fillMaxWidth().widthIn(max = 480.dp).aspectRatio(1f),
-                shape = MaterialTheme.shapes.large,
-            )
-            Spacer(Modifier.weight(0.5f))
+            // The cover gets the height the rest leaves over: at full width it would squash the controls on wide or short
+            // screens (foldables, large display size).
+            Box(Modifier.weight(1f).fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                Cover(
+                    api.coverUrlOrNull(song.coverId, 1000),
+                    Modifier.widthIn(max = 480.dp).aspectRatio(1f),
+                    shape = MaterialTheme.shapes.large,
+                )
+            }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(song.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold, maxLines = 2,
