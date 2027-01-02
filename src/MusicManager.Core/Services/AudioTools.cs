@@ -4,6 +4,7 @@ using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using MusicManager.Core.Configuration;
+using MusicManager.Core.Rules;
 
 namespace MusicManager.Core.Services;
 
@@ -120,6 +121,55 @@ public sealed class AudioTools(IOptions<MusicManagerOptions> options, ILogger<Au
         return (doc.RootElement.GetProperty("duration").GetDouble(), values);
     }
 
+    private const int EndSeconds = 12;
+    private const int EndSampleRate = 11025;
+
+    /// <summary>
+    /// How the file ends: decodes its last 12 seconds (mono, 11 kHz – enough for a level). Throws when ffmpeg cannot read the
+    /// file at all; less audio than <paramref name="durationSeconds"/> promises means a damaged end.
+    /// </summary>
+    public async Task<TrackEnd> MeasureEndAsync(string path, double durationSeconds, CancellationToken ct)
+    {
+        var psi = new ProcessStartInfo(_o.FfmpegPath)
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+        string[] seek = durationSeconds > EndSeconds ? ["-sseof", $"-{EndSeconds}"] : [];
+        foreach (var a in (string[])["-nostdin", "-v", "error", .. seek, "-i", path, "-map", "0:a:0", "-ac", "1", "-ar", $"{EndSampleRate}", "-f", "s16le", "-"])
+            psi.ArgumentList.Add(a);
+
+        using var p = Process.Start(psi) ?? throw new InvalidOperationException($"Could not start {_o.FfmpegPath}");
+        // Read stderr alongside, or a chatty ffmpeg blocks once the pipe is full.
+        var stderr = p.StandardError.ReadToEndAsync(CancellationToken.None);
+        using var pcm = new MemoryStream();
+        try
+        {
+            await p.StandardOutput.BaseStream.CopyToAsync(pcm, ct);
+            await p.WaitForExitAsync(ct);
+        }
+        catch (OperationCanceledException)
+        {
+            try { p.Kill(true); } catch { /* ignored */ }
+            throw;
+        }
+
+        if (p.ExitCode != 0) throw new InvalidOperationException($"ffmpeg failed: {(await stderr).Trim()}");
+        var samples = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, short>(pcm.GetBuffer().AsSpan(0, (int)pcm.Length & ~1));
+        var damaged = samples.Length < (Math.Min(EndSeconds, durationSeconds) - 1.5) * EndSampleRate;
+        return new TrackEnd(Level(samples[^Math.Min(samples.Length, EndSampleRate / 10)..]), Level(samples), damaged);
+    }
+
+    /// <summary>RMS level in dBFS, at least -120.</summary>
+    private static double Level(ReadOnlySpan<short> samples)
+    {
+        double sum = 0;
+        foreach (var s in samples) sum += (double)s * s;
+        return samples.Length == 0 || sum == 0 ? -120 : Math.Max(-120, 10 * Math.Log10(sum / samples.Length / (32768.0 * 32768)));
+    }
+
     /// <summary>
     /// Starts encoding <paramref name="input"/> on the fly (see <see cref="PumpAsync"/>). Null when ffmpeg cannot be
     /// started at all, so the caller can still serve the original file.
@@ -187,7 +237,7 @@ public sealed class AudioTools(IOptions<MusicManagerOptions> options, ILogger<Au
     /// the front for streaming. Metadata and pictures are dropped, tags are written afterwards.
     /// </summary>
     public async Task<bool> ConvertToM4aAsync(string input, string output, string? codec, int bitrateKbps, double? sourceSeconds,
-        CancellationToken ct)
+        CancellationToken ct, bool exactLength = false)
     {
         var copy = string.Equals(codec, "aac", StringComparison.OrdinalIgnoreCase);
         var args = new List<string>
@@ -210,7 +260,7 @@ public sealed class AudioTools(IOptions<MusicManagerOptions> options, ILogger<Au
         // and the original moved to the trash.
         var converted = (await ProbeAsync(output, ct)).DurationSeconds;
         var detail = r.StdErr.Trim();
-        if (IsTruncated(sourceSeconds, converted, detail))
+        if (IsTruncated(sourceSeconds, converted, detail, exactLength))
         {
             throw new InvalidOperationException(
                 $"Umwandlung unvollständig: {converted:0} s statt {sourceSeconds:0} s – die Quelldatei ist vermutlich beschädigt"
@@ -224,10 +274,16 @@ public sealed class AudioTools(IOptions<MusicManagerOptions> options, ILogger<Au
     /// ffmpeg reported errors and the converted file is clearly shorter than the source claims to be (more than 1 s and
     /// 1 %). Both are needed: for raw ADTS AAC and VBR MP3s without a Xing/VBRI header ffprobe only estimates the source
     /// length from the bitrate, so an intact file can come out shorter, but then without decoding errors.
+    /// With <paramref name="exactLength"/> (<see cref="HasExactLength"/>) the length alone is proof: a download that broke off
+    /// between two frames decodes without any error.
     /// </summary>
-    internal static bool IsTruncated(double? sourceSeconds, double? convertedSeconds, string ffmpegErrors) =>
-        !string.IsNullOrWhiteSpace(ffmpegErrors)
+    internal static bool IsTruncated(double? sourceSeconds, double? convertedSeconds, string ffmpegErrors, bool exactLength = false) =>
+        (exactLength || !string.IsNullOrWhiteSpace(ffmpegErrors))
         && sourceSeconds is > 0 && convertedSeconds is { } c && sourceSeconds.Value - c > Math.Max(1.0, sourceSeconds.Value * 0.01);
+
+    /// <summary>The header of FLAC and MP4 files states the exact length. Not with a video, which may be longer than its audio.</summary>
+    public static bool HasExactLength(string path, AudioInfo info) =>
+        !info.HasVideo && Path.GetExtension(path).ToLowerInvariant() is ".flac" or ".m4a" or ".mp4";
 
     private static readonly HashSet<string> BrowserFormats = [".mp3", ".m4a", ".mp4", ".aac", ".flac", ".ogg", ".oga", ".opus", ".wav", ".webm"];
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, double?> _loudness = new();

@@ -4,6 +4,7 @@
 @inject InboxScanner Scanner
 @inject WorkQueue Queue
 @inject LibraryIndexer LibraryIndexer
+@inject CompletenessService Completeness
 @inject ISnackbar Snackbar
 @inject Microsoft.Extensions.Options.IOptions<MusicManagerOptions> Options
 
@@ -23,6 +24,19 @@
     <MudAlert Severity="Severity.Warning" Class="mb-2" Dense="true">@warning</MudAlert>
 }
 
+@if (_completeness is { Truncated: > 0 } cut)
+{
+    <MudAlert Severity="Severity.Error" Class="mb-2" Dense="true">
+        <MudLink Href="bibliothek?problem=Truncated">@(cut.Truncated == 1 ? "1 Lied in der Bibliothek ist abgeschnitten" : $"{cut.Truncated} Lieder in der Bibliothek sind abgeschnitten")</MudLink>
+    </MudAlert>
+}
+@if (_completeness is { Suspicious: > 0 } maybe)
+{
+    <MudAlert Severity="Severity.Warning" Class="mb-2" Dense="true">
+        <MudLink Href="bibliothek?problem=MaybeTruncated">@(maybe.Suspicious == 1 ? "1 Lied in der Bibliothek ist evtl. abgeschnitten" : $"{maybe.Suspicious} Lieder in der Bibliothek sind evtl. abgeschnitten")</MudLink>
+    </MudAlert>
+}
+
 <MudGrid Class="mb-4">
     @foreach (var (label, statuses, color, href) in Tiles)
     {
@@ -40,6 +54,10 @@
     @if (_library is { } lib)
     {
         <span> · Bibliothek: @lib.Files Dateien, @lib.Fingerprinted mit Fingerabdruck@(lib.FingerprintPending > 0 ? $" ({lib.FingerprintPending} ausstehend)" : "")</span>
+    }
+    @if (_completeness is { } c && c.Checked < c.Songs)
+    {
+        <span> · auf Vollständigkeit geprüft: @c.Checked von @c.Songs</span>
     }
 </MudText>
 
@@ -77,6 +95,7 @@
     private List<TrackFile> _recent = [];
     private List<string> _warnings = [];
     private LibraryIndexStatus? _library;
+    private CompletenessState? _completeness;
 
     private static readonly (string, FileStatus[], Color, string)[] Tiles =
     [
@@ -99,6 +118,7 @@
         _recent = await db.Files.AsNoTracking().OrderByDescending(f => f.UpdatedAt).Take(20).ToListAsync();
 
         _library = await LibraryIndexer.GetStatusAsync();
+        _completeness = await Completeness.GetStateAsync();
 
         var o = Options.Value;
         _warnings = [];

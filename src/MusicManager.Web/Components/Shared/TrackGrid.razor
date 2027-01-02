@@ -2,6 +2,7 @@
 @inject PlayerService Player
 @inject NavigationManager Nav
 @inject LibraryTrashService LibraryTrash
+@inject CompletenessService Completeness
 @inject IDialogService Dialogs
 @inject ISnackbar Snackbar
 @* Track table of the library: search, problem filters, multi-selection, playback. *@
@@ -46,9 +47,13 @@
                         <div class="chip-wrap">
                             @foreach (var p in context.Item.Problems(RulesVersion))
                             {
-                                <MudChip T="string" Size="Size.Small" Variant="Variant.Text" Color="@(p == LibraryProblem.OldRules ? Color.Info : Color.Warning)">@ProblemLabel(p)</MudChip>
+                                <MudChip T="string" Size="Size.Small" Variant="Variant.Text" Color="@ProblemColor(p)">@ProblemLabel(p)</MudChip>
                             }
                         </div>
+                        @if (context.Item.IncompleteText is { } finding)
+                        {
+                            <MudText Typo="Typo.caption" Class="mud-text-secondary">@finding</MudText>
+                        }
                     </CellTemplate>
                 </TemplateColumn>
             </Columns>
@@ -73,9 +78,13 @@
                         <div class="chip-wrap mt-1">
                             @foreach (var p in problems)
                             {
-                                <MudChip T="string" Size="Size.Small" Variant="Variant.Text" Color="@(p == LibraryProblem.OldRules ? Color.Info : Color.Warning)">@ProblemLabel(p)</MudChip>
+                                <MudChip T="string" Size="Size.Small" Variant="Variant.Text" Color="@ProblemColor(p)">@ProblemLabel(p)</MudChip>
                             }
                         </div>
+                    }
+                    @if (context.IncompleteText is { } finding)
+                    {
+                        <MudText Typo="Typo.caption" Class="mud-text-secondary">@finding</MudText>
                     }
                 </MudPaper>
             </ItemTemplate>
@@ -114,6 +123,10 @@
                 <MudButtonGroup Variant="Variant.Outlined" Size="Size.Small">
                     <MudButton StartIcon="@Icons.Material.Filled.AutoFixHigh" Disabled="_selected.Count == 0" OnClick="Retag">Neu taggen</MudButton>
                     <MudButton StartIcon="@Icons.Material.Filled.Edit" Disabled="_selected.Count == 0" OnClick="Edit">Bearbeiten</MudButton>
+                    @if (_selected.Any(t => t.Incomplete != null))
+                    {
+                        <ActionButton StartIcon="@Icons.Material.Filled.Check" OnClick="AcceptComplete">Ist vollständig</ActionButton>
+                    }
                     <ActionButton StartIcon="@Icons.Material.Filled.Delete" Disabled="_selected.Count == 0" OnClick="MoveToTrash">Papierkorb</ActionButton>
                 </MudButtonGroup>
             </MudStack>
@@ -183,8 +196,17 @@
 
     private int Count(LibraryProblem p) => Present.Count(t => t.Problems(RulesVersion).Contains(p));
 
+    private static Color ProblemColor(LibraryProblem p) => p switch
+    {
+        LibraryProblem.Truncated => Color.Error,
+        LibraryProblem.OldRules => Color.Info,
+        _ => Color.Warning,
+    };
+
     public static string ProblemLabel(LibraryProblem p) => p switch
     {
+        LibraryProblem.Truncated => "abgeschnitten",
+        LibraryProblem.MaybeTruncated => "evtl. abgeschnitten",
         LibraryProblem.NotFromThisTool => "nicht von diesem Tool",
         LibraryProblem.OldRules => "alte Regeln",
         LibraryProblem.EditedOutside => "extern geändert",
@@ -209,6 +231,21 @@
 
     /// <summary>Songs moved to the trash from this grid; hidden until the page loads the library again.</summary>
     private readonly HashSet<int> _trashed = [];
+
+    /// <summary>The chosen songs are fine although they looked cut short: no longer listed until their audio changes.</summary>
+    private async Task AcceptComplete()
+    {
+        var songs = _selected.Where(t => t.Incomplete != null && t.SongId != null).ToList();
+        await Completeness.AcceptAsync(songs.Select(t => t.SongId!).ToList());
+        foreach (var t in songs)
+        {
+            t.Incomplete = null;
+            t.IncompleteText = null;
+        }
+
+        _selected.Clear();
+        Snackbar.Add($"{songs.Count} Titel als vollständig bestätigt.", Severity.Success);
+    }
 
     private async Task MoveToTrash()
     {

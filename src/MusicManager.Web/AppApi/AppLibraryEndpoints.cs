@@ -14,7 +14,7 @@ public sealed record LibraryProblemDto(string Problem, string Label, int Count);
 public sealed record LibraryTracksDto(IReadOnlyList<LibraryProblemDto> Problems, int Total, IReadOnlyList<LibraryTrackDto> Tracks, bool Truncated);
 
 /// <summary>
-/// The library's files and their problems in the app, as in the web page's list "Titel" of "Bibliothek": old rules,
+/// The library's files and their problems in the app, as in the web page's list "Titel" of "Bibliothek": cut short, old rules,
 /// edited outside, no MusicBrainz, no cover, no or uncertain genre, low bitrate.
 /// </summary>
 public static class AppLibraryEndpoints
@@ -23,6 +23,8 @@ public static class AppLibraryEndpoints
 
     private static readonly (LibraryProblem Problem, string Label)[] Labels =
     [
+        (LibraryProblem.Truncated, "abgeschnitten"),
+        (LibraryProblem.MaybeTruncated, "evtl. abgeschnitten"),
         (LibraryProblem.NotFromThisTool, "nicht von diesem Tool"),
         (LibraryProblem.OldRules, "alte Regeln"),
         (LibraryProblem.EditedOutside, "extern geändert"),

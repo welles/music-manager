@@ -29,6 +29,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
     public DbSet<SongReport> SongReports => Set<SongReport>();
     public DbSet<PlayEvent> PlayEvents => Set<PlayEvent>();
     public DbSet<AudioAnalysis> AudioAnalyses => Set<AudioAnalysis>();
+    public DbSet<CompletenessCheck> CompletenessChecks => Set<CompletenessCheck>();
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
     {
@@ -92,6 +93,11 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
         {
             e.HasKey(x => x.SongId);
             e.Json(x => x.Genres);
+        });
+        b.Entity<CompletenessCheck>(e =>
+        {
+            e.HasKey(x => x.SongId);
+            e.Property(x => x.Verdict).HasConversion<string>();
         });
         b.Entity<Playlist>(e => e.HasMany(x => x.Entries).WithOne().HasForeignKey(x => x.PlaylistId).OnDelete(DeleteBehavior.Cascade));
         b.Entity<PlaylistEntry>(e => e.HasIndex(x => new { x.PlaylistId, x.Position }));

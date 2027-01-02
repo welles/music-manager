@@ -127,13 +127,29 @@ public sealed class ReviewService(
         await File.WriteAllBytesAsync(file.ManualCoverFile, cover.Data, ct);
     }
 
-    /// <summary>Confirms the tag preview of a file (when automatic filing is disabled).</summary>
+    /// <summary>
+    /// A file with finished tags that only waits for a yes: a tag preview (automatic filing is off), or a file held back
+    /// because it looks cut short.
+    /// </summary>
+    public static bool CanApprove(TrackFile f) =>
+        f.Status == FileStatus.NeedsReview && f.FinalTags != null && (f.SelectedCandidateKey != null || f.CompletenessWarning != null);
+
+    /// <summary>Confirms a file that <see cref="CanApprove"/>; one that looks cut short is then filed as it is.</summary>
     public async Task ApproveAsync(int fileId, CancellationToken ct = default)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var file = await db.Files.FirstAsync(f => f.Id == fileId, ct);
         if (file.FinalTags == null) throw new InvalidOperationException("Keine Tag-Vorschau vorhanden");
-        Approve(file, "Vorschau bestätigt");
+        if (file.CompletenessWarning != null)
+        {
+            file.CompletenessAccepted = true;
+            Approve(file, $"Trotzdem einsortieren: {file.CompletenessWarning}");
+        }
+        else
+        {
+            Approve(file, "Vorschau bestätigt");
+        }
+
         await db.SaveChangesAsync(ct);
         queue.Enqueue(new WorkItem(WorkKind.WriteFile, file.Id));
         notifier.Notify();
@@ -598,6 +614,8 @@ public sealed class ReviewService(
         file.Duplicates = [];
         file.DuplicateDecision = null;
         file.ReplaceLibraryPath = null;
+        file.CompletenessWarning = null;
+        file.CompletenessAccepted = false;
         MatchingPipeline.AddEvent(file, "Erneute Verarbeitung angestoßen");
         await db.SaveChangesAsync(ct);
         queue.Enqueue(new WorkItem(WorkKind.ProcessGroup, file.GroupId));
