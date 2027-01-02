@@ -148,6 +148,12 @@ public sealed class TrackFile
 
     public bool ManuallyTagged { get; set; }
 
+    /// <summary>Why the file was held back before filing: it looks cut short (<see cref="Pipeline.CompletenessService"/>).</summary>
+    public string? CompletenessWarning { get; set; }
+
+    /// <summary>The user confirmed the file although it looks cut short: it is filed without this check.</summary>
+    public bool CompletenessAccepted { get; set; }
+
     /// <summary>Path in the trash where the original file was moved.</summary>
     public string? TrashPath { get; set; }
 
@@ -542,6 +548,31 @@ public sealed class AudioAnalysis
 
     /// <summary>Discogs genres and styles from the audio, best first ("Electronic---Drum n Bass").</summary>
     public List<Model.AudioGenre> Genres { get; set; } = [];
+}
+
+/// <summary>
+/// Whether a library song is complete or cut short (<see cref="Pipeline.CompletenessService"/>), keyed by its public song
+/// ID. Derived data except <see cref="Accepted"/>.
+/// </summary>
+public sealed class CompletenessCheck
+{
+    public required string SongId { get; set; }
+
+    /// <summary>The state of the song that was checked (<see cref="Pipeline.CompletenessService.Key"/>).</summary>
+    public required string Key { get; set; }
+
+    public Rules.CompletenessVerdict Verdict { get; set; }
+
+    /// <summary>Length of the original it was compared with; null when no source knows it.</summary>
+    public double? OriginalSeconds { get; set; }
+    public string? OriginalSource { get; set; }
+
+    /// <summary>A source did not answer: shown already, but checked again.</summary>
+    public bool Preliminary { get; set; }
+
+    /// <summary>The user says the song is fine as it is.</summary>
+    public bool Accepted { get; set; }
+    public DateTimeOffset CheckedAt { get; set; } = DateTimeOffset.UtcNow;
 }
 
 /// <summary>Playlist of the Subsonic API (public ID "pl-{Id}").</summary>

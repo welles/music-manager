@@ -195,6 +195,15 @@ public sealed class DeezerClient(HttpClient http, ILogger<DeezerClient> logger)
     private static bool IsNoData(JsonElement error) =>
         error.TryGetProperty("code", out var code) && code.ValueKind == JsonValueKind.Number && code.GetInt32() == 800;
 
+    /// <summary>Length in seconds of the track with this ISRC; null when Deezer does not know it.</summary>
+    public async Task<double?> GetLengthByIsrcAsync(string isrc, CancellationToken ct)
+    {
+        using var doc = JsonDocument.Parse(await http.GetStringAsync($"https://api.deezer.com/track/isrc:{Uri.EscapeDataString(isrc)}", ct));
+        if (doc.RootElement.TryGetProperty("error", out var error))
+            return IsNoData(error) ? null : throw new HttpRequestException($"Deezer: {error}");
+        return doc.RootElement.TryGetProperty("duration", out var d) && d.GetInt32() is > 0 and var seconds ? seconds : null;
+    }
+
     /// <summary>Completes a search hit with track position, contributors and album data.</summary>
     public async Task<ExternalMatch> DetailsAsync(ExternalMatch m, CancellationToken ct)
     {
@@ -348,6 +357,35 @@ public sealed class ExternalSourceService(
     ILogger<ExternalSourceService> logger)
 {
     public bool SpotifyConfigured => spotify.IsConfigured;
+
+    /// <summary>
+    /// Lengths of the track with this ISRC on Spotify and Deezer. <c>Answered</c> is false when a source failed (not when
+    /// it does not know the ISRC).
+    /// </summary>
+    public async Task<(List<ReferenceLength> Lengths, bool Answered)> LengthsByIsrcAsync(string isrc, AppSettings settings, CancellationToken ct)
+    {
+        var lengths = new List<ReferenceLength>();
+        var answered = true;
+        async Task Ask(string source, Func<Task<IEnumerable<double?>>> ask)
+        {
+            try
+            {
+                lengths.AddRange((await ask()).OfType<double>().Select(s => new ReferenceLength(s, source)));
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                logger.LogWarning("{Source}: length of ISRC {Isrc} not available: {Message}", source, isrc, ex.Message);
+                answered = false;
+            }
+        }
+
+        if (settings.SpotifyEnabled && spotify.IsConfigured)
+            await Ask("Spotify", async () => (await spotify.SearchTextAsync($"isrc:{isrc}", ct))
+                .Where(m => string.Equals(m.Isrc, isrc, StringComparison.OrdinalIgnoreCase)).Select(m => m.DurationSeconds));
+        if (settings.DeezerEnabled)
+            await Ask("Deezer", async () => [await deezer.GetLengthByIsrcAsync(isrc, ct)]);
+        return (lengths, answered);
+    }
 
     /// <summary>
     /// Loads the tracks linked in the file's tags; they count as exact matches. A YouTube video has no track data,

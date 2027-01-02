@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using MusicManager.Core.Data;
+using MusicManager.Core.Rules;
 
 namespace MusicManager.Core.Pipeline;
 
@@ -42,6 +43,12 @@ public sealed class LibraryTrack
     public List<string> MbArtistIds { get; init; } = [];
     public List<string> MbAlbumArtistIds { get; init; } = [];
 
+    /// <summary>Finding of the check for cut songs; null = complete, accepted or not checked yet.</summary>
+    public CompletenessVerdict? Incomplete { get; set; }
+
+    /// <summary>The finding in words.</summary>
+    public string? IncompleteText { get; set; }
+
     public List<string> ArtistNames => Artists.Count > 0 ? Artists : Artist == null ? [] : [Artist];
     public string? MainAlbumArtist => AlbumArtists.FirstOrDefault() ?? AlbumArtist ?? ArtistNames.FirstOrDefault();
     public string AlbumKey => $"{MainAlbumArtist}\u001f{Album}";
@@ -49,6 +56,8 @@ public sealed class LibraryTrack
     public List<LibraryProblem> Problems(string rulesVersion)
     {
         var p = new List<LibraryProblem>();
+        if (Incomplete == CompletenessVerdict.Truncated) p.Add(LibraryProblem.Truncated);
+        else if (Incomplete != null) p.Add(LibraryProblem.MaybeTruncated);
         if (TagSource == null) p.Add(LibraryProblem.NotFromThisTool);
         else if (RulesVersion != rulesVersion) p.Add(LibraryProblem.OldRules);
         if (TagsEditedOutside || CoverEditedOutside) p.Add(LibraryProblem.EditedOutside);
@@ -64,6 +73,11 @@ public sealed class LibraryTrack
 
 public enum LibraryProblem
 {
+    /// <summary>Cut short: shorter than the original and ends in the middle of the sound.</summary>
+    Truncated,
+
+    /// <summary>Much shorter than the original, or an abrupt end without a known length.</summary>
+    MaybeTruncated,
     NotFromThisTool,
     OldRules,
 
@@ -90,7 +104,7 @@ public sealed class LibraryCatalog(IDbContextFactory<AppDbContext> dbFactory)
     public async Task<List<LibraryTrack>> GetTracksAsync(CancellationToken ct = default)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        return await db.Library.AsNoTracking().Select(e => new LibraryTrack
+        var tracks = await db.Library.AsNoTracking().Select(e => new LibraryTrack
         {
             Id = e.Id, SongId = e.SongId, RelativePath = e.RelativePath, Title = e.Title, Artist = e.Artist, Artists = e.Artists, Album = e.Album,
             AlbumArtist = e.AlbumArtist, AlbumArtists = e.AlbumArtists, Genres = e.Genres, Year = e.Year, TrackNumber = e.TrackNumber,
@@ -99,6 +113,18 @@ public sealed class LibraryCatalog(IDbContextFactory<AppDbContext> dbFactory)
             TagSource = e.TagSource, GenreOrigin = e.GenreOrigin, RulesVersion = e.RulesVersion, TagsEditedOutside = e.TagsEditedOutside, CoverEditedOutside = e.CoverEditedOutside,
             MbArtistIds = e.MbArtistIds, MbAlbumArtistIds = e.MbAlbumArtistIds,
         }).ToListAsync(ct);
+        var findings = await db.CompletenessChecks.AsNoTracking().Where(c => c.Verdict != CompletenessVerdict.Complete && !c.Accepted)
+            .ToDictionaryAsync(c => c.SongId, ct);
+        if (findings.Count == 0) return tracks;
+        foreach (var t in tracks)
+        {
+            // A finding about replaced audio or another recording no longer counts.
+            if (t.SongId == null || !findings.TryGetValue(t.SongId, out var c) || c.Key != CompletenessService.Key(t.DurationSeconds, t.MbRecordingId)) continue;
+            t.Incomplete = c.Verdict;
+            t.IncompleteText = CompletenessRules.Describe(c.Verdict, t.DurationSeconds ?? 0, c.OriginalSeconds, c.OriginalSource);
+        }
+
+        return tracks;
     }
 
     /// <summary>Every individual artist (track and album artists) with album and track counts.</summary>

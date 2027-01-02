@@ -28,6 +28,7 @@ public sealed partial class MatchingPipeline(
     ExternalSourceService external,
     DuplicateDetector duplicates,
     SameAudioChecker sameAudio,
+    CompletenessService completeness,
     LibraryIndexer libraryIndexer,
     AlbumCoverService albumCovers,
     PipelineNotifier notifier,
@@ -560,6 +561,8 @@ public sealed partial class MatchingPipeline(
     public bool NeedsCandidateCheck(TrackFile file, AppSettings settings) =>
         settings.AiDecisionEnabled && ai.IsConfigured
         && file.Status == FileStatus.NeedsReview
+        // Held back as cut short: its tags are decided already.
+        && file.CompletenessWarning == null
         && file.SelectedCandidateKey == null
         && file.Candidates.FirstOrDefault() is { } best
         && !(file.AiCandidateCheck is { } c && c.ReleaseId == best.Release.ReleaseId && c.RecordingId == best.RecordingId);
@@ -921,6 +924,21 @@ public sealed partial class MatchingPipeline(
                     AddEvent(file, $"Mögliche andere Version in der Bibliothek: {other.RelativePath} ({other.Reason.TrimStart(' ', '–')})");
             }
 
+            // A broken download must not end up in the library: shorter than the original or an abrupt end waits for the user.
+            if (!file.CompletenessAccepted)
+            {
+                await StepAsync(file, "Prüfung, ob das Lied vollständig ist", ct);
+                file.CompletenessWarning = (await completeness.CheckNewAsync(file, tmp, settings, ct))?.Text;
+                if (file.CompletenessWarning != null)
+                {
+                    SetStatus(file, FileStatus.NeedsReview, file.CompletenessWarning);
+                    AddEvent(file, $"Nicht einsortiert – {file.CompletenessWarning}", EventLevel.Warning);
+                    await db.SaveChangesAsync(ct);
+                    notifier.Notify();
+                    return;
+                }
+            }
+
             // "Keep new" files the new version at its own rule-based path; it takes over the song ID of the replaced
             // file (see the index update below), so plays, favorites and playlists stay with it.
             if (file.DuplicateDecision == DuplicateDecision.KeepBoth)
@@ -978,7 +996,8 @@ public sealed partial class MatchingPipeline(
     private async Task<string> ConvertForLibraryAsync(string source, string converted, AppSettings settings, CancellationToken ct)
     {
         var info = await audio.ProbeAsync(source, ct);
-        var remuxed = await audio.ConvertToM4aAsync(source, converted, info.Codec, settings.AacBitrateKbps, info.DurationSeconds, ct);
+        var remuxed = await audio.ConvertToM4aAsync(source, converted, info.Codec, settings.AacBitrateKbps, info.DurationSeconds, ct,
+            AudioTools.HasExactLength(source, info));
         var alreadyM4a = Path.GetExtension(source).ToLowerInvariant() is ".m4a" or ".mp4";
         return (remuxed, alreadyM4a) switch
         {

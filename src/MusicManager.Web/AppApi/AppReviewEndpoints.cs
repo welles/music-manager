@@ -316,9 +316,9 @@ public static class AppReviewEndpoints
         }
     }
 
-    /// <summary>The web page's condition for "Vorschau bestätigen".</summary>
+    /// <summary>The web page's condition for "Vorschau bestätigen" / "Trotzdem einsortieren".</summary>
     private static bool CanApprove(TrackFile f) =>
-        f.Status == FileStatus.NeedsReview && f.FinalTags != null && f.SelectedCandidateKey != null &&
+        ReviewService.CanApprove(f) &&
         f.StatusReason?.StartsWith("Zieldatei existiert", StringComparison.Ordinal) != true;
 
     /// <summary>A failure outside the server's control (MusicBrainz, a download, the disk), not a cancelled request.</summary>

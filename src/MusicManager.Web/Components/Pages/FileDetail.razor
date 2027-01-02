@@ -26,9 +26,9 @@
     </Badges>
     <Actions>
     <MudButtonGroup Variant="Variant.Outlined" Size="Size.Small">
-        @if (_file.Status == FileStatus.NeedsReview && _file.FinalTags != null && _file.SelectedCandidateKey != null && !IsDuplicate)
+        @if (ReviewService.CanApprove(_file) && !IsDuplicate)
         {
-            <ActionButton StartIcon="@Icons.Material.Filled.Check" Color="Color.Success" OnClick="Approve">Vorschau bestätigen</ActionButton>
+            <ActionButton StartIcon="@Icons.Material.Filled.Check" Color="Color.Success" OnClick="Approve">@(_file.CompletenessWarning != null ? "Trotzdem einsortieren" : "Vorschau bestätigen")</ActionButton>
         }
         <MudButton StartIcon="@Icons.Material.Filled.Search" OnClick="SearchRelease" Disabled="!IsOpen">Release suchen</MudButton>
         <MudButton StartIcon="@Icons.Material.Filled.TravelExplore" OnClick="SearchExternal" Disabled="!IsOpen && !IsFiled">Spotify/Deezer suchen</MudButton>
@@ -44,7 +44,7 @@
 </MudPaper>
 @if (_file.StatusReason != null)
 {
-    <MudAlert Severity="@(_file.Status == FileStatus.Error ? Severity.Error : Severity.Info)" Dense="true" Class="mb-2">@_file.StatusReason</MudAlert>
+    <MudAlert Severity="@(_file.Status == FileStatus.Error ? Severity.Error : _file is { Status: FileStatus.NeedsReview, CompletenessWarning: not null } ? Severity.Warning : Severity.Info)" Dense="true" Class="mb-2">@_file.StatusReason</MudAlert>
 }
 
 <MudTabs Outlined="true" Border="true" TabPanelsClass="pa-4" @bind-ActivePanelIndex="_tab">

@@ -84,6 +84,8 @@ public static class ServiceCollectionExtensions
         services.AddHttpClient<AnalyzerClient>(c => c.Timeout = TimeSpan.FromMinutes(5));
         services.AddSingleton<AudioAnalysisService>();
         services.AddHostedService(sp => sp.GetRequiredService<AudioAnalysisService>());
+        services.AddSingleton<CompletenessService>();
+        services.AddHostedService(sp => sp.GetRequiredService<CompletenessService>());
         services.AddSingleton<MatchingPipeline>();
         services.AddSingleton<ReviewService>();
 

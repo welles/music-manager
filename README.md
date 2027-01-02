@@ -393,6 +393,27 @@ Resized covers are cached under `<data>/cache/covers`; the folder can be deleted
 Players keep covers in a cache of their own: after covers were loaded for existing albums, clear the image
 cache in Symfonium to see them.
 
+### Songs that are cut short
+
+A download that breaks off can leave a file that plays fine and has the right fingerprint (AcoustID only
+listens to the first two minutes), but stops in the middle of the song. Three checks catch that:
+
+- **Conversion:** FLAC and MP4/M4A files state their exact length. If less comes out of the conversion
+  (more than 1 s and 1 %), the file ends in *Fehler* and the original stays in the inbox. Other formats only
+  count as broken when ffmpeg reports errors as well, their length is often just an estimate.
+- **Before filing:** the file is compared with the length of the original (the MusicBrainz recording,
+  Spotify and Deezer hits; in doubt both are asked by ISRC) and its end is measured. Shorter by more than 3 s and
+  stopping while it still sounds, shorter by more than 10 s in any case, or an abrupt end without a known length: the file waits in the review
+  queue with the reason. "Trotzdem einsortieren" (in the app "Vorschau bestätigen") files it anyway.
+- **Library:** the same check runs over every song in the background, after the start and for songs that
+  changed. Findings show up on the overview and as the filters "abgeschnitten" and "evtl. abgeschnitten" in
+  *Bibliothek → Titel* (and in the app's library check); "Ist vollständig" settles a finding until the song's audio or
+  recording changes. To replace a cut song, put a complete file into the inbox and choose "keep new" in the
+  duplicate view: plays, favorites and playlists stay.
+
+An abrupt end alone is no finding when the length is right: gapless albums and hard endings are common.
+The thresholds (`src/MusicManager.Core/Rules/CompletenessRules.cs`) were set on 4831 library songs.
+
 ### Moods from the audio
 
 The optional analysis service (`analyzer/`, image `ghcr.io/welles/music-manager-analyzer`, see

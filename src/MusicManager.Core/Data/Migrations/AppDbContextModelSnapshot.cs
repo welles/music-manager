@@ -140,6 +140,39 @@ namespace MusicManager.Core.Data.Migrations
                     b.ToTable("AudioAnalyses");
                 });
 
+            modelBuilder.Entity("MusicManager.Core.Data.CompletenessCheck", b =>
+                {
+                    b.Property<string>("SongId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("Accepted")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("CheckedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Key")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<double?>("OriginalSeconds")
+                        .HasColumnType("REAL");
+
+                    b.Property<string>("OriginalSource")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("Preliminary")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Verdict")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("SongId");
+
+                    b.ToTable("CompletenessChecks");
+                });
+
             modelBuilder.Entity("MusicManager.Core.Data.DismissedDuplicateGroup", b =>
                 {
                     b.Property<int>("Id")
@@ -793,6 +826,12 @@ namespace MusicManager.Core.Data.Migrations
 
                     b.Property<long?>("CompletedAt")
                         .HasColumnType("INTEGER");
+
+                    b.Property<bool>("CompletenessAccepted")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("CompletenessWarning")
+                        .HasColumnType("TEXT");
 
                     b.Property<string>("CoverSource")
                         .HasColumnType("TEXT");
