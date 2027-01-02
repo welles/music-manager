@@ -40,11 +40,9 @@ public sealed class CompletenessService(
     private static readonly TimeSpan Idle = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan Retry = TimeSpan.FromMinutes(15);
 
-    /// <summary>This many unreadable files in a row: the library is away, not the songs are broken.</summary>
-    private const int MaxFailuresInARow = 5;
+    /// <summary>After this many failures in a row MusicBrainz is not asked again in the same pass: each one waits over a minute.</summary>
+    private const int MaxMusicBrainzFailures = 3;
 
-    // Songs that could not be measured; tried again after a restart or when the song changes.
-    private readonly HashSet<(string SongId, string Key)> _failed = [];
     private volatile bool _running;
 
     /// <summary>
@@ -94,16 +92,15 @@ public sealed class CompletenessService(
                 .OrderByDescending(e => e.AddedAt).ThenByDescending(e => e.Id)
                 .Select(e => new Song(e.SongId!, e.RelativePath, e.DurationSeconds!.Value, e.MbRecordingId, e.Isrc)).ToListAsync(ct);
             var done = await db.CompletenessChecks.AsNoTracking().Where(c => !c.Preliminary).ToDictionaryAsync(c => c.SongId, c => c.Key, ct);
-            pending = songs.Where(s => Key(s.Duration, s.MbRecordingId) is var key && done.GetValueOrDefault(s.SongId) != key
-                                       && !_failed.Contains((s.SongId, key))).ToList();
+            pending = songs.Where(s => done.GetValueOrDefault(s.SongId) != Key(s.Duration, s.MbRecordingId)).ToList();
         }
 
         if (pending.Count == 0) return true;
         logger.LogInformation("Checking {Count} library songs for a cut end", pending.Count);
         var settings = await settingsService.GetAsync(ct);
         var complete = true;
-        var measured = false;
-        var failures = new List<(string, string)>();
+        var unreadable = 0;
+        var musicBrainzFailures = 0;
         _running = true;
         try
         {
@@ -118,31 +115,36 @@ public sealed class CompletenessService(
                         ct.ThrowIfCancellationRequested();
                         var key = Key(song.Duration, song.MbRecordingId);
                         TrackEnd end;
+                        var broken = false;
                         try
                         {
                             end = await audio.MeasureEndAsync(storage.LibraryPath(song.RelativePath), song.Duration, ct);
                         }
-                        catch (Exception ex) when (!ct.IsCancellationRequested)
+                        catch (InvalidOperationException ex) when (AudioAnalysisService.Readable(storage.LibraryPath(song.RelativePath)))
                         {
-                            logger.LogWarning("Could not read the end of {Path}: {Message}", song.RelativePath, ex.Message);
-                            failures.Add((song.SongId, key));
-                            if (failures.Count < MaxFailuresInARow) continue;
-                            failures.Clear();
-                            return false;
+                            // The file is there, but ffmpeg cannot decode it: damaged. Looked at again with the next change of the library.
+                            logger.LogWarning("Could not decode {Path}: {Message}", song.RelativePath, ex.Message);
+                            end = new TrackEnd(-120, -120, true);
+                            broken = true;
+                        }
+                        catch (Exception ex) when (ex is InvalidOperationException or IOException)
+                        {
+                            // Gone or the library is away: not the song's fault, and no reason to stop before the others.
+                            logger.LogDebug("Could not read {Path}: {Message}", song.RelativePath, ex.Message);
+                            unreadable++;
+                            continue;
                         }
 
-                        // Others can be read, so those songs themselves are the problem.
-                        measured = true;
-                        _failed.UnionWith(failures);
-                        failures.Clear();
                         var import = imports.GetValueOrDefault(song.RelativePath);
                         var known = import == null ? [] : KnownLengths(import, song.MbRecordingId, song.Isrc);
-                        var (result, sourceFailed) = await JudgeAsync(song.Duration, end, known, song.MbRecordingId, song.Isrc, settings, ct);
+                        var (result, sourceFailed, musicBrainz) = await JudgeAsync(song.Duration, end, known, song.MbRecordingId, song.Isrc, settings, ct,
+                            askMusicBrainz: musicBrainzFailures < MaxMusicBrainzFailures);
+                        if (musicBrainz is { } answered) musicBrainzFailures = answered ? 0 : musicBrainzFailures + 1;
                         // Without the missing answer the verdict may still change: shown already, asked again in the next pass.
                         if (sourceFailed) complete = false;
                         results.Add(new CompletenessCheck
                         {
-                            SongId = song.SongId, Key = key, Verdict = result.Verdict, Preliminary = sourceFailed,
+                            SongId = song.SongId, Key = key, Verdict = result.Verdict, Preliminary = sourceFailed || broken,
                             OriginalSeconds = result.Original?.Seconds, OriginalSource = result.Original?.Source,
                             // Filed although the check held it back: decided already.
                             Accepted = import is { CompletenessAccepted: true, DurationSeconds: { } d } && Math.Abs(d - song.Duration) < 1,
@@ -157,8 +159,11 @@ public sealed class CompletenessService(
                 }
             }
 
-            if (measured) _failed.UnionWith(failures);
-            else if (failures.Count > 0) complete = false;
+            if (unreadable > 0)
+            {
+                logger.LogWarning("{Count} library songs could not be read for the check; tried again later", unreadable);
+                complete = false;
+            }
         }
         finally
         {
@@ -229,21 +234,27 @@ public sealed class CompletenessService(
     /// Judges with the known lengths and asks the sources only when those leave a doubt: first MusicBrainz if no length is
     /// known, then Spotify and Deezer by ISRC, whose length may confirm a file that MusicBrainz lists longer.
     /// </summary>
-    private async Task<(CompletenessResult Result, bool SourceFailed)> JudgeAsync(double duration, TrackEnd end, List<ReferenceLength> lengths,
-        string? recordingId, string? isrc, AppSettings settings, CancellationToken ct)
+    /// <returns>MusicBrainz: whether it answered; null when it was not asked.</returns>
+    private async Task<(CompletenessResult Result, bool SourceFailed, bool? MusicBrainz)> JudgeAsync(double duration, TrackEnd end, List<ReferenceLength> lengths,
+        string? recordingId, string? isrc, AppSettings settings, CancellationToken ct, bool askMusicBrainz = true)
     {
         var failed = false;
-        if (lengths.Count == 0 && Guid.TryParse(recordingId, out _))
+        bool? answeredByMusicBrainz = null;
+        var needed = !end.Damaged && lengths.Count == 0 && Guid.TryParse(recordingId, out _);
+        if (needed && !askMusicBrainz) failed = true;
+        else if (needed)
         {
             try
             {
-                if ((await musicBrainz.GetRecordingAsync(recordingId!, 1, "tag", ct)).LengthSeconds is { } length)
+                if (await musicBrainz.GetRecordingLengthAsync(recordingId!, ct) is { } length)
                     lengths.Add(new ReferenceLength(length, "MusicBrainz"));
+                answeredByMusicBrainz = true;
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)
             {
                 // A recording MusicBrainz no longer knows is an answer, an outage is not.
                 failed = MusicBrainzService.IsTransient(ex);
+                answeredByMusicBrainz = !failed;
                 logger.LogWarning("No length of recording {Recording}: {Message}", recordingId, ex.Message);
             }
         }
@@ -259,7 +270,7 @@ public sealed class CompletenessService(
         // Whatever a failed source would say, a file that is fine already stays fine.
         var verdict = CompletenessRules.Judge(duration, end, lengths);
         var decided = end.Damaged || (verdict == CompletenessVerdict.Complete && lengths.Count > 0);
-        return (new CompletenessResult(verdict, duration, CompletenessRules.Closest(duration, lengths)), failed && !decided);
+        return (new CompletenessResult(verdict, duration, CompletenessRules.Closest(duration, lengths)), failed && !decided, answeredByMusicBrainz);
     }
 
     /// <summary>"Ist vollständig": the findings of these songs are settled until their audio or recording changes.</summary>
@@ -277,7 +288,7 @@ public sealed class CompletenessService(
     public async Task<CompletenessState> GetStateAsync(CancellationToken ct = default)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var songs = await db.Library.AsNoTracking().Where(e => e.SongId != null)
+        var songs = await db.Library.AsNoTracking().Where(e => e.SongId != null && e.DurationSeconds != null)
             .Select(e => new { e.SongId, e.DurationSeconds, e.MbRecordingId }).ToListAsync(ct);
         var checks = await db.CompletenessChecks.AsNoTracking().ToDictionaryAsync(c => c.SongId, ct);
         var current = songs.Select(s => checks.GetValueOrDefault(s.SongId!) is { } c && c.Key == Key(s.DurationSeconds, s.MbRecordingId) ? c : null)

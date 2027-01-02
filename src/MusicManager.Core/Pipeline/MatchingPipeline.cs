@@ -561,6 +561,8 @@ public sealed partial class MatchingPipeline(
     public bool NeedsCandidateCheck(TrackFile file, AppSettings settings) =>
         settings.AiDecisionEnabled && ai.IsConfigured
         && file.Status == FileStatus.NeedsReview
+        // Held back as cut short: its tags are decided already.
+        && file.CompletenessWarning == null
         && file.SelectedCandidateKey == null
         && file.Candidates.FirstOrDefault() is { } best
         && !(file.AiCandidateCheck is { } c && c.ReleaseId == best.Release.ReleaseId && c.RecordingId == best.RecordingId);

@@ -108,6 +108,13 @@ public sealed class MusicBrainzService : IDisposable
         return WithScore(rec, matchScore, source);
     }
 
+    private sealed record RecordingLength(double? Seconds);
+
+    /// <summary>Only the length of a recording: one small request, and little to keep in the cache.</summary>
+    public async Task<double?> GetRecordingLengthAsync(string recordingId, CancellationToken ct) =>
+        (await Run($"reclength:{recordingId}", async () =>
+            new RecordingLength((await _query.LookupRecordingAsync(Guid.Parse(recordingId), cancellationToken: ct)).Length?.TotalSeconds), ct)).Seconds;
+
     /// <summary>Genre votes of one recording (more specific than the release, e.g. for remixes).</summary>
     public Task<Dictionary<string, int>> GetRecordingGenresAsync(string recordingId, CancellationToken ct) =>
         Run($"recgenres:{recordingId}", async () =>

@@ -336,6 +336,8 @@ public sealed class ReviewService(
     /// </summary>
     public static ReleaseCandidate? ScoredCandidate(TrackFile file) =>
         file.Status == FileStatus.NeedsReview
+        // Held back as cut short: its tags are decided already and must not be replaced.
+        && file.CompletenessWarning == null
         && file.SelectedCandidateKey == null
         && file.Candidates.FirstOrDefault() is { } best
         && AiCheckOf(file) is { Accepted: true }
@@ -638,6 +640,8 @@ public sealed class ReviewService(
 
     private static void Approve(TrackFile file, string message)
     {
+        // Settled, or found again when the file is written.
+        file.CompletenessWarning = null;
         MatchingPipeline.SetStatus(file, FileStatus.Approved, "Freigegeben – wird gleich einsortiert");
         MatchingPipeline.AddEvent(file, message);
     }

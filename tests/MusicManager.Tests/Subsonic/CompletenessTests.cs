@@ -111,7 +111,15 @@ public sealed class CompletenessTests
         Assert.True(File.Exists(inbox));
         Assert.False(File.Exists(Path.Combine(app.LibraryRoot, Song)));
 
+        // The bulk takeover of MusicBrainz candidates must not replace the tags of a held file.
+        held.Candidates = [new ReleaseCandidate { RecordingId = "r", RecordingTitle = "Song", RecordingArtist = "A", MatchSource = "search", Release = new ReleaseAppearance { ReleaseId = "x", Title = "Al" } }];
+        held.AiCandidateCheck = new AiDecisionRecord { Decision = "confirm", ReleaseId = "x", RecordingId = "r", Accepted = true };
+        Assert.Null(ReviewService.ScoredCandidate(held));
+        held.CompletenessWarning = null;
+        Assert.NotNull(ReviewService.ScoredCandidate(held));
+
         await app.Get<ReviewService>().ApproveAsync(id);
+        Assert.Null((await FileAsync(app, id)).CompletenessWarning);
         await app.Get<MatchingPipeline>().WriteFileAsync(id, CancellationToken.None);
 
         Assert.Equal(FileStatus.Done, (await FileAsync(app, id)).Status);
@@ -160,6 +168,32 @@ public sealed class CompletenessTests
         Assert.True(await check.PassAsync(CancellationToken.None));
         Assert.Null((await TrackAsync(app)).Incomplete);
         Assert.Equal(1, (await check.GetStateAsync()).Checked);
+    }
+
+    [Fact]
+    public async Task UnreadableSongsDoNotHoldUpTheOthers()
+    {
+        if (!await FfmpegTestTools.AvailableAsync()) return;
+        using var app = new SubsonicTestHost();
+        var path = Path.Combine(app.LibraryRoot, Song);
+        await NoiseAsync(path, 20);
+        TagIo.WriteM4a(path, Tags, null, "deezer");
+        await app.ScanAsync();
+        // Newer than the real song, so they come first: six files that are gone and one that is no audio at all.
+        await File.WriteAllTextAsync(Path.Combine(app.LibraryRoot, "broken.m4a"), "no audio");
+        var names = Enumerable.Range(0, 6).Select(i => $"gone{i}.m4a").Append("broken.m4a");
+        await app.SeedAsync(names.Select(n => new LibraryEntry
+        {
+            RelativePath = n, SongId = $"tr-{n}", DurationSeconds = 100, AddedAt = DateTimeOffset.UtcNow.AddDays(1),
+        }));
+        var check = app.Get<CompletenessService>();
+
+        Assert.False(await check.PassAsync(CancellationToken.None));
+
+        var tracks = await app.Get<LibraryCatalog>().GetTracksAsync();
+        Assert.Equal(CompletenessVerdict.EndsAbruptly, tracks.Single(t => t.Title == "Song").Incomplete);
+        Assert.Equal(CompletenessVerdict.Truncated, tracks.Single(t => t.RelativePath == "broken.m4a").Incomplete);
+        Assert.Equal(2, (await check.GetStateAsync()).Checked);
     }
 
     [Fact]
